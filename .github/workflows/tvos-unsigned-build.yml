@@ -1,0 +1,71 @@
+# Build an unsigned Release app for Apple TV. Signing is intentionally local:
+# a hosted runner cannot pair with the owner's Apple TV, and signing credentials
+# must not be stored in this repository.
+name: tvOS unsigned build
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tvos-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Release build for Apple TV (unsigned)
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode from .xcode-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cat .xcode-version)"
+          xcode="/Applications/Xcode_${version}.app"
+          if [[ ! -d "$xcode" ]]; then
+            echo "::error::Xcode $version is not installed on this runner."
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          "$xcode/Contents/Developer/usr/bin/xcodebuild" -version
+
+      - name: Install pinned toolchain
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.4
+
+      - name: Build block lists
+        run: mise run blocklists
+
+      - name: Build unsigned Release app and run distribution checks
+        run: mise run lint:distribution
+
+      - name: Package app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="build/DerivedData/$(basename "$GITHUB_WORKSPACE")-distribution/Build/Products/Release-appletvos/Browser.app"
+          test -d "$app"
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$app" dist/AppleTV-Browser-unsigned.app.zip
+          shasum -a 256 dist/AppleTV-Browser-unsigned.app.zip | tee dist/SHA256SUMS.txt
+
+      - name: Upload Apple TV app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: AppleTV-Browser-unsigned-${{ github.run_number }}
+          path: |
+            dist/AppleTV-Browser-unsigned.app.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
