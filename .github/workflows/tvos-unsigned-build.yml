@@ -1,7 +1,5 @@
-# Build an unsigned Release app for Apple TV. Signing is intentionally local:
-# a hosted runner cannot pair with the owner's Apple TV, and signing credentials
-# must not be stored in this repository.
-name: tvOS unsigned build
+# Build an unsigned Release IPA for Apple TV. Signing is intentionally handled by ATVLoadly.
+name: tvOS unsigned IPA build
 
 on:
   workflow_dispatch:
@@ -14,7 +12,7 @@ concurrency:
 
 jobs:
   build:
-    name: Release build for Apple TV (unsigned)
+    name: Release IPA for Apple TV (unsigned)
     runs-on: xcode-27
     timeout-minutes: 90
     permissions:
@@ -50,22 +48,27 @@ jobs:
       - name: Build unsigned Release app and run distribution checks
         run: mise run lint:distribution
 
-      - name: Package app
+      - name: Package unsigned IPA
         shell: bash
         run: |
           set -euo pipefail
           app="build/DerivedData/$(basename "$GITHUB_WORKSPACE")-distribution/Build/Products/Release-appletvos/Browser.app"
           test -d "$app"
-          mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent "$app" dist/AppleTV-Browser-unsigned.app.zip
-          shasum -a 256 dist/AppleTV-Browser-unsigned.app.zip | tee dist/SHA256SUMS.txt
+          mkdir -p dist/package/Payload
+          ditto "$app" dist/package/Payload/Browser.app
+          find dist/package/Payload -name ".DS_Store" -delete
+          ditto -c -k --sequesterRsrc --keepParent dist/package/Payload dist/AppleTV-Browser-unsigned.ipa
+          unzip -t dist/AppleTV-Browser-unsigned.ipa
+          unzip -Z1 dist/AppleTV-Browser-unsigned.ipa | grep -q '^Payload/Browser.app/Info.plist$'
+          shasum -a 256 dist/AppleTV-Browser-unsigned.ipa | tee dist/SHA256SUMS.txt
+          rm -rf dist/package
 
-      - name: Upload Apple TV app
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: AppleTV-Browser-unsigned-${{ github.run_number }}
+          name: AppleTV-Browser-unsigned-IPA-${{ github.run_number }}
           path: |
-            dist/AppleTV-Browser-unsigned.app.zip
+            dist/AppleTV-Browser-unsigned.ipa
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
