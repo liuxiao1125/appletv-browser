@@ -64,22 +64,38 @@ export interface Page {
   url: string;
 }
 
+/** A tab, with the tile the TV draws for its site, as for a favourite (SiteMonogram.phoneTile). */
 export interface Tab {
   id: string;
   title: string;
   url: string;
   active: boolean;
+  /** The tile's letter; absent for the globe (an address, localhost) and the start page. */
+  letter?: string;
+  /** The tile's colour, `#RRGGBB`; absent for a tab on the start page, which the TV draws as a house. */
+  color?: string;
+  /** The letter is black on a light colour, as on the TV. */
+  darkInk: boolean;
 }
 
+/** A favourite as the TV's start page shows it, with the tile the TV draws (SiteMonogram.phoneTile). */
 export interface Favorite {
   id: string;
   title: string;
   url: string;
+  /** The tile's letter; absent for the globe (an address, localhost). */
+  letter?: string;
+  /** The tile's colour, `#RRGGBB`. */
+  color: string;
+  /** The letter is black on a light colour, as on the TV. */
+  darkInk: boolean;
 }
 
 export interface Prompt {
   title?: string | null;
   secure: boolean;
+  /** The TV's search screen: what is filled in goes into its field, and Fill and Go searches or opens it. */
+  search?: boolean;
 }
 
 export interface Media {

@@ -4,6 +4,20 @@ import Foundation
 import Synchronization
 import Testing
 
+/// Polls `ready` every 10 ms until it holds, for at most a minute; true when it held. For something
+/// that should happen: it returns as soon as it does, and only a hang reaches the minute. The
+/// package tests run in parallel, and a starved CI runner held tests for 30 s (2026-12-17), so a
+/// budget of a few seconds could fail a test whose code was right. A check that nothing arrives
+/// does not use it: `RawClient.arrived(within:)` waits out a short window instead.
+private func poll(until ready: () -> Bool) async -> Bool {
+    let giveUp = ContinuousClock.now + .seconds(60)
+    while !ready() {
+        guard ContinuousClock.now < giveUp else { return false }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return true
+}
+
 /// A raw TCP client, so a test can send exactly the bytes an attacker would.
 ///
 /// A BSD socket, not an `NWConnection`: Network.framework picks the local port itself, and on a
@@ -75,13 +89,16 @@ private final class RawClient: @unchecked Sendable {
     }
     func send(_ text: String) { send(Array(text.utf8)) }
 
-    /// Waits until `predicate` holds for what has arrived, or 3 s.
+    /// Waits until `predicate` holds for what has arrived (`poll`: a minute only a hang reaches).
     func wait(_ predicate: ([UInt8], Bool) -> Bool) async -> [UInt8] {
-        for _ in 0..<300 {
-            let (buffer, closed) = state.withLock { ($0.buffer, $0.closed) }
-            if predicate(buffer, closed) { return buffer }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await poll { state.withLock { predicate($0.buffer, $0.closed) } }
+        return state.withLock { $0.buffer }
+    }
+
+    /// What arrived within `window`, for a check that nothing does: it waits out the whole window,
+    /// so it stays short. A starved run only lengthens the window, which cannot fail the check.
+    func arrived(within window: Duration) async -> [UInt8] {
+        try? await Task.sleep(for: window)
         return state.withLock { $0.buffer }
     }
 
@@ -123,6 +140,14 @@ private final class RawClient: @unchecked Sendable {
     func close() { state.withLock { if !$0.closed { _ = shutdown(socket, SHUT_RDWR) } } }
 }
 
+/// A clock a test moves by hand (`RemoteServer`'s `clock`).
+private final class SimulatedClock: Sendable {
+    private let time: Mutex<Double>
+    init(_ start: Double) { time = Mutex(start) }
+    var now: Double { time.withLock { $0 } }
+    func set(_ value: Double) { time.withLock { $0 = value } }
+}
+
 /// What the server handed the app.
 private final class Received: Sendable {
     let commands = Mutex<[RemoteCommand]>([])
@@ -136,6 +161,8 @@ private final class Received: Sendable {
     let pairing = RemotePairing(secret: (1...32).map { UInt8($0) })!
     /// The code's secret, which only enrols.
     let code = RemotePairing(secret: (101...132).map { UInt8($0) })!
+    /// The typed code's own secret (C59): the TV shows `ShortCode.of` it.
+    let typedCode = RemotePairing(secret: (141...172).map { UInt8($0) })!
 
     /// Starts a server on a free port; returns it, its port and what it received.
     private func start(
@@ -143,6 +170,7 @@ private final class Received: Sendable {
         agentPhone: String? = nil, keys: RemoteKeys? = nil, transferLifetime: Double = RemoteKeys.transferLifetime,
         approvalTimeout: Double = RemoteServer.approvalTimeout,
         typedGuessBudget: Double = RemoteServer.typedGuessBudget,
+        clock: (@Sendable () -> Double)? = nil,
         // A serial queue of its own, as the app's main queue is. Each delivery takes whatever commands
         // are waiting, so on a concurrent queue two of them could run at once and a later command
         // reach the app first (a busy Mac saw ui, click, press for ui, press, click).
@@ -152,7 +180,8 @@ private final class Received: Sendable {
     ) async throws -> (RemoteServer, UInt16, Received) {
         let received = Received()
         let server = RemoteServer(
-            keys: keys ?? RemoteKeys(code: code, phones: ["p": pairing]), ports: [0], agentPhone: agentPhone,
+            keys: keys ?? RemoteKeys(code: code, typedCode: typedCode, phones: ["p": pairing]), ports: [0],
+            agentPhone: agentPhone,
             files: files, tables: tables,
             allowedHosts: { ["127.0.0.1:\($0)"] },
             deliver: deliver,
@@ -161,19 +190,24 @@ private final class Received: Sendable {
                 received.clients.withLock { $0.append(client) }
             },
             onEvent: { event in received.events.withLock { $0.append(event) } }, transferLifetime: transferLifetime,
-            approvalTimeout: approvalTimeout, typedGuessBudget: typedGuessBudget)
+            approvalTimeout: approvalTimeout, typedGuessBudget: typedGuessBudget,
+            clock: clock ?? { ProcessInfo.processInfo.systemUptime })
         server.start()
-        for _ in 0..<300 {
-            let port = received.events.withLock { events in
+        var port: UInt16?
+        // The server should become ready: `poll`'s minute.
+        _ = await poll {
+            port = received.events.withLock { events in
                 events.compactMap { if case .ready(let port) = $0 { port } else { nil } }.first
             }
-            if let port { return (server, port, received) }
-            try await Task.sleep(for: .milliseconds(10))
+            return port != nil
         }
-        throw CancellationError()
+        guard let port else { throw CancellationError() }
+        return (server, port, received)
     }
 
-    private func upgradeRequest(port: UInt16, token: String?, origin: String? = nil, host: String? = nil) -> String {
+    private func upgradeRequest(
+        port: UInt16, token: String?, origin: String? = nil, host: String? = nil, cookie: String? = nil
+    ) -> String {
         var text =
             "GET /ws HTTP/1.1\r\nHost: \(host ?? "127.0.0.1:\(port)")\r\nUpgrade: websocket\r\n"
             + "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
@@ -182,6 +216,7 @@ private final class Received: Sendable {
                 "Sec-WebSocket-Protocol: \(RemotePairing.protocolName), \(RemotePairing.tokenProtocolPrefix)\(token)\r\n"
         }
         if let origin { text += "Origin: \(origin)\r\n" }
+        if let cookie { text += "Cookie: \(cookie)\r\n" }
         return text + "\r\n"
     }
 
@@ -192,11 +227,11 @@ private final class Received: Sendable {
         return (client, challenge)
     }
 
-    private func connect(port: UInt16, with secret: RemotePairing) async throws
+    private func connect(port: UInt16, with secret: RemotePairing, cookie: String? = nil) async throws
         -> (RawClient, [UInt8], [String: Any])
     {
         let client = try await RawClient(port: port)
-        client.send(upgradeRequest(port: port, token: secret.token, origin: "http://127.0.0.1:\(port)"))
+        client.send(upgradeRequest(port: port, token: secret.token, origin: "http://127.0.0.1:\(port)", cookie: cookie))
         let head = await client.wait { buffer, _ in String(decoding: buffer, as: UTF8.self).contains("\r\n\r\n") }
         let text = String(decoding: head, as: UTF8.self)
         try #require(text.hasPrefix("HTTP/1.1 101"), "\(text)")
@@ -248,11 +283,13 @@ private final class Received: Sendable {
 
     /// Enrols a phone with the code's secret over a WebSocket: its credential, and the socket,
     /// which goes on as that phone.
-    private func enrol(port: UInt16, name: String = "iPhone · Safari", code: RemotePairing? = nil) async throws
+    private func enrol(
+        port: UInt16, name: String = "iPhone · Safari", code: RemotePairing? = nil, cookie: String? = nil
+    ) async throws
         -> (credential: RemotePairing, client: RawClient, challenge: [UInt8])
     {
         let code = code ?? self.code
-        let (client, challenge, hello) = try await connect(port: port, with: code)
+        let (client, challenge, hello) = try await connect(port: port, with: code, cookie: cookie)
         #expect(hello["enrol"] as? Bool == true, "the code's secret is told to enrol")
         client.send(frame(["t": "enrol", "name": name], challenge: challenge, counter: 1, key: code.key))
         let answer = try #require(await nextMessage(client, key: code.key))
@@ -263,38 +300,38 @@ private final class Received: Sendable {
 
     private func enrolledIDs(_ received: Received) -> [String] {
         received.events.withLock { events in
-            events.compactMap { if case .enrolled(let id, _, _, _) = $0 { id } else { nil } }
+            events.compactMap { if case .enrolled(let id, _, _, _, _) = $0 { id } else { nil } }
         }
     }
 
     /// The code the TV shows now: the one the last enrolment made, else the first.
     private func latestCode(_ received: Received) -> RemotePairing {
         received.events.withLock { events in
-            events.compactMap { if case .codeUsed(_, let code) = $0 { code } else { nil } }.last
+            events.compactMap { if case .codeUsed(_, let code, false) = $0 { code } else { nil } }.last
         } ?? code
     }
 
-    /// Waits until an event satisfies `predicate`, or 3 s.
+    /// The typed code's secret the TV shows now, the same way.
+    private func latestTypedCode(_ received: Received) -> RemotePairing {
+        received.events.withLock { events in
+            events.compactMap { if case .codeUsed(_, let code, true) = $0 { code } else { nil } }.last
+        } ?? typedCode
+    }
+
+    /// Waits until an event satisfies `predicate` (`poll`: a minute only a hang reaches).
     private func waitForEvent(_ received: Received, _ predicate: (RemoteServer.Event) -> Bool) async -> Bool {
-        for _ in 0..<300 {
-            if received.events.withLock({ $0.contains(where: predicate) }) { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return false
+        await poll { received.events.withLock { $0.contains(where: predicate) } }
     }
 
     private func waitFor(_ received: Received, count: Int) async -> [RemoteCommand] {
         await waitFor(received) { $0.count >= count }
     }
 
-    /// Waits until the commands received so far satisfy `done`, or 3 s. The bytes can arrive in
-    /// any number of TCP reads, so how many hops (and so how many summed moves) is not fixed.
+    /// Waits until the commands received so far satisfy `done` (`poll`: a minute only a hang
+    /// reaches). The bytes can arrive in any number of TCP reads, so how many hops (and so how many
+    /// summed moves) is not fixed.
     private func waitFor(_ received: Received, until done: ([RemoteCommand]) -> Bool) async -> [RemoteCommand] {
-        for _ in 0..<300 {
-            let commands = received.commands.withLock { $0 }
-            if done(commands) { return commands }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        _ = await poll { done(received.commands.withLock { $0 }) }
         return received.commands.withLock { $0 }
     }
 
@@ -413,7 +450,7 @@ private final class Received: Sendable {
         server.sendToPhones(["t": "sent", "url": "https://a.example/"]) { phones in reached.withLock { $0 = phones } }
         let sent = try #require(await nextMessage(first, key: pairing.key))
         #expect(sent["t"] as? String == "sent")
-        for _ in 0..<100 where reached.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await poll { reached.withLock { $0 } != nil }  // should be reported: `poll`'s minute
         #expect(reached.withLock { $0 } == ["p"])
         // The locked session's next frame is the locked state that follows, not the page.
         server.broadcast(["t": "state", "tabs": [String]()], locked: ["t": "state", "phoneLocked": true])
@@ -446,7 +483,7 @@ private final class Received: Sendable {
         defer { server.stop() }
         let (client, challenge) = try await pair(port: port)
         client.send(frame(["t": "tab", "op": "new"], challenge: challenge, counter: 1))
-        for _ in 0..<300 where held.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await poll { !held.withLock { $0.isEmpty } }  // should wait for the main thread: `poll`'s minute
         try #require(!held.withLock { $0.isEmpty }, "the command never waited for the main thread")
         // The main thread locks every session (a switch to a profile with a PIN) before it gets to
         // the command.
@@ -461,7 +498,7 @@ private final class Received: Sendable {
 
         // Its own PIN key still reaches the app, as the session's pad.
         client.send(frame(["t": "pin", "digit": 3], challenge: challenge, counter: 2))
-        for _ in 0..<300 where held.withLock({ $0.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await poll { !held.withLock { $0.isEmpty } }  // should wait for the main thread: `poll`'s minute
         for block in held.withLock({ blocks in
             defer { blocks = [] }
             return blocks
@@ -576,6 +613,38 @@ private final class Received: Sendable {
         #expect(received.events.withLock { $0 }.contains(.refused("message refused: replay")))
     }
 
+    /// C43: the panel shows "Home network · 7 ms", timed with the keepalive it already sends every
+    /// 15 s. The server must answer it on the same connection, with the phone's number, and never
+    /// pass it to the app or echo anything else.
+    @Test("A keepalive with a probe comes back with the same number; a plain one or a bad probe gets nothing")
+    func keepAliveRoundTrip() async throws {
+        let (server, port, received) = try await start()
+        defer { server.stop() }
+        let (client, challenge) = try await pair(port: port)
+        client.send(frame(["t": "k"], challenge: challenge, counter: 1))
+        client.send(frame(["t": "k", "p": "<b>"], challenge: challenge, counter: 2))
+        client.send(frame(["t": "k", "p": -1], challenge: challenge, counter: 3))
+        client.send(frame(["t": "k", "p": 41], challenge: challenge, counter: 4))
+        var echo: [String: Any]?
+        for _ in 0..<6 where echo == nil {
+            guard let next = await client.nextFrame(), let message = open(next.payload) else { break }
+            if message["t"] as? String == "k" { echo = message }
+        }
+        #expect(echo?["p"] as? Int == 41, "the first answer is the valid probe's: the others got none")
+        client.send(frame(["t": "c"], challenge: challenge, counter: 5))
+        let commands = await waitFor(received, count: 1)
+        #expect(commands == [.click], "no keepalive reached the app")
+    }
+
+    @Test("Only a whole probe from 0 to maxProbe is echoed", arguments: [0, 7, RemoteServer.maxProbe])
+    func keepAliveEchoValues(probe: Int) {
+        let echo = RemoteServer.keepAliveEcho(["t": "k", "p": probe])
+        #expect(echo?["t"] as? String == "k" && echo?["p"] as? Int == probe)
+        #expect(RemoteServer.keepAliveEcho(["t": "k", "p": RemoteServer.maxProbe + 1]) == nil)
+        #expect(RemoteServer.keepAliveEcho(["t": "m", "p": probe]) == nil)
+        #expect(RemoteServer.keepAliveEcho(["t": "k", "p": 1.5]) == nil)
+    }
+
     @Test("A shared link reaches the app with the phone that shared it; one the TV would not open gets share-invalid")
     func share() async throws {
         let (server, port, received) = try await start()
@@ -594,6 +663,25 @@ private final class Received: Sendable {
         let commands = await waitFor(received, count: 1)
         let link = try #require(SharedLink("https://example.com/", newTab: true, phone: "p"))
         #expect(commands == [.share(link)], "the refused one never reached the app; the phone is the paired one")
+    }
+
+    @Test("A stream address the TV's player would not take gets stream-invalid and never reaches the app")
+    func streamAddress() async throws {
+        let (server, port, received) = try await start()
+        defer { server.stop() }
+        let (client, challenge) = try await pair(port: port)
+        client.send(
+            frame(["t": "media", "op": "play", "url": "javascript:alert(1)"], challenge: challenge, counter: 1))
+        var notice: [String: Any]?
+        for _ in 0..<5 where notice == nil {
+            guard let next = await client.nextFrame(), let message = open(next.payload) else { break }
+            if message["t"] as? String == "notice" { notice = message }
+        }
+        #expect(notice?["code"] as? String == "stream-invalid" && notice?["warn"] as? Bool == true)
+        let address = "https://cdn.example/v.m3u8"
+        client.send(frame(["t": "media", "op": "play", "url": address], challenge: challenge, counter: 2))
+        let commands = await waitFor(received, count: 1)
+        #expect(commands == [.media(.play(URL(string: address)!))])
     }
 
     @Test(
@@ -686,7 +774,8 @@ private final class Received: Sendable {
         let state = try #require(await client.nextFrame())
         #expect(open(state.payload)?["t"] as? String == "state")
         try await Task.sleep(for: .milliseconds(200))
-        #expect(await enrolling.wait { buffer, _ in !buffer.isEmpty }.isEmpty, "the code's session got the state")
+        // Nothing should arrive: a short window, waited out.
+        #expect(await enrolling.arrived(within: .seconds(3)).isEmpty, "the code's session got the state")
     }
 
     @Test(
@@ -719,7 +808,7 @@ private final class Received: Sendable {
             received.events.withLock { $0 }.contains(
                 .enrolled(
                     id: id, credential: credential, transport: .home, details: PhoneDetails(name: "iPhone · Safari"))))
-        #expect(received.events.withLock { $0 }.contains(.codeUsed(usedCode: code, newCode: next)))
+        #expect(received.events.withLock { $0 }.contains(.codeUsed(usedCode: code, newCode: next, typed: false)))
         #expect(await waitForEvent(received) { $0 == .phonesChanged([id]) })
 
         // The same socket goes on as the phone: it gets the panel now.
@@ -773,7 +862,7 @@ private final class Received: Sendable {
         #expect(await nextMessage(early, key: code.key)?["t"] as? String == "enrolled")
         #expect(
             await waitForEvent(received) {
-                if case .codeUsed(let used, let shown) = $0 {
+                if case .codeUsed(let used, let shown, false) = $0 {
                     used == code && shown == second
                 } else {
                     false
@@ -793,7 +882,7 @@ private final class Received: Sendable {
         _ = try await enrol(port: port, code: third)
     }
 
-    /// The short code typed for `code`, as a secret.
+    /// The short code typed for a typed code's secret, as a secret.
     private func typed(_ code: RemotePairing) -> RemotePairing { ShortCode.pairing(ShortCode.of(code)) }
 
     /// Opens a session with the typed short code and asks to enrol; returns the socket, its key,
@@ -801,7 +890,7 @@ private final class Received: Sendable {
     private func requestWithTypedCode(
         port: UInt16, _ received: Received, phoneKey: String? = nil
     ) async throws -> (RawClient, RemotePairing, [String: Any], String) {
-        let short = typed(latestCode(received))
+        let short = typed(latestTypedCode(received))
         let (client, challenge, hello) = try await connect(port: port, with: short)
         #expect(hello["enrol"] as? Bool == true, "a typed code is told to enrol")
         var message: [String: Any] = ["t": "enrol", "name": "Phone · Typed"]
@@ -812,13 +901,14 @@ private final class Received: Sendable {
         let match = answer["match"] as? String ?? ""
         #expect(match.count == 2 && match.allSatisfy(\.isNumber), "a two-digit number for the TV and the phone")
         var request: String?
-        for _ in 0..<300 where request == nil {
+        // The TV should be asked to approve: `poll`'s minute.
+        _ = await poll {
             request = received.events.withLock { events in
                 events.compactMap {
                     if case .approvalRequested(let id, "Phone · Typed", match) = $0 { id } else { nil }
                 }.last
             }
-            if request == nil { try await Task.sleep(for: .milliseconds(10)) }
+            return request != nil
         }
         return (client, short, answer, try #require(request))
     }
@@ -829,9 +919,11 @@ private final class Received: Sendable {
         defer { server.stop() }
         let (client, short, _, request) = try await requestWithTypedCode(port: port, received)
         #expect(enrolledIDs(received).isEmpty, "no credential before the TV allows it")
-        // The code (QR and typed alike) was used by the request: nobody else can ask with it.
-        try await expectClosed(port: port, token: code.token, code: 4410, "the QR code of the same generation")
+        // The typed code was used by the request: nobody else can ask with it. The QR code is its
+        // own and still pairs (C59).
         try await expectClosed(port: port, token: short.token, code: 4410, "the typed code again")
+        let (_, _, qrHello) = try await connect(port: port, with: code)
+        #expect(qrHello["enrol"] as? Bool == true, "the typed code used up the QR code")
         server.approve(request, allow: true)
         let answer = try #require(await nextMessage(client, key: short.key))
         let credential = try #require(
@@ -862,13 +954,80 @@ private final class Received: Sendable {
         #expect(enrolledIDs(received).isEmpty)
     }
 
+    @Test(
+        "A typed rotation keeps the old typed code for its grace and moves its open sessions to it; the QR code stays"
+    )
+    func typedRotationGrace() async throws {
+        let (server, port, received) = try await start()
+        defer { server.stop() }
+        let old = typed(typedCode)
+        let (early, _, _) = try await connect(port: port, with: old)
+        let next = RemotePairing.generate()
+        server.rotateTypedCode(to: next, grace: 0.3)
+        // Within the grace the old typed code still asks the TV; the new one does too.
+        let (late, _, lateHello) = try await connect(port: port, with: old)
+        #expect(lateHello["enrol"] as? Bool == true, "within the grace the old typed code still enrols")
+        let (_, _, newHello) = try await connect(port: port, with: typed(next))
+        #expect(newHello["enrol"] as? Bool == true)
+        let (_, _, qrHello) = try await connect(port: port, with: code)
+        #expect(qrHello["enrol"] as? Bool == true, "a typed rotation moved the QR code")
+        // Past it (0.3 s here) both sessions on the old typed code close, 4401, and it opens nothing.
+        try await Task.sleep(for: .seconds(2.5))
+        for socket in [early, late] {
+            let close = try #require(await socket.nextFrame())
+            #expect(close.opcode == 8 && close.payload == [0x11, 0x31])
+        }
+        try await expectClosed(port: port, token: old.token, code: 4401, "past its grace: unknown, not used")
+        #expect(latestTypedCode(received) == typedCode, "a rotation is not a use")
+    }
+
+    @Test("A grace or a transfer that ends closes only its own sessions; one opened with a code on screen pairs")
+    func endingGraceKeepsCodesOnScreen() async throws {
+        // A simulated clock: a grace and a transfer end when the test says, not after a sleep. It
+        // stays under 45 s from the sessions' start, or the sweep would close them as silent.
+        let clock = SimulatedClock(1000)
+        let (server, port, received) = try await start(transferLifetime: 5, clock: { clock.now })
+        defer { server.stop() }
+        let (phone, challenge) = try await pair(port: port)
+        phone.send(frame(["t": "transfer"], challenge: challenge, counter: 1))
+        let answer = try #require(await nextMessage(phone, key: pairing.key))
+        let transfer = try #require(
+            Base64URL.decode(answer["secret"] as? String ?? "").flatMap { RemotePairing(secret: $0) })
+        let second = RemotePairing.generate()
+        let nextTyped = RemotePairing.generate()
+        server.rotateCode(to: second, grace: 30)
+        server.rotateTypedCode(to: nextTyped, grace: 40)
+        // A phone scans the new QR code, another types the new typed code; neither has enrolled yet.
+        let (scanned, scannedChallenge, scannedHello) = try await connect(port: port, with: second)
+        #expect(scannedHello["enrol"] as? Bool == true)
+        let short = typed(nextTyped)
+        let (typing, typingChallenge, typingHello) = try await connect(port: port, with: short)
+        #expect(typingHello["enrol"] as? Bool == true)
+
+        // The transfer ends (5 s), then the QR code's grace (30 s), then the typed code's (40 s).
+        // Each is noticed by the next request, which here names what ended: 4401 for each.
+        clock.set(1010)
+        try await expectClosed(port: port, token: transfer.token, code: 4401, "the transfer past its lifetime")
+        clock.set(1031)
+        try await expectClosed(port: port, token: code.token, code: 4401, "the old QR code past its grace")
+        clock.set(1041)
+        try await expectClosed(port: port, token: typed(typedCode).token, code: 4401, "the old typed code, past it")
+
+        // The sessions opened with the codes on screen were not part of any of it: both still enrol.
+        scanned.send(frame(["t": "enrol", "name": "Scan"], challenge: scannedChallenge, counter: 1, key: second.key))
+        #expect(await nextMessage(scanned, key: second.key)?["t"] as? String == "enrolled", "the QR code on screen")
+        typing.send(frame(["t": "enrol", "name": "Typed"], challenge: typingChallenge, counter: 1, key: short.key))
+        #expect(await nextMessage(typing, key: short.key)?["t"] as? String == "pending", "the typed code on screen")
+        #expect(enrolledIDs(received).count == 1)
+    }
+
     @Test("Only one typed-code request waits at a time")
     func oneRequestAtATime() async throws {
         let (server, port, received) = try await start()
         defer { server.stop() }
         _ = try await requestWithTypedCode(port: port, received)
         // A second phone with the new code typed: refused while the first waits.
-        let short = typed(latestCode(received))
+        let short = typed(latestTypedCode(received))
         let (client, challenge, _) = try await connect(port: port, with: short)
         client.send(frame(["t": "enrol", "name": "Second"], challenge: challenge, counter: 1, key: short.key))
         let close = try #require(await client.nextFrame())
@@ -909,7 +1068,7 @@ private final class Received: Sendable {
         for attempt in 0..<3 {
             try await expectClosed(port: port, token: "AAAAAAAAAAAAAAAAAAAAAAAA", code: 4401, "guess \(attempt)")
         }
-        try await expectClosed(port: port, token: typed(code).token, code: 4401, "the right typed code")
+        try await expectClosed(port: port, token: typed(typedCode).token, code: 4401, "the right typed code")
         // The QR code does not depend on it.
         let (_, _, hello) = try await connect(port: port, with: code)
         #expect(hello["enrol"] as? Bool == true)
@@ -962,7 +1121,8 @@ private final class Received: Sendable {
         let (client, challenge, _) = try await connect(port: port, with: code)
         client.send(frame(["t": "transfer"], challenge: challenge, counter: 1, key: code.key))
         try await Task.sleep(for: .milliseconds(300))
-        #expect(await client.wait { buffer, _ in !buffer.isEmpty }.isEmpty)
+        // Nothing should arrive: a short window, waited out.
+        #expect(await client.arrived(within: .seconds(3)).isEmpty)
     }
 
     @Test("An unused code that expires is replaced: it then opens nothing, and phones stay paired")
@@ -998,7 +1158,8 @@ private final class Received: Sendable {
         try #require(ids.count == 2)
         let shown = latestCode(received)
         let newCode = RemotePairing.generate()
-        server.removePhone(ids[0], newCode: newCode)
+        let shownTyped = typed(latestTypedCode(received))
+        server.removePhone(ids[0], newCode: newCode, newTypedCode: RemotePairing.generate())
         let close = try #require(await firstSocket.nextFrame())
         #expect(close.opcode == 8 && close.payload == [0x11, 0x31], "4401 to the removed phone")
         #expect(await waitForEvent(received) { $0 == .phonesChanged([ids[1]]) })
@@ -1007,6 +1168,7 @@ private final class Received: Sendable {
         #expect(state.opcode == 2 && open(state.payload, key: secondCode.key)?["t"] as? String == "state")
         try await expectClosed(port: port, token: first.token, code: 4401, "the removed phone's credential")
         try await expectClosed(port: port, token: shown.token, code: 4401, "the code on screen, which it may have seen")
+        try await expectClosed(port: port, token: shownTyped.token, code: 4401, "the typed code on screen")
         try await expectClosed(port: port, token: code.token, code: 4410, "the code it used")
         _ = try await pair(port: port, with: second)
         _ = try await pair(port: port, with: pairing)
@@ -1022,12 +1184,14 @@ private final class Received: Sendable {
         let (testPhone, _) = try await pair(port: port)
         let shown = latestCode(received)
         let newCode = RemotePairing.generate()
-        server.forgetAll(newCode: newCode, keeping: [])
+        server.forgetAll(newCode: newCode, newTypedCode: RemotePairing.generate(), keeping: [])
         for client in [socket, testPhone] {
             let close = try #require(await client.nextFrame())
             #expect(close.opcode == 8 && close.payload == [0x11, 0x31])
         }
         #expect(await waitForEvent(received) { $0 == .phonesChanged([]) })
+        // Four failed pairings: a fifth would lock this address out before the new code enrols.
+        // Remove checks the old typed code (removeOne).
         for (token, what) in [(enrolled.token, "an enrolled phone"), (pairing.token, "p"), (shown.token, "old code")] {
             try await expectClosed(port: port, token: token, code: 4401, "\(what)")
         }
@@ -1040,7 +1204,7 @@ private final class Received: Sendable {
         let (server, port, _) = try await start()
         defer { server.stop() }
         let (enrolled, _, _) = try await enrol(port: port)
-        server.forgetAll(newCode: RemotePairing.generate(), keeping: ["p"])
+        server.forgetAll(newCode: RemotePairing.generate(), newTypedCode: RemotePairing.generate(), keeping: ["p"])
         try await Task.sleep(for: .milliseconds(100))
         try await expectClosed(port: port, token: enrolled.token, code: 4401, "the enrolled phone")
         _ = try await pair(port: port)
@@ -1058,6 +1222,139 @@ private final class Received: Sendable {
         #expect(close.opcode == 8 && close.payload == [0x11, 0x4D], "4429")
         #expect(enrolledIDs(received).isEmpty)
         #expect(received.events.withLock { $0 }.contains(.refused("enrolment with every place taken")))
+    }
+
+    // MARK: The browser's mark (docs/bugs/2026-11-08-safari-drops-pairing.md)
+
+    /// The `Cookie` a browser sends back after loading the TV's page: the `name=value` part of the
+    /// page's `Set-Cookie`.
+    private func loadPage(port: UInt16, cookie: String? = nil) async throws -> (cookie: String, header: String) {
+        let page = try await RawClient(port: port)
+        page.send(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n" + (cookie.map { "Cookie: \($0)\r\n" } ?? "") + "\r\n")
+        let response = await page.response()
+        let header = try #require(
+            response.components(separatedBy: "\r\n").first { $0.hasPrefix("Set-Cookie: ") }, "no cookie: \(response)")
+        let value = String(header.dropFirst("Set-Cookie: ".count))
+        return (String(value.prefix { $0 != ";" }), value)
+    }
+
+    /// Each replacing enrolment: the phone that went, and the one that took its place.
+    private func replacements(_ received: Received) -> [[String]] {
+        received.events.withLock {
+            $0.compactMap { if case .enrolled(let id, _, _, _, let old?) = $0 { [old, id] } else { nil } }
+        }
+    }
+
+    /// Safari may delete the loader's `localStorage` but keeps cookies a server set. Without the
+    /// mark, the browser that lost its pairing and scanned again was a second phone, and the TV
+    /// listed it twice (and the old credential kept a place of the eight).
+    @Test("A browser that lost its storage and pairs again replaces its old entry: the old credential opens nothing")
+    func samePhonePairsAgain() async throws {
+        let (server, port, received) = try await start(keys: RemoteKeys(code: code, typedCode: typedCode))
+        defer { server.stop() }
+        let (cookie, header) = try await loadPage(port: port)
+        #expect(header.contains("HttpOnly") && header.contains("Path=/") && header.contains("Max-Age=34560000"))
+        #expect(!header.contains("Domain"), "host-only: the TV's own name or address, no other host")
+        let first = try await enrol(port: port, cookie: cookie)
+        first.client.close()
+        #expect(await waitForEvent(received) { $0 == .phonesChanged([]) })
+
+        // Storage gone, the cookie kept: the page loads again (the same mark comes back) and enrols
+        // with the code now on screen.
+        let (again, _) = try await loadPage(port: port, cookie: cookie)
+        #expect(again == cookie, "the page keeps the browser's mark, for 400 days more")
+        let second = try await enrol(port: port, code: latestCode(received), cookie: cookie)
+        let ids = enrolledIDs(received)
+        try #require(ids.count == 2)
+        #expect(replacements(received) == [[ids[0], ids[1]]])
+        #expect(
+            received.events.withLock { $0 }.contains {
+                if case .enrolled(_, _, _, let details, _) = $0 {
+                    details.mark == BrowserMark.digest(in: cookie)
+                } else {
+                    false
+                }
+            }, "the app keeps the mark with the new phone")
+        try await expectClosed(port: port, token: first.credential.token, code: 4401, "the old entry was replaced")
+        second.client.close()
+        _ = try await pair(port: port, with: second.credential)
+    }
+
+    @Test("Another browser, or none, pairs as another phone; so does the same browser while its phone is connected")
+    func otherBrowsersAddPhones() async throws {
+        let (server, port, received) = try await start(keys: RemoteKeys(code: code, typedCode: typedCode))
+        defer { server.stop() }
+        let (cookie, _) = try await loadPage(port: port)
+        let (other, _) = try await loadPage(port: port)
+        #expect(other != cookie, "each browser gets a mark of its own")
+        let first = try await enrol(port: port, cookie: cookie)
+        first.client.close()
+        #expect(await waitForEvent(received) { $0 == .phonesChanged([]) })
+        let second = try await enrol(port: port, code: latestCode(received), cookie: other)
+        let third = try await enrol(port: port, code: latestCode(received))
+        // The first phone is connected now: an enrolment from its browser is not that phone losing
+        // its pairing, so it replaces nothing (and a copied cookie cannot push a phone in use out).
+        let (live, _) = try await pair(port: port, with: first.credential)
+        #expect(await waitForEvent(received) { if case .phonesChanged(let ids) = $0 { ids.count == 3 } else { false } })
+        let fourth = try await enrol(port: port, code: latestCode(received), cookie: cookie)
+        #expect(replacements(received).isEmpty)
+        #expect(enrolledIDs(received).count == 4)
+        for client in [live, second.client, third.client, fourth.client] { client.close() }
+        _ = try await pair(port: port, with: first.credential)
+    }
+
+    @Test("With every place taken, the same browser pairing again still pairs, in its old entry's place")
+    func fullButSameBrowser() async throws {
+        var phones: [String: RemotePairing] = [:]
+        for index in 0..<RemoteKeys.maxPhones { phones["\(index)"] = RemotePairing.generate() }
+        let cookie = "\(BrowserMark.name)=\(BrowserMark.generate())"
+        let mark = try #require(BrowserMark.digest(in: cookie))
+        let (server, port, received) = try await start(
+            keys: RemoteKeys(code: code, typedCode: typedCode, phones: phones, marks: ["3": mark]))
+        defer { server.stop() }
+        let enrolled = try await enrol(port: port, cookie: cookie)
+        let id = try #require(enrolledIDs(received).first)
+        #expect(replacements(received) == [["3", id]])
+        try await expectClosed(port: port, token: try #require(phones["3"]).token, code: 4401, "phone 3 was replaced")
+        enrolled.client.close()
+    }
+
+    @Test("A phone paired before marks gets its browser's mark when it connects, and is replaced by it later")
+    func markLearnedOnConnect() async throws {
+        let (server, port, received) = try await start()
+        defer { server.stop() }
+        let (cookie, _) = try await loadPage(port: port)
+        let mark = try #require(BrowserMark.digest(in: cookie))
+        let (client, _, _) = try await connect(port: port, with: pairing, cookie: cookie)
+        #expect(await waitForEvent(received) { $0 == .phoneMarked(id: "p", mark: mark) })
+        client.close()
+        #expect(await waitForEvent(received) { $0 == .phonesChanged([]) })
+        let (again, _, _) = try await connect(port: port, with: pairing, cookie: cookie)
+        again.close()
+        #expect(await waitForEvent(received) { $0 == .phonesChanged([]) })
+        let marked = received.events.withLock { $0.filter { if case .phoneMarked = $0 { true } else { false } } }
+        #expect(marked.count == 1, "a mark the TV already has is not news")
+        _ = try await enrol(port: port, cookie: cookie)
+        let id = try #require(enrolledIDs(received).first)
+        #expect(replacements(received) == [["p", id]])
+    }
+
+    @Test("A page load without a valid mark gets a new one; the WebSocket and other files set none")
+    func markOnlyFromThePage() async throws {
+        let (server, port, _) = try await start(
+            files: [.loader: Array("<p>loader</p>".utf8), .nacl: Array("nacl".utf8)])
+        defer { server.stop() }
+        let (fresh, _) = try await loadPage(port: port, cookie: "\(BrowserMark.name)=short; other=1")
+        #expect(BrowserMark.value(in: fresh) != nil && !fresh.hasSuffix("=short"))
+        let nacl = try await RawClient(port: port)
+        nacl.send("GET /nacl.js HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
+        #expect(!(await nacl.response()).contains("Set-Cookie"))
+        let socket = try await RawClient(port: port)
+        socket.send(upgradeRequest(port: port, token: pairing.token, origin: "http://127.0.0.1:\(port)"))
+        let head = await socket.wait { buffer, _ in String(decoding: buffer, as: UTF8.self).contains("\r\n\r\n") }
+        #expect(!String(decoding: head, as: UTF8.self).contains("Set-Cookie"))
+        socket.close()
     }
 
     @Test("A phone's session open and closed tells the app when it was seen, and which phones are connected")

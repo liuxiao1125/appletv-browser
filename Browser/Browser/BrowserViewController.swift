@@ -92,6 +92,8 @@ final class BrowserViewController: UIViewController {
     private weak var installSheet: UIViewController?
     /// The Remote Controls Guide while it is presented (`presentControlsGuide`).
     private weak var controlsGuide: UIViewController?
+    /// The first launch's guide to the remote while it is presented (`showFirstLaunchGuideIfDue`).
+    private weak var firstLaunchGuide: UIViewController?
     private var isShowingInstallSheet: Bool { installSheet?.presentingViewController != nil }
     /// The last install sheet's address and when it closed.
     private var lastInstallRequest: (url: URL, closed: Date)?
@@ -160,6 +162,11 @@ final class BrowserViewController: UIViewController {
     /// What the pill last saw of the shown tab, to tell a new site and a load's start and end.
     private var pillSite: String?
     private var pillSawLoading = false
+    /// The shown tab's load, for the pill's "Still loading" note (`StalledLoad`), the tab it is
+    /// about, and the look again when the note comes due.
+    private var stalledLoad = StalledLoad()
+    private var stalledLoadTab: UUID?
+    private var stalledLoadCheck: DispatchWorkItem?
     /// Smart focus: the arrow press or the swipe began with the page at its top, so an Up that
     /// finds nothing above raises the toolbar; one that scrolled first does not (fresh Up only).
     private var linkUpMayRaiseToolbar = false
@@ -191,6 +198,9 @@ final class BrowserViewController: UIViewController {
     /// (`BrowserTab.documentCount`): closing it, or another document in it, may end the session or
     /// its hand-back (`NativePlayerSession`).
     private weak var nativePlayerTab: BrowserTab?
+    /// Adds the page's subtitles that reach the shown video after the player opened
+    /// (`LateSubtitles`); set while a player is open.
+    private var nativePlayerLateSubtitles: ((PageVideo) -> Void)?
     private var nativePlayerDocument = 0
     /// The native player asked its page for a fresh address and the page reloads for it
     /// (`freshStream`): the new document is the player's own, its media stays paused under it.
@@ -249,6 +259,10 @@ final class BrowserViewController: UIViewController {
     private var phoneEdgePush = EdgePush()
     /// Every `observe` running, cancelled when the browser leaves its profile.
     private var observations: [Task<Void, Never>] = []
+    /// The app's notifications this browser follows, removed when it leaves its profile: an old
+    /// browser that something still holds after a switch must not save its emptied tab list over
+    /// its profile's when the app goes to the background.
+    private var notificationObservers: [NotificationObservation] = []
     private var hoverNeedsCheck = false
     private var lastHoverCheck: CFTimeInterval = 0
     /// The focus guard in `tick`: when it last looked, and how long focus has been lost.
@@ -269,6 +283,20 @@ final class BrowserViewController: UIViewController {
     private var clickCounter = ClickCounter()
     /// Holds the pointer still from a Select press until its click is sent (`PointerFreeze`).
     private var pointerFreeze = PointerFreeze()
+    /// Keyboard mode (C7): the arrow held down while it sends its key, and its repeat.
+    private var heldKey: (press: UIPress, rule: KeyRepeat)?
+    /// Hide Pointer When Idle (C3): when the pointer fades, and whether it has.
+    private var pointerIdle = PointerIdle(
+        now: CACurrentMediaTime(), wait: TestMode.pointerIdleSeconds ?? PointerIdle.delay)
+    /// The page menu's Magnifier (C6): the lens beside the pointer, and the tab it was turned on
+    /// in, nil while it is off. It shows only over that tab's page with the pointer.
+    private let magnifier = MagnifierView()
+    private weak var magnifierTab: BrowserTab?
+    /// The lens is taken again when the pointer moves, and at least every `magnifierRefresh`
+    /// seconds for what moves on the page under a still pointer.
+    private var magnifierNeedsRefresh = false
+    private var lastMagnifierRefresh: CFTimeInterval = 0
+    private static let magnifierRefresh: CFTimeInterval = 0.1
     private var isClickInFlight = false
     /// Arrow buttons held down while they move the pointer, when the hold began, and how far
     /// the pointer has gone since (`PointerKeys`).
@@ -349,6 +377,9 @@ final class BrowserViewController: UIViewController {
         case menu(tab: BrowserTab, url: URL?, owner: BrowserTab.LinkOwner)
     }
     private var linkHover = LinkHoverState.none
+    /// The ring the page moved after a click (`followSelect`), by its serial, and when: Select
+    /// waits `LinkNavigation.movedRingSettle` before it acts on it.
+    private var ringMovedByPage: (serial: Int, at: CFTimeInterval)?
     /// The targets the ring's element held when the ring moved onto it (`LinkNavigation.contained`),
     /// in page coordinates: after Select, new ones are controls it showed (`followSelect`).
     private var linkFocusHeld: [CGRect] = []
@@ -430,6 +461,7 @@ final class BrowserViewController: UIViewController {
         view.addSubview(linkRing)
         findRing.accessibilityIdentifier = "find.match"
         view.addSubview(findRing)
+        view.addSubview(magnifier)
 
         pill.translatesAutoresizingMaskIntoConstraints = false
         pill.alpha = 0
@@ -544,6 +576,7 @@ final class BrowserViewController: UIViewController {
                 self?.cursor.accentColor = theme.uiColor
                 self?.linkRing.accentColor = theme.uiColor
                 self?.findRing.accentColor = theme.uiColor
+                self?.magnifier.accentColor = theme.uiColor
                 // The paragraph Read Aloud marks is washed in the accent.
                 for tab in self?.tabManager.tabs ?? [] { tab.restyleReader() }
             })
@@ -569,40 +602,37 @@ final class BrowserViewController: UIViewController {
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: BrowserViewController, _) in
             controller.appearanceChanged()
         }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.applicationDidEnterBackground() } }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.clearHistoryIfLeaving()
-                BrowserStore.shared.flush()
-            }
-        }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.restoreFocusIfLost()
-                self?.updateMedia()
-            }
-        }
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.sizeLimitExceededNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.defaultsPassedSizeLimit() } }
-        // A keep suite refused a write (docs/storage.md, The keep suite): what changed was undone
-        // where it changed; the TV says so.
-        NotificationCenter.default.addObserver(forName: KeepDefaults.writeRefused, object: nil, queue: .main) {
-            [weak self] note in
-            let key = note.userInfo?["key"] as? String ?? ""
-            let reason = note.userInfo?["reason"] as? String ?? ""
-            MainActor.assumeIsolated { self?.keepWriteRefused(key: key, reason: reason) }
-        }
-        // The pointer means nothing to someone who cannot see it: VoiceOver gets smart focus.
-        NotificationCenter.default.addObserver(
-            forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.applySmartFocus() } }
+        notificationObservers += [
+            NotificationObservation(UIApplication.didEnterBackgroundNotification) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applicationDidEnterBackground() }
+            },
+            NotificationObservation(UIApplication.willTerminateNotification) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.clearHistoryIfLeaving()
+                    BrowserStore.shared.flush()
+                }
+            },
+            NotificationObservation(UIApplication.didBecomeActiveNotification) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.restoreFocusIfLost()
+                    self?.updateMedia()
+                }
+            },
+            NotificationObservation(UserDefaults.sizeLimitExceededNotification) { [weak self] _ in
+                MainActor.assumeIsolated { self?.defaultsPassedSizeLimit() }
+            },
+            // A keep suite refused a write (docs/storage.md, The keep suite): what changed was undone
+            // where it changed; the TV says so.
+            NotificationObservation(KeepDefaults.writeRefused) { [weak self] note in
+                let key = note.userInfo?["key"] as? String ?? ""
+                let reason = note.userInfo?["reason"] as? String ?? ""
+                MainActor.assumeIsolated { self?.keepWriteRefused(key: key, reason: reason) }
+            },
+            // The pointer means nothing to someone who cannot see it: VoiceOver gets smart focus.
+            NotificationObservation(UIAccessibility.voiceOverStatusDidChangeNotification) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applySmartFocus() }
+            },
+        ]
 
         tabManager.restoreSession()
         idleTabTimer = Timer.scheduledTimer(
@@ -631,12 +661,30 @@ final class BrowserViewController: UIViewController {
         super.viewDidAppear(animated)
         if !BrowserWebView.isEngineAvailable {
             presentEngineUnavailableAlert()
-        } else {
-            // Code waiting for the TV's yes comes first (restored add-ons, trusted rules). A new
-            // profile no longer opens on the Remote Controls Guide: its first page teaches
-            // Play/Pause instead (`showFirstPageHintIfDue`), and the guide is in Settings.
-            _ = TVQuestions.shared.ask(in: self)
+        } else if !TVQuestions.shared.ask(in: self) {
+            // Code waiting for the TV's yes comes first (restored add-ons, trusted rules); the
+            // guide to the remote, if due, waits for the next launch.
+            showFirstLaunchGuideIfDue()
         }
+    }
+
+    /// The first launch's guide to the remote (C58), once per install: the device's
+    /// `remoteGuide.shown` (`FirstLaunchGuide`). Marked when it shows, so closing it any way, or
+    /// leaving the app with it open, is the one time. Not under the profile lock, and never in a
+    /// test launch (`TestMode.noRemoteGuide`).
+    private func showFirstLaunchGuideIfDue() {
+        let device = ProfileStorage.device
+        guard
+            FirstLaunchGuide.isDue(
+                shown: device.bool(forKey: FirstLaunchGuide.shownKey), skippedForTests: TestMode.noRemoteGuide,
+                isCovered: presentedViewController != nil, isLocked: ProfileLockState.isLocked)
+        else { return }
+        device.set(true, forKey: FirstLaunchGuide.shownKey)
+        PressLog.note("First launch: the guide to the remote")
+        firstLaunchGuide = presentPanel(
+            FirstLaunchGuideView(
+                dismiss: { [weak self] in self?.dismiss(animated: true) },
+                onPlayPause: { [weak self] in self?.handlePlayPause() }))
     }
 
     /// Every dismissal that takes the native player off screen ends its session, whoever asked:
@@ -666,7 +714,9 @@ final class BrowserViewController: UIViewController {
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         Diagnostics.log(
-            .memory, "Memory warning with \(tabManager.tabs.count) tabs; background tabs suspended, thumbnails dropped")
+            .memory,
+            "Memory warning with \(tabManager.tabs.count) tabs at \(ContentBlocker.memoryFootprint()) MB; "
+                + "background tabs suspended, thumbnails dropped")
         // Tabs have no limit, and each thumbnail is a bitmap of 1 to 4 MB (640 points wide), so
         // with many tabs they add up. The tab overview shows the site icon until the tab is left again.
         for tab in tabManager.tabs where tab !== currentTab {
@@ -928,41 +978,79 @@ final class BrowserViewController: UIViewController {
     /// keeps running. Last, WebKit's processes are told to end; the shader cache every profile
     /// shares goes once they have, and the next browser makes no web view before that
     /// (`WebKitProcesses`). The caller replaces the root view controller afterwards.
+    ///
+    /// Each step that waits gets at most `ProfileLeave.Step.limit`; past it the switch goes on
+    /// without that answer (`leaveStepTimedOut`), so a dismissal or a WebKit call that never
+    /// answers cannot hold the switch (docs/bugs/2026-12-01-profile-switch-old-audio.md).
     func leaveProfile() async {
-        for step in ProfileLeave.steps {
-            switch step {
-            case .silence:
-                silenceForLeave()
-            case .dismissScreens:
-                // A screen already on its way out (the native player, which its end dismissed)
-                // would never call back on a second dismissal.
-                if let presented = presentedViewController, !presented.isBeingDismissed {
-                    await withCheckedContinuation { continuation in
-                        dismiss(animated: false) { continuation.resume() }
-                    }
+        await ProfileLeave.run { [self] step in
+            await performLeave(step)
+        } timedOut: { [self] step in
+            leaveStepTimedOut(step)
+        }
+    }
+
+    private func performLeave(_ step: ProfileLeave.Step) async {
+        switch step {
+        case .silence:
+            silenceForLeave()
+        case .dismissScreens:
+            // A screen already on its way out (the native player, which its end dismissed)
+            // would never call back on a second dismissal.
+            if let presented = presentedViewController, !presented.isBeingDismissed {
+                await withCheckedContinuation { continuation in
+                    dismiss(animated: false) { continuation.resume() }
                 }
-            case .readSessionStorage:
-                for tab in tabManager.tabs where tab.webView != nil && !tab.isPrivate {
-                    await tab.refreshSessionStorage()
-                }
-            case .save:
-                tabManager.saveSession()
-                library.saveNow()
-                BrowserStore.shared.flush()
-            case .backUpCookies:
-                await CookieVault.backUpNow()
-            case .closeTabs:
-                for task in observations { task.cancel() }
-                observations = []
-                tabObservation?.cancel()
-                idleTabTimer?.invalidate()
-                tabManager.closeForProfileSwitch()
-                mediaUpdate += 1
-                _ = mediaCenter.update(tab: nil, webKitState: nil, isAppActive: true, isNativePlayerShown: false)
-                removePrivacyCover()
-            case .endProcesses:
-                WebKitProcesses.beginEnding()
             }
+        case .readSessionStorage:
+            // All at once, so a page that never answers costs only its own tab's newest copy.
+            let reads = tabManager.tabs.filter { $0.webView != nil && !$0.isPrivate }.map { tab in
+                Task { await tab.refreshSessionStorage() }
+            }
+            for read in reads { await read.value }
+        case .save:
+            tabManager.saveSession()
+            library.saveNow()
+            BrowserStore.shared.flush()
+        case .backUpCookies:
+            await CookieVault.backUpNow()
+        case .closeTabs:
+            for task in observations { task.cancel() }
+            observations = []
+            notificationObservers = []
+            tabObservation?.cancel()
+            idleTabTimer?.invalidate()
+            tabManager.closeForProfileSwitch()
+            mediaUpdate += 1
+            _ = mediaCenter.update(tab: nil, webKitState: nil, isAppActive: true, isNativePlayerShown: false)
+            removePrivacyCover()
+        case .endProcesses:
+            WebKitProcesses.beginEnding()
+        }
+    }
+
+    /// A step of the leave did not answer within its limit; the switch goes on without it. What it
+    /// still waits for runs on and may answer later, after the next profile is active, so each
+    /// late answer is made harmless here or where it lands.
+    private func leaveStepTimedOut(_ step: ProfileLeave.Step) {
+        let limit = step.limit.map { "\($0.components.seconds) s" } ?? "its limit"
+        switch step {
+        case .dismissScreens:
+            Diagnostics.log(
+                .storage, "Profile leave: the screens over the page did not close within \(limit); left anyway")
+        case .readSessionStorage:
+            // A late answer finds its tab closed (`refreshSessionStorage` checks the web view) and
+            // is dropped; the save kept the copy read before.
+            Diagnostics.log(
+                .storage, "Profile leave: no session storage from WebKit within \(limit); saved the last copy")
+        case .backUpCookies:
+            // The read still waiting never writes: by then the profile may be deleted, and a late
+            // write would bring its copy back.
+            CookieVault.abandonBackup()
+            Diagnostics.log(
+                .storage, "Profile leave: WebKit's cookies not read within \(limit); the Keychain copy stays as it was")
+        case .silence, .save, .closeTabs, .endProcesses:
+            break
         }
     }
 
@@ -1064,7 +1152,7 @@ final class BrowserViewController: UIViewController {
                     $0.tab === left ? (url: $0.url, candidate: $0.candidate) : nil
                 }
             }
-            let kept = tab.leftLinkFocus.flatMap { $0.url == tab.url ? $0 : nil }
+            let kept = tab.leftLinkFocus.flatMap { Self.samePage($0.url, tab.url) ? $0 : nil }
             tab.leftLinkFocus = nil
             // The shown tab was closed from the open sidebar (Close Tab on the current tab's row): the
             // tab after it is shown, but nothing was chosen, and the sidebar stays open with focus on
@@ -1175,6 +1263,7 @@ final class BrowserViewController: UIViewController {
             isGuest: ProfileContext.current.isGuest,
             recentlyClosed: isPrivate ? [] : tabManager.recentlyClosed,
             onOpen: { [weak self] url in self?.currentTab?.load(url) },
+            onOpenApp: { [weak self] app in self?.openApp(app) },
             onResume: { [weak self] url in
                 guard let self, let tab = self.currentTab else { return }
                 self.resumeTab = tab
@@ -1428,11 +1517,26 @@ final class BrowserViewController: UIViewController {
         case .normal:
             break
         }
+        if isKeyMode {
+            sendKey(.enter, .tap)
+            return
+        }
         if isSmartFocus {
             activateLink()
             return
         }
+        if revealRestingPointer() { return }
         performClick()
+    }
+
+    /// Hide Pointer When Idle (C3): a Select while the pointer has faded only brings it back, since
+    /// nobody can see where its click would land. True when it did.
+    private func revealRestingPointer() -> Bool {
+        guard pointerIdle.select(at: CACurrentMediaTime()) else { return false }
+        cursor.isResting = false
+        pointerFreeze.release()
+        Diagnostics.log(.input, "Select brought the faded pointer back, no click")
+        return true
     }
 
     /// Held Select on a page: over an http or https link, the link menu (`LinkActions`, C5), with
@@ -1458,6 +1562,8 @@ final class BrowserViewController: UIViewController {
         default: return
         }
         guard !isPageCovered, let tab = currentTab else { return }
+        // A held Select on a faded pointer only brings it back too: no link menu, no grab.
+        if mode == .normal, !isSmartFocus, revealRestingPointer() { return }
         pointerFreeze.release()
         let hold = HeldSelect.action(
             mode: pageMode, isDragging: mode == .drag, site: sitePointer,
@@ -1567,6 +1673,8 @@ final class BrowserViewController: UIViewController {
             String(
                 localized: "Use Click Only",
                 comment: "The link menu's row that switches this page to the pointer that only clicks")
+        // The hold never switches a page to Keyboard mode (`LinkActions.switchTarget`).
+        case .usePointerMode(.keys): PointerMode.keys.localizedName
         }
     }
 
@@ -1616,6 +1724,16 @@ final class BrowserViewController: UIViewController {
     /// Guide it closes the guide, as if the guide were not there (owner, 2026-11-12: before this
     /// Play/Pause did nothing until the guide was closed); Settings, under it, takes no Play/Pause.
     @objc func handlePlayPause() {
+        if let guide = firstLaunchGuide, isShowingControlsGuide {
+            // Over the browser: the guide goes and the press takes its step (the guide's first row).
+            PressLog.note("Play/Pause tap: closes the first launch's guide, then the toolbar")
+            cancelGrab()
+            // The start page came up under the guide, so its close would send focus from the
+            // toolbar back to the shelves (`focusShownTabIfLeftInToolbar`) and undo the step.
+            focusShownTabAfterScreen = false
+            guide.presentingViewController?.dismiss(animated: true) { [weak self] in self?.stepPlayPauseCycle() }
+            return
+        }
         if isShowingControlsGuide {
             PressLog.note("Play/Pause tap: closes the controls guide, back to Settings")
             cancelGrab()
@@ -1675,12 +1793,12 @@ final class BrowserViewController: UIViewController {
         applyToolbar(toolbar.handle(.playPause(focusInToolbar: isToolbarFocused), now: now))
     }
 
-    /// The Remote Controls Guide is the topmost screen, with nothing over it.
+    /// The Remote Controls Guide, or the first launch's guide, is the topmost screen, with nothing
+    /// over it. The phone's Menu then presses Play/Pause, as the Siri Remote's does (`PhoneRemote`).
     var isShowingControlsGuide: Bool {
-        guard let guide = controlsGuide else { return false }
         var top: UIViewController = self
         while let next = top.presentedViewController { top = next }
-        return top === guide
+        return (controlsGuide != nil && top === controlsGuide) || (firstLaunchGuide != nil && top === firstLaunchGuide)
     }
 
     /// The Remote Controls Guide, from Settings > Siri Remote, over Settings: Done and Back come back
@@ -1801,6 +1919,9 @@ final class BrowserViewController: UIViewController {
             // A thumb that slides while it presses the clickpad must not move the click off target.
             if press.type == .select, !isPageCovered, !isToolbarRaisedOverPage {
                 pointerFreeze.freeze(at: CACurrentMediaTime())
+                // A press on a shown pointer keeps it shown until its click; on a faded one the
+                // press only brings it back (`revealRestingPointer`).
+                if !pointerIdle.isHidden { pointerIdle.moved(at: CACurrentMediaTime()) }
             }
             if handlePress(press) {
                 consumedPresses.insert(press.type)
@@ -1868,7 +1989,7 @@ final class BrowserViewController: UIViewController {
             let arrow = ArrowPress.action(
                 isDragging: mode == .drag,
                 arrowsMovePointer: settings.arrowButtons == .movePointer, touchMovesPointer: touchMovesPointer,
-                smartFocus: isSmartFocus)
+                smartFocus: isSmartFocus, keyMode: isKeyMode)
             // Over a video in full screen, Left and Right skip it 10 s, as in the TV app (C19).
             if let seconds = MediaSeek.arrowSkip(
                 Self.linkDirection(of: type), arrow: arrow, videoFullScreen: isVideoFullScreen(tab))
@@ -1883,6 +2004,11 @@ final class BrowserViewController: UIViewController {
             }
             if arrow == .moveRing, let direction = Self.linkDirection(of: type) {
                 beginLinkArrow(press, direction: direction)
+                return true
+            }
+            // Keyboard mode: the arrow is the page's; Page Up and Page Down still jump.
+            if arrow == .sendKey, let direction = Self.linkDirection(of: type) {
+                beginKey(press, key: PageKey(direction))
                 return true
             }
             // Up, with the page already at its top, raises the toolbar instead of jumping
@@ -1937,6 +2063,11 @@ final class BrowserViewController: UIViewController {
             toast.show(String(localized: "Hide an Element stopped"))
             return true
         }
+        // The lens is the last thing turned on over the page: Back ends it before going anywhere.
+        if magnifierTab === tab, !magnifier.isHidden {
+            endMagnifier("Back")
+            return true
+        }
         if let webView = tab.webView, webView.fullscreenState != 0 {
             webView.exitFullscreen()
             return true
@@ -1965,10 +2096,26 @@ final class BrowserViewController: UIViewController {
             return true
         }
         if tab.canGoBack || tab.webView?.canGoBack == true {
+            let backsToLeave = tab.navigationTree.siteExit?.backs
             tab.goBack()
+            showLeaveSiteHintIfDue(backsToLeave: backsToLeave)
             return true
         }
         return false
+    }
+
+    /// "To leave this site at once…", once per profile, on a Back that walks a site's own pages
+    /// with more of them behind it (`LeaveSiteHint`, `TeachingHint.leaveSiteFromTabHistory`).
+    private func showLeaveSiteHintIfDue(backsToLeave: Int?) {
+        guard
+            LeaveSiteHint.mayShow(
+                backsToLeave: backsToLeave, isGuest: ProfileContext.current.isGuest,
+                isLocked: ProfileLockState.isLocked),
+            TeachingHintStore.takeFirstTime(.leaveSiteFromTabHistory)
+        else { return }
+        let text = String(
+            localized: "To leave this site at once, hold Select on Back in the toolbar, then Leave This Site")
+        toast.show(text, for: MotionToken.hintVisible.value)
     }
 
     /// The phone's Back over the page: the raised toolbar goes whatever raised it, since the phone's
@@ -2036,6 +2183,7 @@ final class BrowserViewController: UIViewController {
 
     private func releaseArrows(_ presses: Set<UIPress>) {
         if let held = heldLinkArrow, presses.contains(held.press) { heldLinkArrow = nil }
+        if let held = heldKey, presses.contains(held.press) { endKey() }
         if let held = heldVideoSkip, presses.contains(held.press) { heldVideoSkip = nil }
         var released = false
         for press in presses where heldArrows.ended(press) { released = true }
@@ -2106,6 +2254,52 @@ final class BrowserViewController: UIViewController {
     /// the highlight (`LinkNavigation`). Drag mode is not, whatever the page's mode.
     private var isSmartFocus: Bool { mode == .normal && pageMode == .smartFocus }
 
+    /// Keyboard mode (C7, `PageKey`): no pointer and no highlight; the arrows, the swipes and Select
+    /// are keys for the page. Play/Pause and Back stay the browser's, and a held Select switches
+    /// the page to the pointer.
+    private var isKeyMode: Bool { mode == .normal && pageMode == .keys }
+
+    /// How keys reach the page: WebKit's own presses with Trusted Clicks on, else the script.
+    private var keyDelivery: KeyDelivery {
+        KeyDelivery.route(trustedInput: settings.trustedClicks, webKitCanPress: WebKitRuntime.keyInteraction != nil)
+    }
+
+    /// Sends one stroke of `key` to the shown page (`BrowserTab.sendKey`). Enter counts as the
+    /// viewer's click, for what it starts (This Site > Autoplay).
+    private func sendKey(_ key: PageKey, _ stroke: KeyStroke) {
+        guard let tab = currentTab, !isPageCovered else { return }
+        if key == .enter { tab.noteUserClick() }
+        tab.sendKey(key, stroke, delivery: keyDelivery)
+    }
+
+    /// An arrow in Keyboard mode: its keydown now; held, `repeatHeldKey` repeats it.
+    private func beginKey(_ press: UIPress, key: PageKey) {
+        if heldKey != nil { endKey() }
+        heldKey = (press, KeyRepeat(key: key, at: CACurrentMediaTime()))
+        sendKey(key, .down)
+    }
+
+    /// The held arrow's keyup.
+    private func endKey() {
+        guard let held = heldKey else { return }
+        heldKey = nil
+        sendKey(held.rule.key, .up)
+    }
+
+    /// Repeats the held arrow's key every `KeyRepeat.interval` once held `KeyRepeat.delay`. A
+    /// release that never arrived (the press ended, a screen came up, the page left Keyboard mode)
+    /// sends its keyup, so the page never keeps a key down.
+    private func repeatHeldKey(at now: CFTimeInterval) {
+        guard let held = heldKey else { return }
+        if presentedViewController != nil || isPageCovered || !isKeyMode || held.press.phase == .ended
+            || held.press.phase == .cancelled
+        {
+            endKey()
+            return
+        }
+        if heldKey?.rule.due(at: now) == true { sendKey(held.rule.key, .repeatDown) }
+    }
+
     /// Shows or hides what smart focus draws after the mode or the setting changed: the pointer
     /// goes, and the ring comes onto the element nearest where the pointer was; leaving smart
     /// focus hides the ring and brings the pointer back where the ring was.
@@ -2113,8 +2307,10 @@ final class BrowserViewController: UIViewController {
     /// put it on yet (`needsFirstHighlight`).
     private func applySmartFocus(placeRing: Bool = true) {
         let on = isSmartFocus && !isPageCovered
+        // Keyboard mode has no pointer either.
+        let noPointer = (isSmartFocus || isKeyMode) && !isPageCovered
         UIView.animate(withDuration: 0.2) {
-            self.cursor.alpha = on ? 0 : 1
+            self.cursor.alpha = noPointer ? 0 : 1
         }
         if on {
             if placeRing, !linkRing.isShown { moveLinkFocus(nil) }
@@ -2376,7 +2572,8 @@ final class BrowserViewController: UIViewController {
 
     /// Whether the ring's drawn label is still where the reading saw it: same page, scroll and zoom.
     private func drawnFocusHolds(_ tab: BrowserTab, webView: BrowserWebView) -> Bool {
-        guard let focus = visionFocus, focus.tab === tab, focus.url == tab.url, let reading = visionReading else {
+        guard let focus = visionFocus, focus.tab === tab, Self.samePage(focus.url, tab.url), let reading = visionReading
+        else {
             return false
         }
         return reading.shows(
@@ -2460,6 +2657,12 @@ final class BrowserViewController: UIViewController {
             moveLinkFocus(nil)
             return
         }
+        // The page moved the ring a moment ago: this press may have been meant before it moved.
+        if let moved = ringMovedByPage, moved.serial == linkFocusSerial,
+            !LinkNavigation.selectActs(movedAt: moved.at, now: CACurrentMediaTime())
+        {
+            return
+        }
         let serial = linkFocusSerial
         Task {
             let now = await tab.linkRect(of: focus.candidate)
@@ -2498,12 +2701,19 @@ final class BrowserViewController: UIViewController {
     }
 
     /// After Select clicked the ring's element, the page may put something else there. For
-    /// about two seconds, unless the ring moves or the page goes: when the element went away and
+    /// about two seconds, unless the ring moves or the page goes (a new fragment keeps the page,
+    /// as YouTube's `#searching` does): when the element went away and
     /// something took its place (`LinkNavigation.replacement`: a play poster the page replaced
     /// with its player), the ring moves onto it, so the next Select starts the film; when the
     /// element now holds targets it did not when the ring came (a player that showed its
     /// controls), the ring moves onto the new one nearest the hidden pointer, which sat on the
-    /// element's middle (its play button). Second trial, 2026-11-15.
+    /// element's middle (its play button). Second trial, 2026-11-15. When the element went away
+    /// and neither applies, the ring goes to the target the page focused
+    /// (`LinkNavigation.focusTaken`: a search box that opened a search bar at the top of the page;
+    /// new-user walkthrough, 2026-12-17), else to what now lies under that middle
+    /// (`LinkNavigation.successor`: a search button that became the search bar; first-time
+    /// walkthrough, 2026-12-16). A ring moved this way takes Select only after
+    /// `LinkNavigation.movedRingSettle`.
     private func followSelect(
         tab: BrowserTab, webView: BrowserWebView, owner: BrowserTab.LinkOwner, serial: Int, page: CGRect
     ) {
@@ -2512,7 +2722,9 @@ final class BrowserViewController: UIViewController {
         Task {
             for wait in [0.4, 0.8, 1.6] {
                 try? await Task.sleep(for: .seconds(wait))
-                guard tab === currentTab, tab.url == url, isSmartFocus, !isPageCovered, presentedViewController == nil
+                // A new fragment is the same page: YouTube's search box adds #searching.
+                guard tab === currentTab, Self.samePage(tab.url, url), isSmartFocus, !isPageCovered,
+                    presentedViewController == nil
                 else { return }
                 // An arrow moved the ring on: nothing to follow.
                 if linkFocus != nil, linkFocusSerial != serial { return }
@@ -2547,17 +2759,29 @@ final class BrowserViewController: UIViewController {
             let shown = LinkNavigation.added(
                 inside.map { rects[$0].offsetBy(dx: scan.scroll.x, dy: scan.scroll.y) }, since: held
             ).map { inside[$0] }
-            guard !shown.isEmpty else { return false }
-            let point = pagePoint(for: cursor.hotspot, in: webView)
-            let pointer = CGPoint(x: point.x - scan.scroll.x, y: point.y - scan.scroll.y)
-            index = LinkNavigation.nearest(
-                to: pointer, candidates: shown.map { rects[$0] }, visible: shown.map { !scan.candidates[$0].isHidden }
-            ).map { shown[$0] }
+            if !shown.isEmpty {
+                let point = pagePoint(for: cursor.hotspot, in: webView)
+                let pointer = CGPoint(x: point.x - scan.scroll.x, y: point.y - scan.scroll.y)
+                index = LinkNavigation.nearest(
+                    to: pointer, candidates: shown.map { rects[$0] },
+                    visible: shown.map { !scan.candidates[$0].isHidden }
+                ).map { shown[$0] }
+            }
+        }
+        // The element went away and nothing took its place: the field the page focused (a search
+        // box that opened a search bar elsewhere), else what the page put under the click (a
+        // search button that became the search bar), so the next Select acts there.
+        if index == nil, current == nil {
+            let visible = scan.candidates.map { !$0.isHidden }
+            index =
+                LinkNavigation.focusTaken(focused: scan.candidates.map(\.isFocused), visible: visible)
+                ?? LinkNavigation.successor(of: old, candidates: rects, visible: visible)
         }
         guard let index else { return false }
         followLinkHover(onto: scan.candidates[index], tab: tab)
         linkFocusHeld = Self.held(by: index, rects: rects, scroll: scan.scroll)
         await focusLink(scan.candidates[index], tab: tab, webView: webView)
+        ringMovedByPage = (linkFocusSerial, CACurrentMediaTime())
         return true
     }
 
@@ -2709,6 +2933,15 @@ final class BrowserViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refreshLinkRing() }
     }
 
+    /// Whether the ring's page is still the one shown: the same address, the fragment aside
+    /// (`PopupGuard.sameAddress`). YouTube's search box adds #searching, and a page that writes its
+    /// reading place into the fragment does so every few seconds; each took the ring away
+    /// (2026-12-17). A new path or query is another page, `pushState` included. A Text in Pictures
+    /// reading follows the same rule (`VisionText.Reading.shows`).
+    private static func samePage(_ a: URL?, _ b: URL?) -> Bool {
+        a == b || PopupGuard.sameAddress(a, b)
+    }
+
     private func clearLinkFocus() {
         linkFocus = nil
         linkFocusSerial += 1
@@ -2765,11 +2998,13 @@ final class BrowserViewController: UIViewController {
         let now = CACurrentMediaTime()
         // Smart focus: a swipe of a fifth of the surface moves the ring once (`LinkSwipe`); not
         // while Select is down or an arrow holds the ring.
-        if isSmartFocus {
+        if isSmartFocus || isKeyMode {
             lastTouchPoint = point
             lastTouchTimestamp = touch.timestamp
-            guard !pointerFreeze.isFrozen(at: now), heldLinkArrow == nil else { return }
-            if let direction = linkSwipe.move(dx: Double(delta.x), dy: Double(delta.y)) { moveLinkFocus(direction) }
+            guard !pointerFreeze.isFrozen(at: now), heldLinkArrow == nil, heldKey == nil else { return }
+            guard let direction = linkSwipe.move(dx: Double(delta.x), dy: Double(delta.y)) else { return }
+            // Keyboard mode: each step of a swipe is one press of that arrow.
+            if isKeyMode { sendKey(PageKey(direction), .tap) } else { moveLinkFocus(direction) }
             return
         }
         if pointerFreeze.isFrozen(at: now) || !touchMovesPointer
@@ -2828,7 +3063,9 @@ final class BrowserViewController: UIViewController {
     /// each time the page changed, so the phone's next click landed on the highlighted element
     /// rather than where the phone had moved (the phone's e2e double click, stage 6c).
     func movePointerFromPhone(by delta: CGPoint) {
-        if isSmartFocus, !UIAccessibility.isVoiceOverRunning, let tab = currentTab { switchPage(tab, to: .pointer) }
+        if isSmartFocus || isKeyMode, !UIAccessibility.isVoiceOverRunning, let tab = currentTab {
+            switchPage(tab, to: .pointer)
+        }
         if settings.edgeScrolling {
             phoneEdgePush.move(
                 from: cursor.hotspot, by: CGVector(dx: delta.x, dy: delta.y), in: view.bounds, at: CACurrentMediaTime())
@@ -2836,7 +3073,10 @@ final class BrowserViewController: UIViewController {
         moveCursor(by: delta)
     }
 
-    func moveCursor(by delta: CGPoint) {
+    func moveCursor(by move: CGPoint) {
+        // Half speed while the lens shows (`Magnifier.speed`): the thumb, the arrows, the phone.
+        let delta = magnifierTab != nil ? Magnifier.slowed(move) : move
+        if magnifierTab != nil { magnifierNeedsRefresh = true }
         let bounds = view.bounds
         var point = cursor.hotspot
         point.x = max(bounds.minX + 4, min(bounds.maxX - 4, point.x + delta.x))
@@ -2844,6 +3084,7 @@ final class BrowserViewController: UIViewController {
         cursor.hotspot = point
         hoverNeedsCheck = true
         lastPointerMove = CACurrentMediaTime()
+        if pointerIdle.moved(at: lastPointerMove) { cursor.isResting = false }
         if mode == .drag { stepGrab() }
         grabIfHeldLinkMoved()
         if delta != .zero { lastPointerHeading = CGVector(dx: delta.x, dy: delta.y) }
@@ -3064,7 +3305,10 @@ final class BrowserViewController: UIViewController {
         // A screen over the page gets the arrows' releases, so nothing it covers stays held.
         releaseLostArrows(all: presentedViewController != nil || isPageCovered)
         repeatHeldLinkArrow(at: link.timestamp)
+        repeatHeldKey(at: link.timestamp)
         repeatHeldVideoSkip(at: link.timestamp)
+        restPointerIfIdle(at: link.timestamp)
+        updateMagnifier(at: link.timestamp)
         guard presentedViewController == nil, !isPageCovered else { return }
         let dt = max(link.targetTimestamp - link.timestamp, 1.0 / 120.0)
 
@@ -3088,6 +3332,8 @@ final class BrowserViewController: UIViewController {
             if p.x > bounds.maxX - margin { delta.x = maxSpeed * (1 - (bounds.maxX - p.x) / margin) * dt }
             if delta != .zero {
                 scrollPageView(by: delta, animated: false)
+                // Pushing at an edge is using the pointer: it stays.
+                pointerIdle.moved(at: link.timestamp)
                 // The page moved under a held grab.
                 if mode == .drag { stepGrab() }
             }
@@ -3105,7 +3351,10 @@ final class BrowserViewController: UIViewController {
 
         // Snap to Links, once the pointer has come to rest after the user moved it.
         let now = link.timestamp
-        if mode == .normal, !isSmartFocus, settings.snapToLinks, !hasLookedForSnap, !isTouching, heldArrows.isEmpty,
+        // Not while the lens shows: the viewer aims at a target smaller than the snap's reach.
+        if mode == .normal, !isSmartFocus, !isKeyMode, settings.snapToLinks, magnifierTab == nil, !hasLookedForSnap,
+            !isTouching,
+            heldArrows.isEmpty,
             !pointerFreeze.isFrozen(at: now),
             snapTask == nil, now - lastPointerMove > PointerMagnet.restDelay
         {
@@ -3114,7 +3363,7 @@ final class BrowserViewController: UIViewController {
         }
 
         // Adaptive pointer: check what's under the cursor at up to ~8 Hz, one query at a time.
-        if mode == .normal, !isSmartFocus, hoverNeedsCheck, hoverTask == nil, now - lastHoverCheck > 0.12 {
+        if mode == .normal, !isSmartFocus, !isKeyMode, hoverNeedsCheck, hoverTask == nil, now - lastHoverCheck > 0.12 {
             hoverNeedsCheck = false
             lastHoverCheck = now
             updateHover()
@@ -3123,13 +3372,99 @@ final class BrowserViewController: UIViewController {
         reportHover(at: now)
     }
 
+    /// Hide Pointer When Idle (C3): fades the pointer after a few still seconds where it is the way
+    /// to use the page (Pointer and Click Only), never in Drag mode or with anything over the page
+    /// (`PointerIdle`). Held Select keeps it, so a hold never begins on a pointer about to fade.
+    private func restPointerIfIdle(at now: CFTimeInterval) {
+        let canHide =
+            settings.hideIdlePointer && mode == .normal && (pageMode == .pointer || pageMode == .clicksOnly)
+            && presentedViewController == nil && !isPageCovered && !isToolbarRaisedOverPage && !isSelectHeldDown
+            && heldArrows.isEmpty && magnifierTab == nil
+        if pointerIdle.tick(at: now, canHide: canHide) {
+            Diagnostics.log(.input, "The pointer faded after \(pointerIdle.wait.formatted()) s without a move")
+        }
+        cursor.isResting = pointerIdle.isHidden
+    }
+
+    // MARK: Magnifier
+
+    /// The page menu's Magnifier (C6): on, it shows the lens beside the pointer and the pointer
+    /// moves at half speed; off, both end. A page in smart focus or Keyboard switches to the
+    /// pointer for this page, as a held Select does: the lens follows the pointer. The menu closed
+    /// onto the toolbar; the page takes focus, so the lens shows at once.
+    private func toggleMagnifier(in tab: BrowserTab) {
+        pageChosen()
+        if magnifierTab === tab {
+            endMagnifier("the page menu")
+            return
+        }
+        guard !UIAccessibility.isVoiceOverRunning, tab.webView != nil else { return }
+        if pageMode != .pointer, pageMode != .clicksOnly { switchPage(tab, to: .pointer) }
+        magnifierTab = tab
+        magnifierNeedsRefresh = true
+        hasLookedForSnap = true
+        snapTask?.cancel()
+        snapTask = nil
+        if pointerIdle.moved(at: CACurrentMediaTime()) { cursor.isResting = false }
+        Diagnostics.log(.input, "Magnifier on")
+        toast.show(
+            String(
+                localized: "Magnifier on. Press Back to close it.",
+                comment: "Toast when the page menu's Magnifier shows the lens beside the pointer"))
+    }
+
+    private func endMagnifier(_ why: String) {
+        guard magnifierTab != nil else { return }
+        magnifierTab = nil
+        magnifier.hide()
+        Diagnostics.log(.input, "Magnifier off (\(why)): \(magnifier.takeSummary())")
+    }
+
+    /// Each frame: the lens beside the pointer while it may show (the page with the pointer, nothing
+    /// over it, not dragging); hidden, and kept on, while something covers the page. It ends when its
+    /// tab is no longer shown or the page leaves the pointer (a held Select back to smart focus, a
+    /// new page that forgets the switch).
+    private func updateMagnifier(at now: CFTimeInterval) {
+        guard let tab = magnifierTab else {
+            // Its tab closed: the reference let go without `endMagnifier`.
+            if !magnifier.isHidden { magnifier.hide() }
+            return
+        }
+        guard tab === currentTab else {
+            endMagnifier("another tab")
+            return
+        }
+        guard pageMode == .pointer || pageMode == .clicksOnly else {
+            endMagnifier("the page left the pointer")
+            return
+        }
+        guard mode == .normal, presentedViewController == nil, !isPageCovered, !isToolbarRaisedOverPage,
+            !cursor.isHidden, let webView = tab.webView
+        else {
+            if !magnifier.isHidden { magnifier.hide() }
+            magnifierNeedsRefresh = true
+            return
+        }
+        guard magnifierNeedsRefresh || now - lastMagnifierRefresh >= Self.magnifierRefresh else { return }
+        magnifierNeedsRefresh = false
+        lastMagnifierRefresh = now
+        let pointer = cursor.hotspot
+        let safe = view.bounds.insetBy(dx: SpacingToken.safeSide.value, dy: SpacingToken.safeTop.value)
+        let area = Magnifier.source(around: pointer)
+        let topLeft = convert(area.origin, from: view, to: webView)
+        let bottomRight = convert(CGPoint(x: area.maxX, y: area.maxY), from: view, to: webView)
+        magnifier.show(
+            CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y),
+            of: webView, at: Magnifier.lens(for: pointer, in: safe))
+    }
+
     // MARK: Page interaction
 
     /// Where Send to Phone and the link menu look for a link: the element smart focus's ring is on
     /// while the ring shows, else the pointer's point on the page; nil without a page (the start
     /// page), and in smart focus with no ring on screen (Select acts only on what is highlighted).
     var sendToPhoneTarget: SendToPhone.Target? {
-        guard !isPageCovered, let tab = currentTab, let webView = tab.webView else { return nil }
+        guard !isPageCovered, !isKeyMode, let tab = currentTab, let webView = tab.webView else { return nil }
         if isSmartFocus {
             guard linkRing.isShown, let focus = linkFocus, focus.tab === tab else { return nil }
             return .ring(focus.candidate)
@@ -3198,7 +3533,7 @@ final class BrowserViewController: UIViewController {
     /// (`isMouseOnRing`). The ring moving on its own hovers nothing, so a `:hover` menu opens on
     /// Select, not under the passing ring (`selectStopsAtHover`).
     private func hoverPoint(in webView: BrowserWebView) -> CGPoint? {
-        guard canHover, !isSmartFocus || (linkRing.isShown && isMouseOnRing) else { return nil }
+        guard canHover, !isKeyMode, !isSmartFocus || (linkRing.isShown && isMouseOnRing) else { return nil }
         return convert(cursor.hotspot, from: view, to: webView)
     }
 
@@ -3268,6 +3603,8 @@ final class BrowserViewController: UIViewController {
             return
         }
         cursor.pulse()
+        // A click from the phone on a faded pointer shows where it landed.
+        if pointerIdle.moved(at: CACurrentMediaTime()) { cursor.isResting = false }
         tab.noteUserClick()
         let point = pagePoint(for: cursor.hotspot, in: webView)
         let detail = override ?? clickCounter.register(at: CACurrentMediaTime(), point: cursor.hotspot)
@@ -3440,6 +3777,8 @@ final class BrowserViewController: UIViewController {
     private func updateToolbar(for tab: BrowserTab) {
         let now = CACurrentMediaTime()
         let focus = toolbar.handle(.startPage(isStartPageVisible), now: now)
+        // Before the load's events, so an app's first load never shows the pill (C32).
+        toolbar.handle(.webApp(showsWebApp(tab)), now: now)
         if tab.isLoading != pillSawLoading {
             pillSawLoading = tab.isLoading
             toolbar.handle(tab.isLoading ? .loadStarted : .loadFinished, now: now)
@@ -3471,16 +3810,62 @@ final class BrowserViewController: UIViewController {
         if context != toolbarModel.context { toolbarModel.context = context }
         let host = shown.map { URLResolver.displayHost($0) }
         if host != toolbarModel.host { toolbarModel.host = host }
-        let isSecure = shown?.scheme == "https"
+        // A page of a host and port the user opened with Visit This Website Anyway is not secure,
+        // whatever its scheme (`CertificateExceptions.covers`).
+        let overridden = CertificateSession.exceptions.covers(shown, isPrivate: tab.isPrivate)
+        let isSecure = shown?.scheme == "https" && !overridden
         if isSecure != toolbarModel.isSecure { toolbarModel.isSecure = isSecure }
         if tab.isPrivate != toolbarModel.isPrivate { toolbarModel.isPrivate = tab.isPrivate }
         if tab.isLoading != toolbarModel.isLoading { toolbarModel.isLoading = tab.isLoading }
         if tab.progress != toolbarModel.progress { toolbarModel.progress = tab.progress }
         pill.update(
-            url: shown, isPrivate: tab.isPrivate,
-            progress: tab.isLoading ? tab.progress : nil, siteColor: tab.isStartPage ? nil : tab.siteColor,
-            spokenMode: modeName)
+            url: shown, isSecure: isSecure, isPrivate: tab.isPrivate,
+            progress: tab.isLoading ? tab.progress : nil, stalled: isLoadStalled(tab),
+            siteColor: tab.isStartPage ? nil : tab.siteColor, spokenMode: modeName)
         applyToolbar(focus)
+    }
+
+    /// The tab shows its favourite's app on the app's own site (C32, `WebApp`): no pill, and the
+    /// page keeps Up at its top and Left at its edge. A page of another site, a PDF over it, or a
+    /// favourite that stopped opening as an app gets the browser back around it.
+    private func showsWebApp(_ tab: BrowserTab) -> Bool {
+        guard let id = tab.webApp, !tab.isStartPage, tab.document == nil, let app = library.app(id) else {
+            return false
+        }
+        return WebApp.isInScope(tab.url, app: app.url)
+    }
+
+    /// Opens a favourite marked Open as App (C32): its own tab, on the side of the tab on screen.
+    func openApp(_ app: Bookmark) {
+        Diagnostics.log(.navigation, "Opening a favourite as an app")
+        tabManager.openApp(app, isPrivate: currentTab?.isPrivate ?? false)
+    }
+
+    /// Whether the shown tab's load made no progress for 15 s (`StalledLoad`): the pill then says
+    /// it is still loading and where Stop is, until the load moves or ends. Not over page media:
+    /// a stream can keep a load open as long as it plays. Looks again when the note comes due.
+    private func isLoadStalled(_ tab: BrowserTab) -> Bool {
+        let now = Date()
+        if stalledLoadTab != tab.id {
+            stalledLoad = StalledLoad()
+            stalledLoadTab = tab.id
+        }
+        stalledLoad.observe(isLoading: tab.isLoading && !tab.isStartPage, progress: tab.progress, now: now)
+        stalledLoadCheck?.cancel()
+        stalledLoadCheck = nil
+        if let due = stalledLoad.due(after: now) {
+            let check = DispatchWorkItem { [weak self] in
+                guard let self, let tab = self.currentTab, tab.id == self.stalledLoadTab else { return }
+                self.updateToolbar(for: tab)
+            }
+            stalledLoadCheck = check
+            DispatchQueue.main.asyncAfter(deadline: .now() + due.timeIntervalSince(now), execute: check)
+        }
+        let stalled = stalledLoad.isStalled(now: now, playingMedia: tab.isPlayingMedia)
+        if stalled, pill.isShowingStalledNote == false {
+            Diagnostics.log(.navigation, "Still loading: no progress for \(Int(StalledLoad.quietTime)) s")
+        }
+        return stalled
     }
 
     /// Shows what the state machine says, and moves focus where it says.
@@ -3623,7 +4008,7 @@ final class BrowserViewController: UIViewController {
     }
 
     /// What the page offers in the address field's slot, asked each time the toolbar comes up: the
-    /// field being typed into (Send Enter), else a video (Play Video).
+    /// field being typed into (Send Enter), else a video (Play Video) (`MenuContext.pick`).
     private func refreshOffer() {
         guard let tab = currentTab, !tab.isStartPage, tab.webView != nil else {
             if toolbarModel.context.offer != nil { toolbarModel.context.offer = nil }
@@ -3631,10 +4016,10 @@ final class BrowserViewController: UIViewController {
         }
         Task { [weak self, weak tab] in
             guard let tab else { return }
-            let hasField = await tab.evaluatePointer(PageScripts.hasActiveField, fallback: .page) == "1"
+            let field = await tab.evaluatePointer(ActiveField.offer, fallback: .page).flatMap(OfferField.init)
             let hasVideo = tab.streams.preferred != nil ? true : await tab.pickVideo(at: nil) != nil
             guard let self, tab === self.currentTab else { return }
-            let offer = MenuContext.pick(hasActiveField: hasField, hasVideo: hasVideo)
+            let offer = MenuContext.pick(field: field, hasVideo: hasVideo, isMediaPlaying: tab.isPlayingMedia)
             if offer != self.toolbarModel.context.offer { self.toolbarModel.context.offer = offer }
         }
     }
@@ -3795,16 +4180,27 @@ final class BrowserViewController: UIViewController {
     /// where it is.
     private func scanPageOffers(for tab: BrowserTab) {
         pageScanOffers = []
+        pageScanFeed = nil
         Task {
             let found = await tab.pageControls().map { PageOffer.pageControl($0.kind) }
             guard tab === currentTab, pageMenuModel != nil else { return }
             pageScanOffers = found
             refreshMenu()
         }
+        // The feed the page advertises (C49), on its own: a slow scan of the page's controls does
+        // not hold it up.
+        Task {
+            let feed = await tab.advertisedFeed()
+            guard tab === currentTab, pageMenuModel != nil, feed != nil else { return }
+            pageScanFeed = feed
+            refreshMenu()
+        }
     }
 
     /// The offers the last scan found, for the page menu on screen.
     private var pageScanOffers: [PageOffer] = []
+    /// The feed the last scan found, for Latest from This Site.
+    private var pageScanFeed: FeedLink?
 
     /// The page menu's rows for what the page offers now, in their order (`PageOffer.ordered`).
     /// A new offer adds itself to `offers` here and draws its row in the switch below.
@@ -3812,6 +4208,9 @@ final class BrowserViewController: UIViewController {
         var offers = pageScanOffers
         if tab.stoppedRedirect != nil { offers += [.allowRedirect, .alwaysAllowRedirects] }
         if tab.failure?.siteToAllow != nil { offers.append(.allowBlockedSite) }
+        if StreamChooser.offers(tab.streams) { offers.append(.chooseStream) }
+        // Not over the feed itself: Hide Reader leaves it.
+        if pageScanFeed != nil, !(tab.isReaderActive && tab.readerShowsFeed) { offers.append(.showFeed) }
         return PageOffer.ordered(offers).map { offer in
             switch offer {
             case .pageControl(let kind):
@@ -3839,6 +4238,25 @@ final class BrowserViewController: UIViewController {
                 return PageOfferRow(
                     offer: offer, title: String(localized: "Allow This Website"),
                     subtitle: String(localized: "\(site) was blocked"), symbol: "checkmark.shield")
+            case .chooseStream:
+                return PageOfferRow(
+                    offer: offer, title: String(localized: "Video Streams"),
+                    subtitle: String(
+                        localized: "Pick the film over an ad",
+                        comment:
+                            "The page menu's Video Streams row: it lists the streams the page loaded, to play the film rather than an ad or a trailer"
+                    ), symbol: "film.stack")
+            case .showFeed:
+                return PageOfferRow(
+                    offer: offer,
+                    title: String(
+                        localized: "Latest from This Site",
+                        comment: "The page menu's row that shows the site's feed (RSS or Atom) as a list in Reader"),
+                    subtitle: pageScanFeed?.title
+                        ?? String(
+                            localized: "The site's feed",
+                            comment: "Latest from This Site's subtitle when the feed has no title of its own"),
+                    symbol: "dot.radiowaves.up.forward")
             }
         }
     }
@@ -3886,8 +4304,10 @@ final class BrowserViewController: UIViewController {
                 // The user's click, as Select would send it: pop-ups, redirects and the native
                 // player treat it so.
                 tab.noteUserClick()
-                _ = await tab.click(x: Double(control.point.x), y: Double(control.point.y), detail: 1)
-                Diagnostics.log(.input, "Pressed the site's \(kind.rawValue) from the page menu")
+                let answer = await tab.click(x: Double(control.point.x), y: Double(control.point.y), detail: 1)
+                let landed = TrustedClick.kind(ofClickResult: answer) ?? "nothing"
+                Diagnostics.log(
+                    .input, "Pressed the site's \(kind.rawValue) from the page menu; the click found \(landed)")
             }
         case .allowRedirect:
             guard let target = tab.stoppedRedirect else { return }
@@ -3900,6 +4320,24 @@ final class BrowserViewController: UIViewController {
             tab.load(target)
         case .allowBlockedSite:
             allowBlockedSite(in: tab)
+        case .chooseStream:
+            // The page's video gives the player its title and subtitles, as for Play Video.
+            Task {
+                let video = await tab.pickVideo(at: nil)
+                chooseStream(in: tab, video: video, frame: nil, playing: nil)
+            }
+        case .showFeed:
+            guard let feed = pageScanFeed else { return }
+            Task {
+                // Over an article in Reader, the feed takes its place.
+                if tab.isReaderActive { await tab.hideReader(byViewer: false) }
+                if await !tab.showFeed(feed), tab === currentTab {
+                    toast.show(
+                        String(
+                            localized: "The site's feed could not be read",
+                            comment: "Toast when Latest from This Site could not fetch or read the feed"))
+                }
+            }
         }
     }
 
@@ -3923,6 +4361,7 @@ final class BrowserViewController: UIViewController {
                 pageIsDark: settings.isDarkPages(for: tab.url, isPrivate: tab.isPrivate),
                 appearance: BrowserSettings.appearance),
             readerTextSize: reader.textSize,
+            readerFont: reader.font,
             isDark: settings.isDarkPages(for: tab.url, isPrivate: tab.isPrivate),
             darkChoice: model?.preferences.dark,
             darkFallback: model?.inherited.darkPages(settings: settings.darkPages) ?? settings.darkPages,
@@ -3933,6 +4372,8 @@ final class BrowserViewController: UIViewController {
                 ? nil : !ContentBlocker.isBlockingOff(for: tab.url, isPrivate: tab.isPrivate),
             requestsDesktop: agent == .desktop,
             pointer: model?.pointer ?? settings.pointerMode,
+            isMagnifying: magnifierTab === tab,
+            canMagnify: !UIAccessibility.isVoiceOverRunning && tab.webView != nil,
             offers: tab.document == nil ? pageOfferRows(for: tab) : [],
             isDocument: tab.document != nil)
     }
@@ -4040,6 +4481,10 @@ final class BrowserViewController: UIViewController {
             settings: settings,
             isPrivate: isPrivate,
             initialText: address?.absoluteString,
+            // Edit Address, for the page on screen: none over the start page or the error screen,
+            // which fills the field itself (`address`).
+            currentAddress: address == nil && !isPageCovered
+                ? AddressCompletion.editableAddress(currentTab?.url) : nil,
             page: page,
             onSubmit: { [weak self] text in
                 // Recent Searches: a search from a normal tab only, never a private tab or Guest.
@@ -4059,6 +4504,12 @@ final class BrowserViewController: UIViewController {
                     self?.pageChosen()
                 }
             },
+            onOpenApp: { [weak self] app in
+                self?.dismiss(animated: true) {
+                    self?.openApp(app)
+                    self?.pageChosen()
+                }
+            },
             dismiss: { [weak self] in self?.dismiss(animated: true) }
         )
         present(search, animated: true)
@@ -4069,7 +4520,7 @@ final class BrowserViewController: UIViewController {
     /// the current tab if it's a normal tab showing the start page, otherwise in a new normal tab.
     /// With `resume` (a Top Shelf video's Play) its video plays once the page has loaded, from
     /// where it stopped, as from the start page's Continue Watching.
-    func open(_ url: URL, resume: Bool = false) {
+    func open(_ url: URL, resume: Bool = false, asApp: Bool = false) {
         // A userscript or an extension from outside (the phone, a deep link) goes straight to the
         // install sheet, without a tab that would be left empty.
         if UserscriptAddress.isInstallable(url) || ExtensionAddress.opensInstallSheet(url) {
@@ -4078,6 +4529,13 @@ final class BrowserViewController: UIViewController {
         }
         let load = { [weak self] in
             guard let self else { return }
+            // A Top Shelf tile of a favourite marked Open as App (C32), while the profile still has
+            // it so; otherwise the page opens as any other.
+            if asApp, let app = self.library.app(at: url) {
+                Diagnostics.log(.navigation, "Opening a favourite as an app from outside")
+                self.tabManager.openApp(app, isPrivate: self.tabManager.opensPrivate(.outside, from: self.currentTab))
+                return
+            }
             let tab: BrowserTab
             if TestMode.privateTabs {
                 tab = self.tabManager.newTab(url: url, isPrivate: true)
@@ -4276,6 +4734,10 @@ final class BrowserViewController: UIViewController {
             var look = settings.readerAppearance(isPrivate: tab.isPrivate)
             look.theme = theme
             setReaderAppearance(look, from: tab)
+        case .readerFont(let font):
+            var look = settings.readerAppearance(isPrivate: tab.isPrivate)
+            look.font = font
+            setReaderAppearance(look, from: tab)
         case .playVideo:
             playPageVideo(in: tab, at: nil)
         case .scrollToTop:
@@ -4290,7 +4752,7 @@ final class BrowserViewController: UIViewController {
             // A form Enter submits, and where it goes, is the user's (`RedirectGuard`).
             tab.noteUserNavigation()
             Task {
-                switch await tab.evaluatePointer(PageScripts.sendEnter, fallback: .client) {
+                switch await tab.evaluatePointer(ActiveField.sendEnter, fallback: .client) {
                 case "submitted": toast.show(String(localized: "Submitted"))
                 case "sent": toast.show(String(localized: "Sent Enter"))
                 default: toast.show(String(localized: "Click a text field first"))
@@ -4352,7 +4814,9 @@ final class BrowserViewController: UIViewController {
                     self?.dismiss(animated: true) {
                         if let view = tab?.webView { ExtensionHost.run(command, in: view) }
                     }
-                })
+                },
+                thirdPartyBlocked: tab.thirdPartyBlocked.sites,
+                videoHosts: { [weak tab] in await tab?.videoHosts() ?? [] })
             presentPanel(
                 WebsiteSettingsPanel(
                     site: site, url: url, isPrivate: tab.isPrivate, page: page,
@@ -4379,6 +4843,8 @@ final class BrowserViewController: UIViewController {
             reloadForSiteChange(tab)
         case .sitePointerMode(let mode):
             chooseSitePointer(mode, in: tab)
+        case .magnifier:
+            toggleMagnifier(in: tab)
         case .offer(let offer):
             runOffer(offer, in: tab)
         case .tabHistory:
@@ -4525,8 +4991,8 @@ final class BrowserViewController: UIViewController {
     }
 
     /// Clear History (Settings, the History panel) and Clear History & Website Data: the visited
-    /// pages, the per-site zoom list and the sites with blocking off (both name visited hosts), and
-    /// Recently Closed.
+    /// pages, the per-site zoom list and the sites with blocking off (both name visited hosts),
+    /// Recently Closed, and the site icons of all but favourites and bookmarks.
     func clearHistory() {
         library.clearHistory()
         settings.clearSiteZooms()
@@ -4537,16 +5003,19 @@ final class BrowserViewController: UIViewController {
         TrackingParameterRemoval.clearKeptSites()
         tabManager.clearRecentlyClosed()
         tabManager.forgetTabHistory()
+        FaviconStore.shared.removeAll(keeping: LibraryStore.everyProfilesBookmarkedPages())
     }
 
     /// Clear History On Exit, as the app goes to the background or is quit: the visited pages, the
-    /// video positions (Continue Watching) and Recently Closed. Not cookies, the open tabs, nor the
+    /// video positions (Continue Watching), Recently Closed and the site icons of all but favourites
+    /// and bookmarks. Not cookies, the open tabs, nor the
     /// per-site settings that Clear History also takes.
     private func clearHistoryIfLeaving() {
         guard settings.clearHistoryOnExit else { return }
         library.clearHistory()
         tabManager.clearRecentlyClosed()
         tabManager.forgetTabHistory()
+        FaviconStore.shared.removeAll(keeping: LibraryStore.everyProfilesBookmarkedPages())
         Diagnostics.log(.storage, "Cleared history on exit")
     }
 
@@ -4739,12 +5208,14 @@ final class BrowserViewController: UIViewController {
     }
 
     /// Enlarges the page's own video to the screen (`PageScripts.fillVideo`), for a video only the
-    /// page can play: a `blob:` source, or protected content.
-    private func fillInPage(_ video: PageVideo, in tab: BrowserTab) async {
+    /// page can play: a `blob:` source, or protected content. The toast names `reason` when given:
+    /// not after Can't Play This Video, which said why already.
+    private func fillInPage(_ video: PageVideo, in tab: BrowserTab, because reason: VideoReason? = nil) async {
         tab.webView?.reachesScreenEdges = true
         if await tab.evaluateVideo(PageScripts.fillVideo(id: video.id)) == "1" {
             inPageVideoTab = tab
-            toast.show(String(localized: "Playing in the page. Press Back to return."))
+            let back = String(localized: "Playing in the page. Press Back to return.")
+            toast.show(reason.map { "\($0.text)\n\(back)" } ?? back)
         } else {
             Diagnostics.log(.video, "The page's video could not be enlarged")
             tab.webView?.reachesScreenEdges = false
@@ -4795,14 +5266,28 @@ final class BrowserViewController: UIViewController {
         return NativeVideoPlayer.FreshSource(url: found.url, headers: headers, cookies: cookies, loader: loader)
     }
 
+    /// Play Stream Address from the phone (C22): `url` plays in the native player as if the page on
+    /// screen had `<video src>` with it, so the same Referer and cookie rules and Check Video
+    /// Streams' loader apply (`startNativePlayback`). A `notice` code for the phone when it cannot
+    /// open now: something covers the browser, or the player is already open.
+    func playStreamAddress(_ url: URL) -> String? {
+        guard let tab = currentTab, presentedViewController == nil, nativePlayer == nil else { return "busy" }
+        let stream = CapturedStream(url: url, kind: StreamCapture.requestKind(url) ?? .element, date: Date())
+        Task { await startNativePlayback(of: nil, in: tab, frame: nil, trigger: .userRequest, stream: stream) }
+        return nil
+    }
+
     /// Pauses the page's video, plays its source in AVPlayerViewController from the page's
     /// position, and writes the position back when the player closes. A video whose source
     /// AVPlayer cannot open (`blob:`, or none yet), or no video at all, plays the stream the page
     /// loaded instead, when one was captured (`StreamCapture.source`). Only the user's own
     /// request, a page's request right after a click (`NativePlayback`), or a video the viewer
-    /// started on a site whose videos open here (`NativeOnPlay`) gets here.
+    /// started on a site whose videos open here (`NativeOnPlay`) gets here. `stream`, when given,
+    /// is played instead of what the page has: a stream address from the phone, or one the viewer
+    /// chose of those the page loaded.
     private func startNativePlayback(
-        of video: PageVideo?, in tab: BrowserTab, frame: WebKitFrameInfo?, trigger: NativePlaybackTrigger
+        of video: PageVideo?, in tab: BrowserTab, frame: WebKitFrameInfo?, trigger: NativePlaybackTrigger,
+        stream chosen: CapturedStream? = nil
     ) async {
         let requestedAt = ContinuousClock.now
         // A session whose player left the screen without ending it would block every later one.
@@ -4812,6 +5297,12 @@ final class BrowserViewController: UIViewController {
             Diagnostics.log(.video, "Play Video skipped: the tab changed or something is on screen")
             return
         }
+        // What the page loaded and how much memory the app holds, for a report of a video that
+        // would not open (C48): addresses cut by `DiagnosticsLog.stream`, none for a private tab.
+        Diagnostics.log(
+            .video,
+            "Native player asked (\(trigger)); app memory \(ContentBlocker.memoryFootprint()) MB. "
+                + DiagnosticsLog.streams(tab.streams, isPrivate: tab.isPrivate))
         // With element full screen the page's own request also made the page full screen; the
         // player opens over it and ends it on closing. What the player cannot open stays there.
         let pageGoesFullscreen = trigger == .pageFullScreen && tab.webView?.hasElementFullscreen == true
@@ -4823,7 +5314,7 @@ final class BrowserViewController: UIViewController {
         let videoFrameURL = frame.flatMap { $0.isMainFrame ? nil : $0.documentURL }
         let url: URL
         let mediaFrameURL: URL?
-        switch StreamCapture.source(for: video, captured: tab.streams.preferred) {
+        switch chosen.map(PlaybackSource.stream) ?? StreamCapture.source(for: video, captured: tab.streams.preferred) {
         case .video(let playable):
             url = playable
             mediaFrameURL = videoFrameURL
@@ -4832,28 +5323,39 @@ final class BrowserViewController: UIViewController {
             // and cookies below.
             url = stream.url
             mediaFrameURL = stream.frameURL
-            Diagnostics.log(.video, "Playing the \(stream.kind.rawValue) the page loaded; its video has no address")
+            Diagnostics.log(
+                .video,
+                chosen == nil
+                    ? "Playing the \(stream.kind.rawValue) the page loaded; its video has no address"
+                    : "Playing a \(stream.kind.rawValue) address chosen for the player")
         case .inPage:
-            // A video that opens because it started stays in the page as it is, playing.
-            guard let video, !pageGoesFullscreen, trigger != .pagePlay else { return }
+            // A video that opens because it started stays in the page as it is, playing. In the
+            // page's own full screen the viewer sees the site's player where they asked for a
+            // full-screen video, so one line says why (C22).
+            guard let video, !pageGoesFullscreen, trigger != .pagePlay else {
+                if pageGoesFullscreen, let reason = VideoReason.staying(.inPage, video: video) {
+                    toast.show(reason.text)
+                }
+                return
+            }
             // A blob: source exists only inside the page, so the page's own video is enlarged
             // instead (after Nebula's CSS full-screen fallback). A frame from another origin
             // cannot enlarge itself on the page, so only its button's request is refused there.
             guard frame == nil || frame?.isMainFrame == true else {
-                toast.show(String(localized: "This video plays only in its frame on the page"))
+                toast.show(VideoReason.otherFrame.text)
                 return
             }
             if video.isEncrypted {
                 Diagnostics.log(.video, "The page's video is protected (EME); it plays in the page's own player")
             }
-            await fillInPage(video, in: tab)
+            await fillInPage(video, in: tab, because: VideoReason.staying(.inPage, video: video))
             return
         case .unavailable:
             // A video that failed to load, or has not chosen a source yet, has nothing to play.
             Diagnostics.log(
                 .video, "No source the player can open (\(video.flatMap { URL(string: $0.src)?.scheme } ?? "empty"))")
-            if pageGoesFullscreen || trigger == .pagePlay { return }
-            toast.show(String(localized: "This video has no source the player can open"))
+            if trigger == .pagePlay { return }
+            toast.show((VideoReason.staying(.unavailable, video: video) ?? .noSource).text)
             return
         }
         // The page on screen, not a load it started and still waits for (`ShownPage`): its
@@ -4933,23 +5435,56 @@ final class BrowserViewController: UIViewController {
             Diagnostics.log(.video, "Reading the page's subtitle cues stopped after \(PageTextTrack.cueBudget) ms")
         }
         // A video's text tracks belong to the video's own frame. Cues WebKit has loaded are shown
-        // as they are; a file is fetched only for a track without them (`inlineTimeline`).
-        let subtitles = (video?.subtitleTracks ?? []).map { track in
-            NativeVideoPlayer.Subtitles(
-                name: track.localizedDisplayName, language: track.language,
-                request: track.url.map {
-                    subtitleRequest(
-                        for: $0, page: shown, frameURL: videoFrameURL, cookies: storedCookies, userAgent: userAgent)
-                },
-                cues: track.inlineTimeline)
+        // as they are; a file is fetched only for a track without them (`inlineTimeline`). Files
+        // the frame's script fetched and drew itself, and those of the page's player's list, come
+        // the same way, with the frame's Referer (`FetchedSubtitles`, `PlayerCaptions`); two with
+        // no label of their own and the same name get a number.
+        func playerSubtitles(_ tracks: [PageTextTrack], besides names: [String]) -> [NativeVideoPlayer.Subtitles] {
+            var names = names
+            return tracks.map { track in
+                var name = track.localizedDisplayName
+                if track.isFetched || (track.isFromPlayer && track.label.isEmpty) {
+                    let count = names.filter { $0 == name || $0.hasPrefix(name + " ") }.count
+                    if count > 0 { name += " \(count + 1)" }
+                }
+                names.append(name)
+                return NativeVideoPlayer.Subtitles(
+                    name: name, language: track.language,
+                    request: track.url.map {
+                        subtitleRequest(
+                            for: $0, page: shown, frameURL: videoFrameURL, cookies: storedCookies,
+                            userAgent: userAgent)
+                    },
+                    cues: track.inlineTimeline, readsAnyFormat: track.isFetched || track.isFromPlayer,
+                    key: LateSubtitles.key(of: track))
+            }
+        }
+        let subtitles = playerSubtitles(video?.subtitleTracks ?? [], besides: [])
+        if let video, !video.fetchedFiles.isEmpty {
+            let offered = video.subtitleTracks.filter(\.isFetched).count
+            Diagnostics.log(
+                .video,
+                "Native player: the page fetched \(video.fetchedFiles.count) subtitle file(s); \(offered) offered "
+                    + "beside \(video.subtitleTracks.count - offered) track(s) of its own")
+        }
+        if let video, !video.playerTracks.isEmpty {
+            let players = Set(video.playerTracks.map(\.player)).sorted().joined(separator: ", ")
+            let offered = video.subtitleTracks.filter(\.isFromPlayer).count
+            Diagnostics.log(
+                .video,
+                "Native player: the page's player (\(players)) lists \(video.playerTracks.count) subtitle file(s); "
+                    + "\(offered) offered beside \(video.subtitleTracks.count - offered) other track(s)")
         }
         // A normal tab remembers where each video stopped; a private tab neither reads nor writes it,
         // in Picture in Picture too.
         let playerSession = NativePlayerSession(isPrivate: tab.isPrivate)
         let resumeKey = playerSession.savesPosition ? PlaybackResume.key(pageURL: pageURL, videoURL: url) : nil
+        // A stream the viewer chose (Video Streams) may not be what the page's video plays, a film
+        // where the page plays its ad: it starts where it stopped before, or at its start.
+        let pageStart = chosen == nil ? video?.startTime ?? 0 : 0
         let resumeTime = PlaybackResume.resumeTime(
             saved: resumeKey.flatMap { BrowserStore.shared.playbackPosition(forKey: $0) },
-            pageStart: video?.startTime ?? 0, duration: video?.duration)
+            pageStart: pageStart, duration: chosen == nil ? video?.duration : nil)
         // The subtitle delay chosen for this video before, and a subtitle file sent from the phone
         // for it: in the profile's store for a normal tab, in memory only for a private one
         // (`PrivateSession`). Looked up for a video without page subtitles too: a file from the
@@ -4962,13 +5497,15 @@ final class BrowserViewController: UIViewController {
         let title = video.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
         // Remembered player choices (`PlayerChoices`): read in a private tab too, written only from
         // a normal one. A track the page shows, or captions its own button shows on, win over a
-        // remembered subtitle choice: the viewer turned them on in the page.
+        // remembered subtitle choice: the viewer turned them on in the page. A track the page shows
+        // on begin does not: a remembered Off keeps it off (owner, 2026-12-17;
+        // `PageVideo.startingSubtitles`).
         let profileSettings = settings
         let remembered = profileSettings.playerStart(for: pageURL)
         let rememberedSubtitles = PlayerChoices.subtitleStart(
             remembered: remembered.subtitles, languages: subtitles.map(\.language))
-        func initialSubtitles(shownOnBegin: [Bool]?) -> Int? {
-            video?.startingSubtitles(
+        func initialSubtitles(shownOnBegin: [Bool]?) -> (index: Int?, rule: PageVideo.SubtitleStartRule)? {
+            video?.startingSubtitlesRule(
                 captionsAlwaysOn: NativeVideoPlayer.systemCaptionsAlwaysOn,
                 preferredLanguages: NativeVideoPlayer.systemCaptionLanguages, remembered: rememberedSubtitles,
                 shownOnBegin: shownOnBegin)
@@ -4976,15 +5513,16 @@ final class BrowserViewController: UIViewController {
         // Full Screen Like an iPhone: the page is told its video went full screen as the player
         // opens, and left it as it closes, as iPhone Safari tells it (`PageFunctions.fullscreenEvent`).
         let likeIPhone = profileSettings.isLikeIPhone(for: pageURL, isPrivate: tab.isPrivate)
+        var subtitleStart = initialSubtitles(shownOnBegin: nil)
         // Now Playing shows the player's title too; a private tab shows only "Private Tab".
         var source = NativeVideoPlayer.Source(
             url: playURL, title: tab.isPrivate ? String(localized: "Private Tab") : title,
-            startTime: resumeTime ?? video?.startTime ?? 0,
+            startTime: resumeTime ?? pageStart,
             autoplays: NativePlayback.autoplays(trigger: trigger, pageWasPaused: video?.paused ?? true),
             headers: headers, cookies: cookies,
             // The agent the page's own requests carry, so the host sees the same browser.
             userAgent: userAgent, mimeType: mimeType, subtitles: subtitles,
-            initialSubtitles: initialSubtitles(shownOnBegin: nil),
+            initialSubtitles: subtitleStart?.index,
             isResuming: resumeTime != nil,
             rate: remembered.speed ?? PlaybackSpeed.startRate(pageRate: video?.rate ?? 1),
             subtitleDelay: subtitleDelay ?? 0,
@@ -5006,7 +5544,20 @@ final class BrowserViewController: UIViewController {
         if let video {
             // A page that shows its track once told it went full screen has it shown in the player.
             let shown = await tab.pauseVideo(video, like: likeIPhone, in: frame)
-            if likeIPhone { source.initialSubtitles = initialSubtitles(shownOnBegin: shown) }
+            if likeIPhone {
+                subtitleStart = initialSubtitles(shownOnBegin: shown)
+                source.initialSubtitles = subtitleStart?.index
+            }
+            // Why the page's subtitles start on or off (`PageVideo.SubtitleStartRule`), which the log
+            // could not tell from a page without subtitles.
+            if !video.subtitleTracks.isEmpty, let subtitleStart {
+                let over = subtitleStart.index != nil && remembered.subtitles == .off ? ", over a remembered Off" : ""
+                Diagnostics.log(
+                    .video,
+                    "Native player: \(video.subtitleTracks.count) page subtitle track(s), "
+                        + "starts \(subtitleStart.index == nil ? "off" : "on one"): "
+                        + "\(subtitleStart.rule.rawValue)\(over)")
+            }
         } else {
             // The video sits where no script of ours reaches (a frame from another origin).
             tab.pauseMedia()
@@ -5035,23 +5586,31 @@ final class BrowserViewController: UIViewController {
         let player = NativeVideoPlayer(source: source, session: playerSession, hidesNowPlaying: hidesNowPlaying)
         // Full Screen from the small window. A menu or panel over the page gives way, as the
         // viewer asked for the video; a locked profile gets nothing back (the lock ended it).
-        player.restoreUserInterface = { [weak self] controller, completion in
+        player.restoreUserInterface = { [weak self, weak tab] controller, completion in
             guard let self, !ProfileLockState.isLocked else {
                 completion(false)
                 return
             }
+            // Userscripts' full-screen listeners hear the player come back full screen (C44).
+            let restored = {
+                if let view = tab?.webView { UserscriptHost.playerFullscreen(true, in: view, frame: frame) }
+                completion(true)
+            }
             guard self.presentedViewController != nil else {
-                self.present(controller, animated: false) { completion(true) }
+                self.present(controller, animated: false) { restored() }
                 return
             }
             self.dismiss(animated: false) {
-                self.present(controller, animated: false) { completion(true) }
+                self.present(controller, animated: false) { restored() }
             }
         }
         // A player over an element full screen: the browser comes back usable under the small
         // window, so the page leaves its full screen as the video goes.
         player.onPictureInPictureChange = { [weak self, weak tab] isInPictureInPicture in
             if isInPictureInPicture, pageGoesFullscreen { tab?.webView?.exitFullscreen() }
+            if isInPictureInPicture, let view = tab?.webView {
+                UserscriptHost.playerFullscreen(false, in: view, frame: frame)
+            }
             self?.updateMedia()
         }
         if let delayKey {
@@ -5071,12 +5630,21 @@ final class BrowserViewController: UIViewController {
             }
         }
         player.onOpenInInfuse = { [weak self] link in self?.openInInfuse(link) }
+        // Video Streams (C20) in the transport bar, when the page loaded another stream to pick.
+        if StreamChooser.offers(tab.streams, playing: url) {
+            player.onChooseStream = { [weak self, weak tab] in
+                guard let self, let tab else { return }
+                self.chooseStream(in: tab, video: video, frame: frame, playing: url)
+            }
+        }
         player.onFinish = { [weak self, weak tab] ending in
             self?.nativePlayer = nil
+            self?.nativePlayerLateSubtitles = nil
             // Before the hand-back below, which must reach a page that can move its video.
             tab?.suspendMedia(false, for: .nativePlayer)
             self?.updateMedia()
             if pageGoesFullscreen { tab?.webView?.exitFullscreen() }
+            if let view = tab?.webView { UserscriptHost.playerFullscreen(false, in: view, frame: frame) }
             if let resumeKey { Self.rememberPosition(ending, forKey: resumeKey, page: pageURL, title: title) }
             // What the viewer changed in the player is kept for the next video (`PlayerChoices`);
             // a private tab keeps nothing.
@@ -5106,6 +5674,25 @@ final class BrowserViewController: UIViewController {
             guard let self, let tab, let video, frame == nil || frame?.isMainFrame == true else { return }
             Task { await self.fillInPage(video, in: tab) }
         }
+        // Subtitles the page fetches, or a track it adds, after the player opened: a player opened
+        // as the site's play button starts the video comes before the site's player has them.
+        nativePlayerLateSubtitles = { [weak player] update in
+            guard let player else { return }
+            let state = player.lateSubtitleState
+            let plan = LateSubtitles.plan(
+                update: update, offered: state.offered, shown: state.shown, viewerChose: state.viewerChose,
+                remembered: remembered.subtitles)
+            guard !plan.changesNothing else { return }
+            player.addLateSubtitles(
+                playerSubtitles(plan.added, besides: state.names), dropsFetched: plan.dropsFetched,
+                turnsOn: plan.turnsOn)
+            let fetched = plan.added.filter(\.isFetched).count
+            Diagnostics.log(
+                .video,
+                "Native player: \(plan.added.count) subtitle track(s) arrived after it opened (\(fetched) fetched)"
+                    + (plan.dropsFetched ? ", the fetched copies gone" : "")
+                    + (plan.turnsOn != nil ? ", turned on" : ", left off"))
+        }
         nativePlayer = player
         isNativePlayerPrivate = tab.isPrivate
         nativePlayerTab = tab
@@ -5120,7 +5707,93 @@ final class BrowserViewController: UIViewController {
                 player?.setNowPlaying(site: site, artwork: image)
             }
         }
-        present(player.controller, animated: true) { player.playerDidAppear() }
+        present(player.controller, animated: true) { [weak tab] in
+            player.playerDidAppear()
+            // Userscripts' full-screen listeners hear the player open (C44; `GM_addFullscreenListener`).
+            if let view = tab?.webView { UserscriptHost.playerFullscreen(true, in: view, frame: frame) }
+        }
+    }
+
+    /// Video Streams (C20): reads the streams the page loaded (`StreamProbe`) and lists them
+    /// (`StreamChooser`) in a system sheet, over the native player when it plays one of them
+    /// (`playing`), else over the page. The stream picked plays in the native player, with the
+    /// page's video (`video`, in `frame`) giving its title and subtitles; picked in the player, the
+    /// player closes first. The log gets counts only: the addresses carry tokens (C48).
+    private func chooseStream(in tab: BrowserTab, video: PageVideo?, frame: WebKitFrameInfo?, playing: URL?) {
+        let candidates = StreamChooser.candidates(tab.streams)
+        Task {
+            let shown = tab.shownPage
+            let storedCookies = await tab.storedCookies()
+            let userAgent = await tab.webView?.userAgentInUse()
+            // The player's rules for each: its frame's address (else the page's) as Referer, the
+            // page's site's cookies for it, the tab's agent.
+            let requests = candidates.map { stream in
+                let referrer = MediaRequest.referrer(
+                    mediaURL: stream.url, referrerURL: stream.frameURL ?? shown.committed)
+                return (
+                    stream: stream,
+                    rules: PlaybackRequestRules(
+                        headers: referrer.value.map { ["Referer": $0] } ?? [:],
+                        cookies: MediaRequest.cookies(
+                            storedCookies, for: stream.url, page: shown, frameURL: stream.frameURL),
+                        userAgent: userAgent)
+                )
+            }
+            let details = await StreamProbe.details(of: requests)
+            let choices = StreamChooser.choices(candidates, details: details, playing: playing)
+            Diagnostics.log(
+                .video,
+                "Video Streams: \(candidates.count) stream(s) read, \(details.count) answered, "
+                    + "\(choices.count) offered")
+            // Over the player it was asked from, or over the page with nothing else on screen.
+            let presenter: UIViewController
+            if playing != nil {
+                guard let player = nativePlayer?.controller, player.presentingViewController != nil,
+                    player.presentedViewController == nil
+                else { return }
+                presenter = player
+            } else {
+                guard tab === currentTab, presentedViewController == nil else { return }
+                presenter = self
+            }
+            presentStreamChoices(choices, over: presenter) { [weak self, weak tab] choice in
+                guard let self, let tab, !choice.isPlaying else { return }
+                let start: () -> Void = { [weak self] in
+                    Task {
+                        await self?.startNativePlayback(
+                            of: video, in: tab, frame: frame, trigger: .userRequest, stream: choice.stream)
+                    }
+                }
+                if playing != nil, let player = self.nativePlayer {
+                    player.closeForAnotherStream(then: start)
+                } else {
+                    start()
+                }
+            }
+        }
+    }
+
+    /// The sheet of Video Streams: one button per stream, longest first, and Cancel. The rows name
+    /// hosts the page used, so they are the page's words (`SystemAlertPress.markPageWords`).
+    private func presentStreamChoices(
+        _ choices: [StreamChoice], over presenter: UIViewController, onPick: @escaping (StreamChoice) -> Void
+    ) {
+        let sheet = UIAlertController(
+            title: String(localized: "Video Streams"),
+            message: choices.isEmpty
+                ? String(
+                    localized: "This page loaded no stream longer than a minute.",
+                    comment: "Video Streams: every stream the page loaded is a short clip, such as an ad")
+                : String(
+                    localized: "Longest first. Clips of a minute or less are left out.",
+                    comment: "Video Streams: how the list of the page's streams is ordered and what it leaves out"),
+            preferredStyle: .actionSheet)
+        for choice in choices {
+            sheet.addAction(UIAlertAction(title: choice.label, style: .default) { _ in onPick(choice) })
+        }
+        sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        SystemAlertPress.markPageWords(sheet)
+        presenter.present(sheet, animated: true)
     }
 
     /// Keeps where the player stopped for the next time this video opens, or forgets a video that
@@ -5264,7 +5937,7 @@ final class BrowserViewController: UIViewController {
                 )
                 : String(
                     localized:
-                        "\(selection.label)\n\(selection.selector)\n\nIt will stay hidden on \(site) and its subdomains, also after a reload. Settings > Userscripts lists it."
+                        "\(selection.label)\n\(selection.selector)\n\nIt will stay hidden on \(site) and its subdomains, also after a reload. Settings > General > Userscripts lists it."
                 )
             let alert = UIAlertController(
                 title: String(localized: "Hide This Element?"), message: message, preferredStyle: .alert)
@@ -5287,7 +5960,8 @@ final class BrowserViewController: UIViewController {
             toast.show(String(localized: "Hidden on \(site)"))
         case .full:
             toast.show(
-                String(localized: "There's no room for more site rules. Delete one in Settings > Userscripts."))
+                String(
+                    localized: "There's no room for more site rules. Delete one in Settings > General > Userscripts."))
         case .invalid, .loadsAddress:
             toast.show(String(localized: "That element can't be hidden with a rule"))
         }
@@ -5310,12 +5984,33 @@ final class BrowserViewController: UIViewController {
 // MARK: - BrowserTabDelegate
 
 extension BrowserViewController: BrowserTabDelegate {
-    /// A link a private tab opens in a new tab stays private.
-    func tab(_ tab: BrowserTab, requestsNewTabWith url: URL, inBackground: Bool) {
+    /// A link a private tab opens in a new tab stays private. A `window.open` tab is its opener's
+    /// window, which keeps the opener's web view while it is open (`TabOpeners.hasOpenWindow`); a
+    /// `target=_blank` link opens without an opener in other browsers (`noopener`). A form comes
+    /// here only when it could not get a real window (`PageWindow.opening`).
+    func tab(_ tab: BrowserTab, requestsNewTabWith url: URL, inBackground: Bool, scripted: Bool) {
         tabManager.newTab(
             url: url, select: !inBackground, after: tab, isPrivate: tabManager.opensPrivate(.link, from: tab),
-            openedBy: (tab, .link))
+            openedBy: (tab, scripted ? .window : .link))
         toast.show(String(localized: "Opened in New Tab"))
+    }
+
+    /// A page's window with `window.opener` (`PageWindow`), or a form's window: its tab is shown at
+    /// once, as the window a sign-in or a payment waits on, and is the opener's window like the tab
+    /// above. A form's window counts as one whether WebKit gave it an opener or not: a named target
+    /// or `rel=opener` has one, and the browser cannot tell which.
+    func tab(_ tab: BrowserTab, opensWindowWith configuration: WebKitWebViewConfiguration, url: URL?)
+        -> BrowserWebView?
+    {
+        guard let window = tabManager.newWindow(opener: tab, url: url, configuration: configuration) else {
+            return nil
+        }
+        toast.show(String(localized: "Opened in New Tab"))
+        return window
+    }
+
+    func tabClosesWindow(_ tab: BrowserTab) {
+        tabManager.closeWindow(tab)
     }
 
     func tab(_ tab: BrowserTab, opensScriptTab url: URL, active: Bool, insert: Bool) -> BrowserTab? {
@@ -5487,8 +6182,8 @@ extension BrowserViewController: BrowserTabDelegate {
         // The page under the pointer may have changed, so refresh its hover state.
         hoverNeedsCheck = true
         hoverPacer.forget()
-        // Another page: the ring's element is gone with the old one.
-        if let focus = linkFocus, focus.tab === tab, focus.url != tab.url { clearLinkFocus() }
+        // Another page: the ring's element is gone with the old one. A new fragment is not one.
+        if let focus = linkFocus, focus.tab === tab, !Self.samePage(focus.url, tab.url) { clearLinkFocus() }
         syncContent()
     }
 
@@ -5506,6 +6201,11 @@ extension BrowserViewController: BrowserTabDelegate {
         trigger: NativePlaybackTrigger
     ) {
         Task { await startNativePlayback(of: video, in: tab, frame: frame, trigger: trigger) }
+    }
+
+    func tab(_ tab: BrowserTab, hasLateSubtitlesFor video: PageVideo) {
+        guard tab === nativePlayerTab else { return }
+        nativePlayerLateSubtitles?(video)
     }
 
     /// A new page starts in its site's Pointer Mode, or the profile's (smart focus unless
@@ -5528,7 +6228,13 @@ extension BrowserViewController: BrowserTabDelegate {
         let tab = currentTab
         let before = pageMode
         sitePointer = tab.flatMap { settings.sitePreferences(for: $0.url, isPrivate: $0.isPrivate).pointer }
-        if pageMode != before { applySmartFocus() }
+        if pageMode != before {
+            applySmartFocus()
+            // The way out of Keyboard mode, said once as the page enters it.
+            if isKeyMode {
+                toast.show(String(localized: "The arrows and Select go to the page. Hold Select for the pointer."))
+            }
+        }
     }
 
     func tabMediaDidChange(_ tab: BrowserTab) {

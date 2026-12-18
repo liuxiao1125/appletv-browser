@@ -17,7 +17,10 @@
 //   one with a PIN asks for it on the phone's pad before an edit (e2e-profiles.mts); Tabs > Library adds the TV's page, imports a bookmark
 //   file and edits, exports and deletes favourites (checkBookmarks); Type's address field fills
 //   with the TV's address on a tap, and an edited one sent with Open loads on the TV, while over a
-//   private tab it stays empty (checkEditAddress, e2e-address.mts); and outside the quick tier
+//   private tab it stays empty (checkEditAddress, e2e-address.mts); This phone shows the path and
+//   round trip over both transports (checkRoundTrip, e2e-round-trip.mts); on a computer the pad
+//   follows hover, the wheel and a captured mouse (checkMouseMode, e2e-mouse.mts); and outside the
+//   quick tier
 //   each page of the Library changes the TV, read back from it (checkLibrary, e2e-library.mts),
 //   and so do Settings and its search engines (checkSettings, e2e-settings.mts), My Filters:
 //   rules saved from the phone block and hide on a test page, a list added by address blocks,
@@ -31,7 +34,8 @@
 //   makes the loader forget the pairing);
 // - the TV's own copy (the Home network choice) enrols over the WebSocket with the new code, read
 //   off the Phone Remote screen in a screenshot (agent access opens it), and says it is not
-//   protected;
+//   protected; with its localStorage cleared, as Safari may clear it, it scans again and the TV
+//   replaces its old entry (checkStorageLost);
 // - Back Up and Restore: the panel backs up the default profile and restores the file into a test
 //   profile with Replace (checkBackupRestore);
 // - the public copy opens again with its host gone (its service worker).
@@ -44,7 +48,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { b64url, Channel, findPort, fixedWait, pairingKeys, ports, recordScreens, shortCodeOf, sleep, usePortBase, type Message, type State } from './channel.mts';
+import { b64url, Channel, findPort, fixedWait, pairingKeys, ports, recordScreens, sleep, usePortBase, type Message, type State } from './channel.mts';
 import { portArgs, simulatorPortBase } from '../sim/ports.mts';
 import { relaunch } from '../sim/relaunch.mts';
 import { Timing } from './timing.mts';
@@ -56,9 +60,11 @@ import { checkFilters } from './e2e-filters.mts';
 import { checkSubtitles, startTestServer } from './e2e-subtitles.mts';
 import { checkSendToPhone } from './e2e-sendphone.mts';
 import { checkEditAddress } from './e2e-address.mts';
+import { checkRoundTrip } from './e2e-round-trip.mts';
+import { checkMouseMode } from './e2e-mouse.mts';
 import { pickLanguage } from '../../Packages/BrowserCore/Loader/src/language.ts';
 import { installFakeTV, type FakeTVScenario } from './fake-tv.mts';
-import { group } from './e2e-panel.mts';
+import { defineLive, group } from './e2e-panel.mts';
 import { bundleID } from '../bundle-id.mts';
 import { cleanUp } from './e2e-secure-cleanup.mts';
 
@@ -295,6 +301,19 @@ async function codeOnScreen(): Promise<string | null> {
   return found;
 }
 
+/** The typed code on the TV's Phone Remote screen ("Or type K7Q-4MZ8"), read as a person reads
+ *  it: the watcher lists the screen. It has its own secret since C59, so the QR code does not give
+ *  it; empty when the screen showed none. */
+async function typedCodeOnScreen(): Promise<string> {
+  watcher.close();
+  await watcher.open();
+  await openPairing();
+  const shown = /\[phoneRemote\.shortCode\][^\n]*\b([2-9A-HJKMNP-Z]{3})-([2-9A-HJKMNP-Z]{4})\b/;
+  const text = (await act({ t: 'ui', all: true }, (text) => shown.test(text))).text;
+  await closePairing();
+  return shown.exec(text)?.slice(1).join('') ?? '';
+}
+
 /** Switches This Network on the TV to Shared and back to Home, as the owner would on the Phone
  *  Remote screen (agent access presses the rows by label). Each choice is held until a state
  *  carries it (`network`), which the page's phone then sees too. */
@@ -391,11 +410,13 @@ const screenLine = (s: State | null) => {
 };
 
 /** A profile's first launch opened on the Remote Controls Guide until design stage 6d, and over it
- *  the first press after pairing was lost (docs/bugs/2026-11-08-e2e-failed-under-load.md). Now the
- *  guide is in Settings only, and the first page teaches Play/Pause with a toast. */
+ *  the first press after pairing was lost (docs/bugs/2026-11-08-e2e-failed-under-load.md). Since
+ *  C58 a fresh install opens on a short guide to the remote (`FirstLaunchGuideView`), which
+ *  `testLaunchArgs` keeps away (`-WBTestNoRemoteGuide`); this checks that neither shows. */
 async function expectNoGuide() {
   const top = (await act({ t: 'ui' })).text.split('\n')[0];
-  check('the app opens on the browser, not on the Remote Controls Guide', !top.includes('ControlsGuideView'), top);
+  check('the app opens on the browser, not on a guide to the remote',
+    !top.includes('ControlsGuideView') && !top.includes('FirstLaunchGuideView'), top);
 }
 
 /** Presses Menu in the panel and checks the TV's toolbar took focus (the watcher sees it), then
@@ -644,6 +665,33 @@ async function checkProfiles(page: Page) {
   check('a state without pin closes the PIN sheet', (await page.until(closed('pinSheet'), 5000)) !== null);
 }
 
+/** The TV's search screen asks for text on the phone as a page's field does (C61; new-user
+ *  walkthrough, 2026-12-17, finding 7): Type shows the prompt card, saying it is the search or a
+ *  website and naming no field, and Go from the phone opens what was typed. Read by ids: the panel
+ *  follows the Mac's language. */
+async function checkSearchPrompt(page: Page) {
+  const inToolbar = (text: string) => text.includes('focus: [toolbar.');
+  const inSearch = (text: string) => text.includes('AddressSearchController');
+  const now = await act({ t: 'ui' });
+  if (!inToolbar(now.text) && !inSearch(now.text)) await act({ t: 'key', key: 'playpause' }, inToolbar);
+  const opened = await act({ t: 'press', id: 'toolbar.address' }, inSearch);
+  await page.run("[...document.querySelectorAll('[role=tab]')].find((tab) => tab.querySelector('.lucide-keyboard')).click(); return true;");
+  const card = await page.until("document.getElementById('prompt') && document.getElementById('promptText')", 8000);
+  check('the TV\'s search screen shows the prompt card on the phone, naming no field',
+    inSearch(opened.text) && card !== null && (await page.run("return !document.querySelector('#prompt b');")) === true,
+    opened.error || opened.text.split('\n')[0]);
+  const searched = `${loaderOrigin}/?searched-${Date.now()}`;
+  await page.run(`const input = document.getElementById('promptText');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(searched)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((done) => setTimeout(done, 100));
+    input.form.querySelector('button[type=submit]').click(); return true;`);
+  const loaded = await watcher.until((s) => s.page?.url === searched && !s.prompt, 10000);
+  check('Go from the phone opens it on the TV and the card goes', !!loaded
+    && (await page.until("!document.getElementById('prompt')", 5000)) !== null, watcher.state?.page?.url ?? 'no page');
+  await page.run("[...document.querySelectorAll('[role=tab]')].find((tab) => tab.querySelector('.lucide-layers')).click(); return true;");
+}
+
 /** Favorites and bookmark files in the panel (docs/remote.md, Bookmarks on the phone), from Tabs >
  *  Favorites: Add the Page on the TV; a bookmark file in three parts (a comment pads it past one
  *  message, and a 40 KB icon the phone must strip) whose preview counts two new favourites, one
@@ -658,6 +706,21 @@ async function checkBookmarks(page: Page) {
   await watcher.until(() => true);
   const seen = (): State | null => watcher.state;
   const favorites = () => seen()?.favorites ?? [];
+  // The state carries the start page's favourites only (StartPageShelf.shownFavorites); a file's
+  // favourites go after the others, past the shelf on a profile with many, so these checks read the
+  // whole list from the Library.
+  type Favorite = { id: string; title: string; url: string };
+  let library: Favorite[] = [];
+  const allFavorites = async (test: (list: Favorite[]) => boolean = () => true): Promise<Favorite[] | null> => {
+    for (let i = 0; i < 40; i++) {
+      const answer = watcher.next((m) => m.t === 'lib' && m.op === 'bookmarks', 8000);
+      watcher.send({ t: 'lib', op: 'bookmarks' });
+      library = (((await answer)?.items ?? []) as (Favorite & { fav: boolean })[]).filter((b) => b.fav);
+      if (test(library)) return library;
+      await sleep(200);
+    }
+    return null;
+  };
   const stamp = Date.now();
   const onTV = `${loaderOrigin}/?favorite-${stamp}`;
   const a = `http://a.example/?e2e-${stamp}`;
@@ -684,10 +747,15 @@ async function checkBookmarks(page: Page) {
   const added = await watcher.until((s) => s.favorites.some((f) => f.url === onTV), 8000);
   check('Tabs > Library > Favorites adds the page on the TV as a favourite', sheet !== null && !!added,
     `${favorites().length} favorites`);
+  // The phone drew its own letters and colours (first-time walkthrough, 2026-12-16, finding 14).
+  const tile = favorites().find((f) => f.url === onTV);
+  check('the phone gets the start page\'s favourites with the TV\'s tiles: two rows at most, an address on the globe',
+    favorites().length <= 12 && favorites()[0]?.url === onTV && tile?.letter === undefined && tile?.color === '#48484A'
+      && favorites().every((f) => /^#[0-9A-F]{6}$/.test(f.color)), JSON.stringify(tile));
   await libraryPage('bookmarks');
   await page.until("document.getElementById('importButton')", 5000);
 
-  const before = favorites().map((f) => f.url);
+  const before = (await allFavorites())?.map((f) => f.url) ?? [];
   const file = ['<!DOCTYPE NETSCAPE-Bookmark-file-1>', `<!-- ${'x'.repeat(25000)} -->`, '<DL><p>',
     '<DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>', '<DL><p>',
     `<DT><A HREF="${a}" ICON="data:image/png;base64,${'A'.repeat(40000)}">Imported A</A>`,
@@ -708,21 +776,21 @@ async function checkBookmarks(page: Page) {
   check('a bookmark file goes in parts, icons left out, and the TV previews it: 2 new, 1 already there, 1 skipped',
     JSON.stringify(parts) === "[0,1,2]" && counts.favorites === 2 && counts.duplicates === 1 && counts.skipped === 1
       && Object.keys(counts).length === 3
-      && JSON.stringify(favorites().map((f) => f.url)) === JSON.stringify(before),
+      && JSON.stringify((await allFavorites())?.map((f) => f.url)) === JSON.stringify(before),
     `parts ${JSON.stringify(parts)}, preview ${JSON.stringify(counts)}`);
   await page.run("document.getElementById('importAdd')?.click(); return true;");
-  const merged = await watcher.until((s) => s.favorites.some((f) => f.url === a) && s.favorites.some((f) => f.url === b), 8000);
+  const merged = await allFavorites((list) => list.some((f) => f.url === a) && list.some((f) => f.url === b));
   const done = await page.until("document.querySelector('#importStatus[data-phase=done]')", 5000);
   check('Add merges it into the profile: the new favourites after the others, in the file\'s order',
-    !!merged && done !== null && JSON.stringify(favorites().map((f) => f.url)) === JSON.stringify([...before, a, b]),
-    JSON.stringify(favorites().map((f) => f.url).slice(-3)));
+    !!merged && done !== null && JSON.stringify(library.map((f) => f.url)) === JSON.stringify([...before, a, b]),
+    JSON.stringify(library.map((f) => f.url).slice(-3)));
   await page.run("document.getElementById('importClose')?.click(); return true;");
 
   // Each row's "…" menu holds its edits (Library > Favorites). A closed dialog stays in the page while
   // its exit animation waits, which never runs in a window nobody sees: $live skips it.
-  await page.run("window.$live = (s) => [...document.querySelectorAll(s)].find((e) => !e.closest('[data-exiting]')) || null; return true;");
+  await defineLive(page);
   await libraryPage('favorites');
-  const id = (url: string) => favorites().find((f) => f.url === url)?.id ?? '';
+  const id = (url: string) => library.find((f) => f.url === url)?.id ?? '';
   const press = async (url: string, item: string) => {
     await page.until(`$live('[data-bm="${id(url)}"] [data-action=menu]')`, 5000);
     await page.run(`$live('[data-bm="${id(url)}"] [data-action=menu]').click(); return true;`);
@@ -736,10 +804,10 @@ async function checkBookmarks(page: Page) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise((done) => setTimeout(done, 100));
     $live('#libEditSave').click(); return true;`);
-  const renamed = await watcher.until((s) => s.favorites.find((f) => f.url === a)?.title === 'Renamed A', 8000);
-  check('a rename from the phone reaches the TV, trimmed', !!renamed, favorites().find((f) => f.url === a)?.title);
+  const renamed = await allFavorites((list) => list.find((f) => f.url === a)?.title === 'Renamed A');
+  check('a rename from the phone reaches the TV, trimmed', !!renamed, library.find((f) => f.url === a)?.title);
   await press(b, 'up');
-  const moved = await watcher.until((s) => s.favorites.findIndex((f) => f.url === b) < s.favorites.findIndex((f) => f.url === a), 8000);
+  const moved = await allFavorites((list) => list.findIndex((f) => f.url === b) < list.findIndex((f) => f.url === a));
   check('Move Up puts the favourite one place earlier on the TV', !!moved);
   await libraryPage('bookmarks');
   await page.until("document.getElementById('exportButton')", 5000);
@@ -763,12 +831,12 @@ async function checkBookmarks(page: Page) {
     await press(url, 'delete');
     await page.until("$live('[role=alertdialog] .btn.danger')", 5000);
     await page.run("$live('[role=alertdialog] .btn.danger').click(); return true;");
-    await watcher.until((s) => !s.favorites.some((f) => f.url === url), 8000);
+    await allFavorites((list) => !list.some((f) => f.url === url));
     await page.until("!$live('[role=alertdialog]')", 3000);
   }
   check('Delete, after its question, removes each favourite from the TV: nothing this check added is left',
-    JSON.stringify(favorites().map((f) => f.url)) === JSON.stringify(before.filter((url) => url !== onTV)),
-    `${favorites().length} favorites`);
+    JSON.stringify(library.map((f) => f.url)) === JSON.stringify(before.filter((url) => url !== onTV)),
+    `${library.length} favorites`);
   await page.run("$live('#librarySheet .sheet-head button[aria-label]:last-child')?.click(); return true;");
   if (tvTab) watcher.send({ t: 'tab', op: 'close', id: tvTab });
 }
@@ -816,6 +884,12 @@ timing.section('secure transport');
     timing.section('the address from the phone');
     await phoneGroup('the address from the phone', () => checkEditAddress({ page, watcher, check, origin: loaderOrigin }));
     await phoneGroup('site CSS that loads an address', () => checkSiteCSSRefusal({ watcher, check }));
+    timing.section('the search screen from the phone');
+    await phoneGroup('the search screen from the phone', () => checkSearchPrompt(page));
+    timing.section('the round trip');
+    await phoneGroup('the round trip in This phone', () => checkRoundTrip({ page, check, secure: true }));
+    timing.section('mouse mode');
+    await phoneGroup('mouse mode on a computer', () => checkMouseMode({ page, watcher, check, origin: loaderOrigin }));
     if (!quick) {
       timing.section('the Library');
       await phoneGroup('the Library', () => checkLibrary({ page, watcher, check, origin: loaderOrigin }));
@@ -911,6 +985,7 @@ timing.section('own copy');
     check('it says it is not protected against the network',
       /not protected/i.test(await page.run("return (document.getElementById('unprotected') || {}).textContent || '';")));
     await pressMenu(page, 'WebSocket');
+    await group(check, 'the round trip over the WebSocket', () => checkRoundTrip({ page, check, secure: false }));
     // Not in the quick tier: the scroll strip, "Not protected" with This Network, Add to Home Screen.
     if (!quick) {
       timing.section('own copy: more');
@@ -974,8 +1049,41 @@ timing.section('own copy');
         await shared.run(bootText).catch(String));
       shared.close();
     }
+    await group(check, 'a phone whose storage Safari deleted pairs again as the same phone', () => checkStorageLost(page, mark));
   }
   page.close();
+}
+
+/** Safari may delete the page's script-written storage (localStorage) and keep the cookie the TV
+ *  set (docs/bugs/2026-11-08-safari-drops-pairing.md). The page here does what such a phone does:
+ *  its storage is cleared as Safari would clear it, it scans the code again, and the TV replaces
+ *  the old entry instead of listing the phone twice. `paired` is the log's length before this
+ *  page's first pairing. */
+async function checkStorageLost(page: Page, paired: number) {
+  const count = (line: string | undefined) => Number(/\((\d+) paired\)/.exec(line ?? '')?.[1] ?? NaN);
+  // The TV's count after everything since this page paired (the Home Screen copy adds one).
+  const before = count(since(paired).filter((line) => /\(\d+ paired\)/.test(line)).at(-1));
+  check('the TV\'s page gives the browser a mark its scripts cannot read (HttpOnly)',
+    (await page.run('return document.cookie;')) === '', String(await page.run('return document.cookie;')));
+  // What Safari deletes: localStorage (and the rest of the script-written storage), not the cookie.
+  // Reloaded without it, the page holds no pairing and opens no socket, so the phone is no longer
+  // connected, as a phone whose tab Safari had dropped would not be. (A hop through about:blank
+  // would make the next load cross-site, which the TV refuses.)
+  await page.run('localStorage.clear(); return true;');
+  await page.reload();
+  const asks = await page.until("/Not paired/.test((document.getElementById('boot') || {}).textContent || '')", 5000);
+  const waited = await fixedWait(1500, 'the closed socket reaches the TV before the next enrolment');
+  const scanned = await codeOnScreen();
+  const mark = tvLog().length;
+  // The scan: the same page loads again with the new code in its address.
+  await page.run(`history.replaceState(null, '', '#${fragment({ v: 2, a: '127.0.0.1', w: webPort!, s: scanned ?? '' })}'); return true;`);
+  await page.reload();
+  const took = await page.until(`${isOpen} && document.documentElement.dataset.transport === 'local'`);
+  const replaced = await logged(mark, 'its old entry replaced');
+  const after = count(since(mark).find((line) => line.includes('its old entry replaced')));
+  check('after a scan it pairs again, and the TV replaces its old entry: still listed once',
+    asks !== null && !!scanned && took !== null && replaced && after === before,
+    `${asks === null ? 'the emptied page did not ask for a scan; ' : ''}${before} paired before, ${after} after; ${waited}; TV: ${since(mark).join(' | ')}`);
 }
 
 timing.section('refusals: wrong hash');
@@ -1047,12 +1155,11 @@ async function checkQuestion(match: string | null): Promise<{ asked: boolean; gu
 }
 
 timing.section('typed code');
-// 5c. A typed code (the short code under the QR code), on the TV's own page with empty storage: the
-//     TV asks "Allow a new phone?" with the number the page shows; Allow pairs it.
+// 5c. A typed code (the one under the QR code), on the TV's own page with empty storage: the TV asks
+//     "Allow a new phone?" with the number the page shows; Allow pairs it.
 let typedCode = '';
 if (!quick) {
-  const scanned = await codeOnScreen();
-  typedCode = scanned ? shortCodeOf(new Uint8Array(Buffer.from(scanned, 'base64url'))) : '';
+  typedCode = await typedCodeOnScreen();
   const mark = tvLog().length;
   const { page, match } = await typeCode(typedCode);
   check('a typed code waits for the TV, and the page shows the number to compare', !!match, await page.run(bootText));
@@ -1078,8 +1185,7 @@ if (!quick) {
 
 // 5e. Deny: the next code typed, and Deny on the TV.
 if (!quick) {
-  const scanned = await codeOnScreen();
-  const short = scanned ? shortCodeOf(new Uint8Array(Buffer.from(scanned, 'base64url'))) : '';
+  const short = await typedCodeOnScreen();
   const mark = tvLog().length;
   const { page, match } = await typeCode(short);
   await checkQuestion(match);

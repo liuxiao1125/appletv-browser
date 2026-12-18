@@ -10,6 +10,8 @@ hangs that a filter list from the internet could trigger.
 | --- | --- | --- | --- | --- |
 | [AdguardTeam/SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib), targets `ContentBlockerConverter` and `FilterEngine`, the `GenerateVersion` plugin and `Package.swift` | `1cfdcaf` (v4.3.1) | GPL-3.0 | 5,582 + 2,982 + 111 + 78 | Pass, with three crashes that we filter out before they reach it (below) |
 | SafariConverterLib, the whole diff from v4.3.1 to v4.3.2 ([below](#v432-2026-11-21)) | `175c4b8` (v4.3.2) | GPL-3.0 | 9 files, +502 −4 | Pass; closes the CSS loads GHSA-m8p4-xghg-8g4c names |
+| SafariConverterLib, the whole diff from v4.3.2 to v4.3.3 ([below](#v433-2026-12-16)) | `a62146d` (v4.3.3) | GPL-3.0 | 7 files, `Sources` unchanged | Pass; only the versions it reports move |
+| SafariConverterLib, the whole diff from v4.3.3 to v4.3.4 ([below](#v434-2026-12-17)) | `44a3ba4` (v4.3.4) | GPL-3.0 | 7 files, +150 −17 | Pass, with a third local change: its new escaping doubles the backslashes of Adblock Plus snippet arguments for our parser |
 | [gumob/PunycodeSwift](https://github.com/futamura/PunycodeSwift) | `30a462b` (3.0.0) | MIT | 386 | Pass with notes |
 | [ameshkov/swift-psl](https://github.com/ameshkov/swift-psl) | `c370fb7` (v1.1.193) | MIT; its data is from the Public Suffix List, MPL-2.0 | 892 | Pass |
 | [@adguard/scriptlets](https://www.npmjs.com/package/@adguard/scriptlets) `dist/scriptlets.corelibs.json` | 2.5.1 | GPL-3.0 | read for network and `eval` use | Pass, one scriptlet left out |
@@ -350,3 +352,76 @@ On the TV, the converter's output format carries the library's version
 format are not used after an update (`UpdatedGroups` in
 `Browser/Store/BlocklistLibrary.swift`). So a list added by address that
 4.3.1 converted is converted again with 4.3.2 before its rules apply again.
+
+## v4.3.3, 2026-12-16
+
+`175c4b8` (v4.3.2) to `a62146d` (v4.3.3, released 2026-12-08 10:12 UTC,
+eight days before it came in), two commits: `de0d144`, which moves the
+`Extension` package to `@adguard/scriptlets` 2.6.0 and
+`@adguard/extended-css` 2.3.0, and `a62146d`, the release. GitHub shows
+`a62146d` as verified. Every line of the diff was read: 7 files.
+
+| File | Change | Vendored |
+| --- | --- | --- |
+| `Extension/package.json`, `Extension/pnpm-lock.yaml` | the two JavaScript libraries' versions, the ones the app already ships | no; the update script reads the versions from `package.json` |
+| `CHANGELOG.md` | the 4.3.3 entry | no; the update script reads the version from it |
+| `ContentBlockerConverter.podspec`, `FilterEngine.podspec` | version 4.3.2 to 4.3.3 | no |
+| `.github/workflows/ci.yml`, `publish-release.yml` | a job-level `permissions:` block | no |
+
+**`Sources` did not change**: `diff -r` of the two tags' `Sources` is
+empty, `Package.swift` is the same, and the vendored copy differs from
+4.3.3's only in the five files of our two local changes and our
+`ContentBlockerConverterVersion.swift`. `scripts/vendor/update-safariconverter.sh v4.3.3`
+kept all five and wrote the three versions: library 4.3.3, scriptlets
+2.6.0 and extended-css 2.3.0. The last two were 2.3.1 and 2.1.1 before,
+behind the libraries the app ships; now they match.
+
+What the move changes in the app: `SafariListConverter.outputFormat`
+carries the library's version, so a list added by address is converted
+once more after the update, to the same rules. `scripts/blocklists/build.sh`
+writes the new label into the next manifest.
+
+4.3.4 (2026-12-10, passes the seven-day rule on 2026-12-17) changes
+`RuleConverter.swift`, which holds one of our local changes (scriptlet
+arguments), and `WebExtension.swift`: the next update needs the merge by
+hand the update script reports.
+
+## v4.3.4, 2026-12-17
+
+`a62146d` (v4.3.3) to `44a3ba4` (v4.3.4, released 2026-12-10 07:44 UTC,
+seven days before it came in), two commits: `4b9f0c2` (AG-61627, "escape
+quotes and backslashes in raw scriptlet arguments") and `44a3ba4`, the
+release. GitHub shows both as verified. Every line of the diff was read:
+7 files, +150 −17.
+
+| File | Change | Vendored |
+| --- | --- | --- |
+| `Rules/RuleConverter.swift` | `wrapInDoubleQuotes` strips a wrapping `'` or `"` and then escapes every `\` as `\\` and every `"` as `\"` | yes, merged by hand (below) |
+| `FilterEngine/WebExtension.swift` | a scriptlet rule the parser refuses is logged instead of dropped silently; `Logger.log` prints only in a Debug build outside tests | yes, unchanged |
+| `CHANGELOG.md`, the two podspecs | the 4.3.4 entry and version | no |
+| `RuleConverterTests.swift`, `WebExtensionTests.swift` | round-trip cases for the new escaping | no |
+
+`Package.swift` is the same; the update script wrote library 4.3.4, with
+scriptlets 2.6.0 and extended-css 2.3.0 as before, and kept the four
+files of our other local changes, which upstream did not touch.
+
+**The merge.** Upstream's `wrapInDoubleQuotes` had two callers. The uBO
+one (`convertUboScriptletRule`) no longer calls it here: our second local
+change reads uBO's arguments and quotes them with
+`quotedScriptletArgument` (finding 16), and the cases upstream's new test
+lists (`test\value`, `test\"value`, `$..[?@.test-key=="test-value"]`) already
+reach the scriptlet as uBO means them. The other caller converts Adblock
+Plus snippets (`#$#name arg …`). Upstream escapes each backslash because
+its `ScriptletParser` turns `\\` back into `\`; ours keeps every backslash
+but one before the argument's own quote (finding 16), so upstream's code
+as it is would deliver `/\d+/` as `/\\d+/`. The third local change makes
+`wrapInDoubleQuotes` strip the wrapping quotes as upstream now does and
+then quote with `quotedScriptletArgument`. That keeps what 4.3.4 fixes, a
+`"` inside an argument, which broke the whole rule before, and keeps the
+backslashes. `ScriptletArgumentTests` ("Adblock Plus: …") failed on
+upstream's code (`/\d+\./` and `x\"y`) and passes with the change.
+
+What the move changes in the app: none of the lists the app ships has an
+Adblock Plus snippet rule, so the bundled lists convert as before; a list
+added by address may have some. `SafariListConverter.outputFormat` carries
+the library's version, so lists added by address convert once more.

@@ -41,44 +41,11 @@ enum PageScripts {
         })();
         """#
 
-    /// Runs at document start in every frame, in the page's own world, before the page's scripts:
-    /// the only script of the browser's there. A page's own full-screen calls and media session
-    /// handlers can be caught only in its world, so the shim replaces the video and full-screen
-    /// methods (`PageFunctions.fullscreenRequests`) and `setActionHandler`
-    /// (`PageFunctions.mediaSessionChain`, with `sessionChain`: where the browser's world runs the
-    /// media session's own handlers). It leaves no name on `window` and no message handler in the
-    /// page's world (so no `window.webkit`): each call is told to the browser's world with an event
-    /// whose type starts with `channel` at the video or element in question, composed so it leaves
-    /// a shadow root, and that world stops it before any listener of the page's. The channel is
-    /// random, so a page cannot name the type and watch its own event vanish, which would tell it
-    /// which browser it is in (docs/bugs/2026-11-21-video-bridge-names-identify-browser.md). What
-    /// the shim takes here (`Reflect.apply`, `dispatchEvent`, `Event` and the rest) is taken before
-    /// the page can replace it, except in a frame whose window the page prepared before the frame's
-    /// first document: there the page reads the channel. So the channel is made per main-frame
-    /// navigation (`PageWorldNames`), and nothing the shim tells counts as an act of the user's
-    /// (docs/bugs/2026-12-03-prepared-frame-reads-launch-names.md). Until 2026-12-01 the whole video
-    /// bridge ran here.
+    /// The video shim, in the page's own world in every frame before the page's scripts
+    /// (`PageWorldScripts.videoShim`, where its text and what it replaces are described).
     static func videoShim(channel: String, sessionChain: Bool) -> String {
-        """
-        (function(){
-          var apply = Reflect.apply, target = EventTarget.prototype, dispatch = target.dispatchEvent;
-          var add = target.addEventListener, E = Event, stop = E.prototype.stopImmediatePropagation;
-          var queue = window.queueMicrotask;
-          var channel = \(JavaScript.stringLiteral(channel));
-          function tell(target, kind) {
-            return !apply(dispatch, target, [new E(channel + kind, {cancelable: true, composed: true})]);
-          }
-          function listen(kind, then) {
-            apply(add, window, [channel + kind, function(e) { apply(stop, e, []); then(); }, true]);
-          }
-          function later(then) { apply(queue, window, [then]); }
-          (\(PageFunctions.fullscreenRequests))(\(TestMode.webKitFullscreen ? "null" : "window.HTMLVideoElement && HTMLVideoElement.prototype"),
-            window.Element && Element.prototype, window.Document && Document.prototype, tell);
-          if (\(sessionChain)) {
-            (\(PageFunctions.mediaSessionChain))(window.MediaSession && MediaSession.prototype, window, tell, listen, later);
-          }
-        })();
-        """
+        PageWorldScripts.videoShim(
+            channel: channel, sessionChain: sessionChain, webKitFullscreen: TestMode.webKitFullscreen)
     }
 
     /// The script message handler the video bridge posts a video's full-screen request, and each
@@ -86,12 +53,10 @@ enum PageScripts {
     /// (`BrowserWebView.videoWorld`), so the page can neither post to it nor see its name.
     static let videoBridgeName = "__wbVideo"
 
-    /// Full Screen Like an iPhone (docs/engine.md, Video), in the page's own world in every frame
-    /// before the page's scripts: element full screen answers off, as on an iPhone
-    /// (`PageFunctions.iPhoneFullScreen`). Added per page load with the page's site's choice
-    /// (`PageAddOns`).
-    static let iPhoneFullScreen =
-        "(function(){ (\(PageFunctions.iPhoneFullScreen))(window.Document && Document.prototype); })();"
+    /// Full Screen Like an iPhone, in the page's own world in every frame before the page's
+    /// scripts (`PageWorldScripts.iPhoneFullScreen`). Added per page load with the page's site's
+    /// choice (`PageAddOns`).
+    static let iPhoneFullScreen = PageWorldScripts.iPhoneFullScreen
 
     /// Runs at document start in every frame, embedded players included, in the browser's own world
     /// (`BrowserWebView.videoWorld`: one that reads closed shadow roots where WebKit can make it,
@@ -111,6 +76,14 @@ enum PageScripts {
     /// (`PageFunctions.fullscreenEvent`, which keeps the end event away from the media element's
     /// own dispatch: in tvOS 27.2 that stops WebKit drawing the video); otherwise, and for the
     /// in-page enlarging, it gets neither. `channel` is the shim's (`videoShim`).
+    ///
+    /// Building on the bridge: a frame script that needs the page's videos runs in this world
+    /// after the bridge (`BrowserWebView.BaseScripts.videoClient`, as `mediaState` does) and uses
+    /// what the bridge already has, never a walk of its own: `PageFunctions.deepVideos` for the
+    /// videos, and `__wbVideo.watchRoots(watch)`, which hands `watch` every shadow root the bridge's
+    /// sweeps find (at `DOMContentLoaded`, `load` and after each click), for listening to what
+    /// happens inside them. Nothing of either reaches the page's world; a script that must catch a
+    /// call of the page's own goes into the shim through `PageFunctions.replaceBuiltIn`.
     static func videoBridge(channel: String) -> String {
         #"""
         (function(){
@@ -119,6 +92,64 @@ enum PageScripts {
           var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.__wbVideo;
           if (!handler) { return; }
           var ids = new WeakMap(), next = 1, native = new WeakSet(), encrypted = new WeakSet();
+          // The subtitle files this frame's script read (`FetchedSubtitles`), the newest last.
+          var fetched = [], keepFetched = \#(FetchedSubtitles.keep);
+          // The caption list of the player around each video (`PlayerCaptions`): asked of the shim
+          // when the video loads, plays or is read, answered later; a PlayerJS setup's list is
+          // read from the frame's scripts here.
+          var playerLists = new WeakMap(), playerAsked = new WeakMap(), playerAsks = {}, nextPlayerAsk = 1;
+          var playerJSConfig = \#(PlayerCaptions.playerJSConfig), playerJS = null, playerJSScripts = -1;
+          var playerAskType = \#(JavaScript.stringLiteral(channel + "player-captions"));
+          function askPlayer(v) {
+            var now = Date.now();
+            if (!v || !v.isConnected || now - (playerAsked.get(v) || 0) < 1000) { return; }
+            playerAsked.set(v, now);
+            var n = String(nextPlayerAsk++);
+            playerAsks[n] = v;
+            setTimeout(function() { delete playerAsks[n]; }, 10000);
+            try { v.dispatchEvent(new CustomEvent(playerAskType, {detail: n, composed: true, cancelable: true})); } catch (err) {}
+          }
+          window.addEventListener(playerAskType + '-list', function(e) {
+            e.stopImmediatePropagation();
+            var detail = typeof e.detail === 'string' ? e.detail : '', space = detail.indexOf(' ');
+            var v = playerAsks[detail.slice(0, space)], list = [];
+            if (!v) { return; }
+            delete playerAsks[detail.slice(0, space)];
+            try { list = JSON.parse(detail.slice(space + 1)); } catch (err) { return; }
+            if (!Array.isArray(list)) { return; }
+            var before = JSON.stringify(playerLists.get(v) || []);
+            playerLists.set(v, list);
+            if (JSON.stringify(list) !== before && native.has(v)) { lateSoon(v); }
+          }, true);
+          function playerTracks(v) {
+            askPlayer(v);
+            var count = document.scripts ? document.scripts.length : 0;
+            if (count !== playerJSScripts) {
+              playerJSScripts = count;
+              try { playerJS = playerJSConfig(document); } catch (err) { playerJS = []; }
+            }
+            return (playerLists.get(v) || []).concat(playerJS || []);
+          }
+          function playerEvent(e) { var t = e.target; if (t && t.localName === 'video') { askPlayer(t); } }
+          function watchPlayer(root) {
+            ['loadstart', 'loadedmetadata', 'play'].forEach(function(type) { root.addEventListener(type, playerEvent, true); });
+          }
+          watchPlayer(document);
+          // Subtitles that reach a video while the native player shows it (`LateSubtitles`): the
+          // video as it is now, posted 300 ms after the last change.
+          var lateWatched = new WeakSet(), watchLate = \#(LateSubtitles.watch), lateVideos = [], lateTimer = null;
+          function lateSoon(v) {
+            if (lateVideos.indexOf(v) < 0) { lateVideos.push(v); }
+            if (lateTimer) { return; }
+            lateTimer = setTimeout(function() {
+              var list = lateVideos;
+              lateVideos = []; lateTimer = null;
+              list.forEach(function(x) {
+                if (!native.has(x)) { return; }
+                try { handler.postMessage(JSON.stringify({via: 'subtitles', video: info(x)})); } catch (err) {}
+              });
+            }, 300);
+          }
           // A protected video says so by these events, which do not bubble: caught on the way down.
           ['encrypted', 'webkitneedkey'].forEach(function(name) {
             document.addEventListener(name, function(e) { if (e.target && e.target.tagName === 'VIDEO') { encrypted.add(e.target); } }, true);
@@ -140,7 +171,8 @@ enum PageScripts {
                     duration: isFinite(v.duration) ? v.duration : -1, paused: v.paused || v.ended, rate: v.playbackRate || 1,
                     title: document.title || '', tracks: collectTracks(v, Date.now, \#(PageTextTrack.cueBudget)), preload: v.preload || '',
                     pageCaptionsOn: !!document.querySelector(\#(JavaScript.stringLiteral(PageVideo.pageCaptionsSelector))),
-                    encrypted: !!(v.mediaKeys || v.webkitKeys) || encrypted.has(v)};
+                    encrypted: !!(v.mediaKeys || v.webkitKeys) || encrypted.has(v), fetched: fetched.slice(),
+                    player: playerTracks(v)};
           }
           // Enlarged elements of this document (the in-page full screen), with their old style.
           var enlarged = [], savedOverflow = null;
@@ -161,7 +193,9 @@ enum PageScripts {
           var selectedVideo = \#(PageFunctions.selectedVideo), isAd = \#(PageFunctions.looksLikeAdVideo);
           // The play control drawn over or next to video `v`: within its nearest ancestors, the
           // element that looks like one (`looksLikePlay`), is drawn, and sits nearest the video's
-          // middle. Null for none.
+          // middle; of one inside another, the inner one. A click there is where a person's lands,
+          // and it bubbles to the outer one too, while a click on the outer one never reaches a
+          // listener on the inner one (JW Player's icon in its icon container). Null for none.
           function playControl(v) {
             var vr = v.getBoundingClientRect(), mx = (vr.left + vr.right) / 2, my = (vr.top + vr.bottom) / 2;
             for (var node = composedParent(v), depth = 0; node && depth < 4; node = composedParent(node), depth++) {
@@ -173,12 +207,16 @@ enum PageScripts {
                 var r = el.getBoundingClientRect();
                 if (r.width <= 0 || r.height <= 0) { continue; }
                 var d = Math.abs((r.left + r.right) / 2 - mx) + Math.abs((r.top + r.bottom) / 2 - my);
-                if (d < bestDistance) { bestDistance = d; best = el; }
+                if (d < bestDistance || (best && best.contains(el))) { bestDistance = d; best = el; }
               }
               if (best) { return best; }
             }
             return null;
           }
+          // The other scripts of this world that listen inside the shadow roots the sweeps find
+          // (`watchRoots`): media events are not composed, so at the document they hear nothing of a
+          // web component's video.
+          var rootWatchers = [watchPlayer];
           var restoreEnlarged = \#(PageFunctions.restoreEnlarged), fullscreenEvent = \#(PageFunctions.fullscreenEvent);
           var reattachStep = \#(HandbackReattach.step), collectTracks = \#(PageTextTrack.collect);
           // The videos of `win` and of its same-origin frames, shadow roots included
@@ -277,7 +315,11 @@ enum PageScripts {
               if (!v) { return ''; }
               v.pause();
               native.add(v);
+              watchLate(v, lateWatched, function(x) { return native.has(x); }, lateSoon);
               if (like) { try { fullscreenEvent(v, true); } catch (err) {} }
+              // What came between the app reading the video and this pause (a file fetched as it
+              // started) is posted once too; what the player already has changes nothing.
+              lateSoon(v);
               var list = v.textTracks || [], shown = [];
               for (var i = 0; i < list.length; i++) { shown.push(list[i].mode === 'showing'); }
               return JSON.stringify(shown);
@@ -377,6 +419,12 @@ enum PageScripts {
               return how;
             },
             enlargeFrame: function(el) { enlarge(el); },
+            // Hands `watch` each shadow root of this document the sweeps find, those found already
+            // and every one after; `watch` gets a root again at each sweep and keeps its own count.
+            watchRoots: function(watch) {
+              rootWatchers.push(watch);
+              try { shadowRoots(document).forEach(watch); } catch (err) {}
+            },
             // Undoes `fill` here and in every same-origin frame, leaving the video paused.
             unfill: function() {
               restoreEnlarged(enlarged);
@@ -406,21 +454,48 @@ enum PageScripts {
               sweepSoon();
             }, true);
           });
+          // A wrapper around another site's player frame: the frames it holds, for the browser to ask
+          // (`PageFunctions.fullscreenFrames`, `FullScreenRequest.framePaths`).
+          var fullscreenFrames = \#(PageFunctions.fullscreenFrames), framePath = \#(PageFunctions.framePath);
+          function framed(el) {
+            var paths = fullscreenFrames(el, framePath);
+            if (!paths.length) { return false; }
+            try { handler.postMessage(JSON.stringify({via: 'element', frames: paths})); } catch (err) {}
+            return true;
+          }
           (\#(PageFunctions.videoRequests))(window, \#(JavaScript.stringLiteral(channel)), post, function(el) {
             return fullscreenVideo(el, lastDown && lastDown.isConnected ? lastDown : null, document);
-          }, native);
+          }, native, framed, function(detail) {
+            var before = fetched.length ? fetched[fetched.length - 1] : null;
+            fetched = keepFetched(fetched, detail);
+            if (fetched.length && fetched[fetched.length - 1] !== before) {
+              deepVideos(document).forEach(function(x) { if (native.has(x)) { lateSoon(x); } });
+            }
+          });
           // Each video that starts playing, for When You Start a Video: the browser decides from
           // the site's choice and its last click whether it opens in the native player
           // (`NativeOnPlay`), and only then asks for the video (`describe`).
           var watchStarts = (\#(PageFunctions.startedVideos))(document, idOf, isAd, function(v) { return native.has(v); },
             function(message) { try { handler.postMessage(JSON.stringify(message)); } catch (err) {} });
+          // The page-world hook for subtitle files goes in once this frame has a video
+          // (`FetchedSubtitles.whenVideo`): the bridge tells the shim with an event of the channel.
+          var subtitleSweep = (\#(FetchedSubtitles.whenVideo))(document, deepVideos, function() {
+            window.dispatchEvent(new Event(\#(JavaScript.stringLiteral(channel + "subtitle-hook")), {cancelable: true}));
+          });
           // A video in a shadow root starts unheard at the document (media events are not
           // composed), so each shadow root gets the same listeners: those there at
           // DOMContentLoaded and load, and after each click, those a player made for it: looked
           // for on the pointerdown, once the click's handlers have run (a timer queued before
           // the page's `play()` queues its event) and 0.3, 1 and 3 s later, within the 5 s a start
           // counts after the browser's click (`NativePlayback.pageRequestWindow`).
-          function sweep() { try { shadowRoots(document).forEach(watchStarts); } catch (err) {} }
+          function sweep() {
+            try {
+              var roots = shadowRoots(document);
+              roots.forEach(watchStarts);
+              rootWatchers.forEach(function(watch) { roots.forEach(watch); });
+              subtitleSweep(roots);
+            } catch (err) {}
+          }
           var lastSweep = 0;
           function sweepSoon() {
             var now = Date.now();
@@ -521,13 +596,19 @@ enum PageScripts {
     /// The script message handler the media state script posts to; only the client world has it.
     static let mediaBridgeName = "__wbMedia"
 
-    /// Runs at document start in every frame, in the default client world, where the page can
-    /// neither see it nor post to its handler. It reports what each `<audio>` and `<video>` does
-    /// (`PageMediaReport` in BrowserCore): play, pause, end, seek, rate, volume and duration
-    /// events, caught on the document since media events do not bubble, and "unload" when the
-    /// document goes. `window.__wbMediaCommand(id, command, value)` plays, pauses, toggles, skips
-    /// or seeks one element, for Now Playing's remote commands; it lives in the client world too,
-    /// so only the app can call it. `channel` is the video shim's (`videoShim`).
+    /// Runs at document start in every frame, in the video bridge's world after the bridge
+    /// (`BrowserWebView.BaseScripts.videoClient`), where the page can neither see it nor post to its
+    /// handler. It reports what each `<audio>` and `<video>` does (`PageMediaReport` in
+    /// BrowserCore): play, pause, end, seek, rate, volume and duration events
+    /// (`PageFunctions.mediaEvents`), caught on the document since media events do not bubble, and
+    /// on each shadow root the bridge finds (`__wbVideo.watchRoots`), since they are not composed
+    /// either; and "unload" when the document goes. So Now Playing hears the videos the native
+    /// player's finder finds, closed shadow roots included where that world reads them (tvOS 27).
+    /// Until 2026-12-18 it ran in the default client world and listened on the document only
+    /// (docs/bugs/2026-12-18-now-playing-misses-shadow-root-videos.md).
+    /// `window.__wbMediaCommand(id, command, value)` plays, pauses, toggles, skips or seeks one
+    /// element, for Now Playing's remote commands; it lives in that world too, so only the app can
+    /// call it (`BrowserWebView.evaluateVideo`). `channel` is the video shim's (`videoShim`).
     static func mediaState(channel: String) -> String {
         #"""
         (function(){
@@ -535,7 +616,7 @@ enum PageScripts {
           var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.__wbMedia;
           if (!handler) { return; }
           var frame = Math.random().toString(36).slice(2) + Date.now().toString(36);
-          var ids = new WeakMap(), elements = {}, next = 1;
+          var ids = new WeakMap(), elements = {}, next = 1, lastPlayed = null;
           function idOf(m) {
             var id = ids.get(m);
             if (!id) { id = String(next++); ids.set(m, id); elements[id] = new WeakRef(m); }
@@ -548,13 +629,12 @@ enum PageScripts {
                 video: m.tagName === 'VIDEO', muted: m.muted || m.volume === 0, loop: !!m.loop});
             } catch (err) {}
           }
-          ['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'volumechange', 'durationchange', 'emptied']
-            .forEach(function(type) {
-              document.addEventListener(type, function(e) {
-                var m = e.target;
-                if (m && (m.tagName === 'VIDEO' || m.tagName === 'AUDIO')) { report(m, type); }
-              }, true);
-            });
+          var types = ['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'volumechange', 'durationchange', 'emptied'];
+          var watchMedia = (\#(PageFunctions.mediaEvents))(document, types, function(m, type) {
+            if (type === 'play') { lastPlayed = new WeakRef(m); }
+            report(m, type);
+          });
+          if (window.__wbVideo && window.__wbVideo.watchRoots) { window.__wbVideo.watchRoots(watchMedia); }
           window.addEventListener('pagehide', function() {
             try { handler.postMessage({frame: frame, event: 'unload'}); } catch (err) {}
           });
@@ -588,11 +668,7 @@ enum PageScripts {
           // (docs/bugs/2026-12-03-prepared-frame-reads-launch-names.md).
           // `window.__wbMediaUndo(action)` does `action` the browser's way, to put back a press the
           // app saw second.
-          var session = navigator.mediaSession, lastPlayed = null, pausedByCommand = [];
-          document.addEventListener('play', function(e) {
-            var m = e.target;
-            if (m && (m.tagName === 'VIDEO' || m.tagName === 'AUDIO')) { lastPlayed = new WeakRef(m); }
-          }, true);
+          var session = navigator.mediaSession, pausedByCommand = [];
           function act(action) {
             if (action === 'pause') {
               pausedByCommand = [];
@@ -810,6 +886,26 @@ enum PageScripts {
         """
     }
 
+    /// Keyboard mode's script route (`KeyDelivery.script`): a keyboard event for `key` at the element
+    /// with focus (`PageFunctions.sendKey`). Runs in the pointer world, which shares the page's DOM:
+    /// the page's listeners get the event, with `isTrusted` false.
+    static func key(_ key: PageKey, event: KeyEvent) -> String? {
+        let type: String
+        var isRepeat = false
+        switch event {
+        case .keydown(let repeats):
+            type = "keydown"
+            isRepeat = repeats
+        case .keypress: type = "keypress"
+        case .keyup: type = "keyup"
+        case .webKitPress: return nil
+        }
+        return """
+            (\(PageFunctions.sendKey))(document, \(JavaScript.stringLiteral(key.key)), \(key.keyCode), \
+            \(JavaScript.stringLiteral(type)), \(isRepeat));
+            """
+    }
+
     /// The clickable elements' boxes around page point (x, y), within about `radius` CSS pixels,
     /// as JSON `[{l, t, r, b}]` in page coordinates, for Snap to Links (`PointerMagnet`).
     static func clickableBoxes(x: Double, y: Double, radius: Double) -> String {
@@ -872,8 +968,9 @@ enum PageScripts {
     /// covered, not disabled; under a modal only the modal's): each button or link whose name
     /// (`PageFunctions.linkName`) is at most 40 characters and starts with one of the kinds' names
     /// in any language (`PageControl.nameFilter`), with its middle and, for a link, where it goes,
-    /// as `PageControlScan` JSON. That is a first pass; `PageControl.kind(named:)` decides.
-    /// Nothing on the page changes: the ring's own list (`__wbLinks`) is left alone. `path` names
+    /// as `PageControlScan` JSON. That is a first pass; `PageControl.kind(named:)` decides. It also
+    /// says whether the frame holds a film's player (`PageControlScan.holdsPlayer`), which lets
+    /// another site's frame be asked. Nothing on the page changes: the ring's own list (`__wbLinks`) is left alone. `path` names
     /// a frame from another origin; nil is the main frame, in the pointer world like the click.
     static func pageControls(path: String?) -> String {
         """
@@ -891,7 +988,15 @@ enum PageScripts {
             var el = res.els[i], h = el.tagName === 'A' ? String(el.href || '') : '';
             out.push({n: n, x: (m.l + m.r) / 2, y: (m.t + m.b) / 2, h: h});
           }
-          return JSON.stringify({vw: window.innerWidth, sx: window.scrollX, sy: window.scrollY, items: out, frames: res.frames});
+          var player = false, vids = (\(PageFunctions.deepVideos))(document), isAd = \(PageFunctions.looksLikeAdVideo);
+          var area = window.innerWidth * window.innerHeight;
+          for (var j = 0; j < vids.length && !player; j++) {
+            var r = vids[j].getBoundingClientRect(), v = vids[j];
+            player = area > 0 && r.width * r.height >= \(PageControlScan.playerShare) * area && !!(v.currentSrc || v.src)
+              && !isAd(v);
+          }
+          return JSON.stringify({vw: window.innerWidth, vh: window.innerHeight, sx: window.scrollX, sy: window.scrollY,
+            player: player, items: out, frames: res.frames});
         })(\(path.map(JavaScript.stringLiteral) ?? "null"));
         """
     }
@@ -1031,7 +1136,9 @@ enum PageScripts {
     /// the browser runs it first to learn what the click lands on, then again to click, or has
     /// WebKit click instead (Trusted Clicks, `TrustedClick` in BrowserCore). A click or toggle
     /// answer carries the link it lands on (`link`, `doc`: `ClickedLink`), and, once the events
-    /// went out, whether the page cancelled the click (`cancelled`), for `PopupGuard`.
+    /// went out, whether the page cancelled the click (`cancelled`), for `PopupGuard`. Without
+    /// dispatching, a link click also watches for the click event WebKit sends, which
+    /// `clickCancelled` reads.
     static func click(x: Double, y: Double, detail: Int = 1, dispatch: Bool = true) -> String {
         """
         (function(x,y){
@@ -1146,6 +1253,17 @@ enum PageScripts {
         })();
         """
 
+    /// After WebKit clicked a link the click script found (Trusted Clicks): "true" when the page
+    /// cancelled that click, "false" when it did not, "" when no click event reached the link's
+    /// window. Run it in the world the click script ran in (`BrowserTab.evaluatePointer`).
+    static let clickCancelled = """
+        (function(){
+          var e = window.__wbClickSeen;
+          window.__wbClickSeen = null;
+          return e ? (e.defaultPrevented ? 'true' : 'false') : '';
+        })();
+        """
+
     /// The click of `click(x:y:detail:)`, run in the frame from another origin that a click in the
     /// frame holding it landed on (`target`). The frame first checks that it is the frame at
     /// `target.path`, else answers `{kind: 'wrongFrame'}`; it scales the point by its own width
@@ -1223,7 +1341,7 @@ enum PageScripts {
             var tag = field.tagName.toLowerCase();
             var type = (field.getAttribute('type') || '').toLowerCase();
             if (tag === 'select') {
-              window.__wbFocused = field;
+              \(ActiveField.remember)
               var opts = [];
               for (var i = 0; i < field.options.length; i++) { opts.push(field.options[i].text); }
               return JSON.stringify({kind:'select', options:opts, selected:field.selectedIndex});
@@ -1239,7 +1357,7 @@ enum PageScripts {
             }
             var typed = tag === 'input' && (textTypes.indexOf(type) >= 0 || dateTypes.indexOf(type) >= 0);
             if (tag === 'textarea' || field.isContentEditable || typed) {
-              window.__wbFocused = field;
+              \(ActiveField.remember)
               try { field.focus(); } catch (err) {}
               var label = field.getAttribute('aria-label') || field.getAttribute('placeholder') || field.getAttribute('name') || field.getAttribute('title') || '';
               if (!label) { label = (\(PageFunctions.labelText))(field.ownerDocument || document, field); }
@@ -1257,6 +1375,15 @@ enum PageScripts {
           if (\(dispatch)) {
             answer.cancelled = false;
             try { answer.cancelled = (\(PageFunctions.mouseClick))(e, view, x, y, \(detail)) === true; } catch (err) {}
+          } else if (link) {
+            // WebKit may send this click (Trusted Clicks): keep the next click event the link's
+            // window sees, for `clickCancelled` to read once every handler has run.
+            window.__wbClickSeen = null;
+            var watched = view, watch = function(ev) {
+              window.__wbClickSeen = ev;
+              watched.removeEventListener('click', watch, true);
+            };
+            watched.addEventListener('click', watch, true);
           }
           return JSON.stringify(answer);
         """
@@ -1308,33 +1435,6 @@ enum PageScripts {
         })(\(x),\(y),\(JavaScript.stringLiteral(phase)));
         """
     }
-
-    /// The field Enter goes to: the one the browser last filled, the page's focused element, or
-    /// the sign-in form's password, whichever is first still a text field; null for none.
-    private static let activeField = """
-        function(){
-          var candidates = [window.__wbFocused, document.activeElement, window.__wbLogin && window.__wbLogin.pass];
-          for (var i = 0; i < candidates.length; i++) {
-            var f = candidates[i];
-            if (!f || !f.isConnected || !f.tagName) { continue; }
-            var tag = f.tagName.toLowerCase();
-            if (tag === 'input' || tag === 'textarea' || f.isContentEditable) { return f; }
-          }
-          return null;
-        }
-        """
-
-    /// Presses Enter in the field the user last clicked (or the page's focused field, or the
-    /// sign-in form's password field). Returns "submitted", "sent", or "none" without a field.
-    static let sendEnter = """
-        (function(){
-          var f = (\(activeField))();
-          return f ? (\(PageFunctions.pressEnter))(f) : 'none';
-        })();
-        """
-
-    /// "1" when Send Enter has a field to press Enter in (the menu's context slot).
-    static let hasActiveField = "(function(){ return (\(activeField))() ? '1' : '0'; })();"
 
     /// Finds every match of `query` on the page and keeps them as ranges in the client world
     /// (`window.__wbFind`), the current one none yet. Returns the count. Nothing goes into the

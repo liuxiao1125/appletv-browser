@@ -3,8 +3,9 @@
 //  BrowserCore
 //
 //  The one-time hints (DESIGN.md, Teaching): each is a 6 s toast, shown once per profile the first
-//  time its screen opens. There is no tutorial screen; a hold is taught where it applies. This type
-//  only decides whether a hint is due; the app keeps the names it has shown in the profile's defaults.
+//  time its screen opens. Apart from the install's one short guide to the remote
+//  (`FirstLaunchGuide`), a hold is taught where it applies. This type only decides whether a hint
+//  is due; the app keeps the names it has shown in the profile's defaults.
 //
 
 import Foundation
@@ -20,6 +21,22 @@ public enum TeachingHint: String, CaseIterable, Sendable {
     /// "Press Play/Pause for the toolbar": the first page that finishes loading (stage 6d, in place
     /// of the Remote Controls Guide a new profile used to open on).
     case playPauseForToolbar
+    /// "To leave this site at once, hold Select on Back in the toolbar, then Leave This Site":
+    /// the first Back that walks a site's own pages with more of them behind it (`LeaveSiteHint`).
+    case leaveSiteFromTabHistory
+}
+
+/// When the Leave This Site hint may show (C9): a Back that stays on the site while the step would
+/// save at least two more (`NavigationTree.siteExit` took `minimumBacks` or more before it), where
+/// the toast cannot be mistaken for the page's own. Not in Guest or behind the profile lock, as
+/// `FirstPageHint`.
+public enum LeaveSiteHint {
+    public static let minimumBacks = 3
+
+    public static func mayShow(backsToLeave: Int?, isGuest: Bool, isLocked: Bool) -> Bool {
+        guard let backsToLeave else { return false }
+        return backsToLeave >= minimumBacks && !isGuest && !isLocked
+    }
 }
 
 /// When "Press Play/Pause for the toolbar" may show: over a web page that has just loaded, with

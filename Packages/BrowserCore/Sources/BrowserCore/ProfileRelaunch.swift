@@ -41,8 +41,24 @@ public struct UnlockStamp: Codable, Equatable, Sendable {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let seconds = { (ticks: UInt64) in Double(ticks) * Double(timebase.numer) / Double(timebase.denom) / 1e9 }
-        return UnlockStamp(
-            wall: Date(), running: seconds(mach_continuous_time()), awake: seconds(mach_absolute_time()))
+        // The uptime first: the continuous clock read after it is never behind it, however long the
+        // thread waits between the two reads. Read the other way round, a wait longer than the time
+        // the device slept puts `awake` ahead of `running`.
+        let awake = seconds(mach_absolute_time())
+        let running = seconds(mach_continuous_time())
+        return UnlockStamp(wall: Date(), running: running, awake: awake)
+    }
+
+    /// Whether this moment and `earlier` are on one boot, so the continuous clock times what lies
+    /// between them: it moved forward, and as far as the wall clock (`ProfileRelaunch.clockTolerance`
+    /// either way allows for the clock being set). A restart parts the two by at least the uptime
+    /// at `earlier`; a clock set by more than the tolerance counts as one too.
+    public func isSameBoot(as earlier: UnlockStamp) -> Bool {
+        let running = running - earlier.running
+        let awake = awake - earlier.awake
+        let wall = wall.timeIntervalSince(earlier.wall)
+        return running.isFinite && awake.isFinite && wall.isFinite && running >= 0 && awake >= 0
+            && abs(wall - running) < ProfileRelaunch.clockTolerance
     }
 
     /// Seconds the device slept from `earlier` to this moment: the continuous clock ran on while
@@ -84,12 +100,8 @@ public enum ProfileRelaunch {
         testLimit: TimeInterval? = nil
     ) -> Reason? {
         guard let stamp else { return .noUnlock }
+        guard now.isSameBoot(as: stamp) else { return .restarted }
         let running = now.running - stamp.running
-        let awake = now.awake - stamp.awake
-        let wall = now.wall.timeIntervalSince(stamp.wall)
-        guard running.isFinite, awake.isFinite, wall.isFinite, running >= 0, awake >= 0,
-            abs(wall - running) < clockTolerance
-        else { return .restarted }
         if ProfileLock.slept(from: stamp, to: now) { return .slept }
         if let limit = lockAfter.seconds, running >= limit * scale { return .lockAfter }
         if let testLimit, running >= testLimit { return .lockAfter }

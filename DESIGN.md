@@ -709,7 +709,7 @@ the safe area (y 60). One focus row. Leading to trailing:
 | 7 | Reload, or Stop while loading (inside the field, trailing) | Reloads or stops | |
 | 8 | Share | Menu: Add Bookmark, Add to Favorites, Save for Later; Send to Phone, QR Code; Open in YouTube, Open in Infuse when they apply | |
 | 9 | New Tab | A new tab on the start page | Menu: New Private Tab, Reopen Closed Tab |
-| 10 | All Tabs | The grid of all tabs | Menu: Close This Tab, Close Other Tabs, New Private Tab |
+| 10 | All Tabs | The grid of all tabs | Menu: New Private Tab, Close This Tab, Close Other Tabs (the safe row first: the menu opens on it) |
 
 - **Icon only, 66 pt circles, 12 pt apart; groups 28 pt apart.** Three
   groups: navigation, the address field (720 pt), actions. This is the
@@ -839,7 +839,7 @@ the safe area (y 60). One focus row. Leading to trailing:
 | --- | --- | --- |
 | Expanded | The whole toolbar, with focus in it | On the start page. On a page: after Play/Pause, after a fresh swipe up at the top of the page, after Back on a tab's first page that no other tab opened |
 | Reading pill | A 48 pt glass capsule, top centre: lock or warning, "Private" in a private tab, the host, and a thin progress line while loading | While a page loads, and for 4 s after the load ends or the site changes |
-| Hidden | Nothing | The rest of the time. Always over a playing video, in the native player and in page full screen |
+| Hidden | Nothing | The rest of the time. Always over a playing video, in the native player and in page full screen. Over a favourite opened as an app, on its own site, the pill never shows either |
 
 - **Play/Pause is the main way to the toolbar** (owner, 2026-11-14,
   reversing the answer of the same day that made Up the main way). It
@@ -869,6 +869,14 @@ the safe area (y 60). One focus row. Leading to trailing:
 - **The pill takes the site's colour** (60%, only where its text reads on
   it), with white or black text by that colour (`PillInk`, Colors). The
   mode name leaves the pill.
+- **A favourite opened as an app has no browser around it** (C32). Its
+  tab shows the page alone: no pill while it loads, and Up at the top
+  and Left at the edge stay the page's, since web apps keep their own
+  menus at the edges. Back works as on any page: back a page while there
+  is one, and on the app's first page it raises the toolbar; a second
+  Back leaves the app. Play/Pause raises the toolbar as anywhere. A
+  page of another site in that tab (a sign-in) gets the pill and the
+  toolbar back, so no other site can pass for the app.
 
 ### The page menu
 
@@ -887,16 +895,18 @@ replaces This Site's quick row and the menu's PAGE and THIS SITE rows.
 8. Block Ads on This Site, with the page's blocked count
 9. Request Desktop Website
 10. Pointer Mode for this site: Smart Focus, Pointer, Click Only
-11. Website Settings (opens the full panel: pop-ups, autoplay,
+11. Magnifier: the lens beside the pointer, on or off (C6)
+12. Website Settings (opens the full panel: pop-ups, autoplay,
     JavaScript, the players, site data)
 
 - **What the page offers sits above Zoom** (2026-11-15, the video-site
   pack): the site's own Skip Intro, Skip Recap, Skip Ad or Next Episode,
-  a redirect the browser stopped (Open, Allow Redirects on This Site), and
-  Allow This Website over a page a block list stopped, under a divider,
-  only while they apply. The area holds only actions on the page itself;
+  Video Streams while the page loaded two streams the player can open
+  (C20), a redirect the browser stopped (Open, Allow Redirects on This
+  Site), and Allow This Website over a page a block list stopped, under a
+  divider, only while they apply. The area holds only actions on the page itself;
   opening the page in another app is Share's Open In group (owner,
-  2026-11-15). The eleven rows keep their order under them and the menu
+  2026-11-15). The twelve rows keep their order under them and the menu
   still opens on Zoom. Turkish: Girişi Atla, Özeti Atla, Reklamı Atla,
   Sonraki Bölüm. To confirm with the owner: these rows appear and go with
   the page, the one place the menu's rows move.
@@ -912,6 +922,12 @@ replaces This Site's quick row and the menu's PAGE and THIS SITE rows.
   site's other pages open at 175%. A site whose zoom the owner set is
   left alone. The fit never goes below 100%: a page that needs less stays
   at 100% and scrolls sideways.
+- **Magnifier sits under Pointer Mode** (C6, 2026-12-18): both are about
+  the pointer. Checked while the lens shows; it closes the menu and puts
+  focus on the page, so the lens appears at once. A page in smart focus or
+  Keyboard switches to the pointer for that page. Dimmed under VoiceOver.
+  Every hold on a page was taken, so the row is the way in
+  ([`docs/remote-controls.md`](docs/remote-controls.md#magnifier)).
 - **Pointer Mode is the site's lasting choice** (owner, 2026-11-13), kept
   per site as the per-site Pointer Mode is today. For one page, hold
   Select.
@@ -1180,8 +1196,12 @@ address. Top to bottom:
 1. The system field and keyboard: the linear keyboard with the Siri
    Remote, dictation with the Siri button, the iPhone's keyboard through
    the system notification.
-2. Before you type: one line in Caption 1, `secondary`, on how to type on
-   a phone (with the phone remote when one is paired and on, else where to
+2. Before you type, over a web page: Edit Address (the error screen's
+   words), with the page's host on the right. It puts the page's address
+   in the field, so fixing one character does not mean typing all of it;
+   focus lands on Go to, one Up below the keyboard (finding 15 of the
+   2026-12-16 walkthrough). Then one line in Caption 1, `secondary`, on
+   how to type on a phone (with the phone remote when one is paired and on, else where to
    pair one: Settings > Phone Remote > Pair a Phone; none in Guest without
    a paired phone). No line on dictation: the system field already says to
    hold the microphone to dictate (owner, 2026-12-05). Then
@@ -1190,11 +1210,22 @@ address. Top to bottom:
    in Safari (owner, 2026-12-05); never in a private tab or Guest. Then
    Favorites as site tiles, then Recent: the last pages visited. This is
    what lets the toolbar go without a Home button (owner, 2026-11-13).
-3. While you type, in this order: a row that does exactly what you typed
-   (opens the address, or searches for the words); a Quick Website Search
-   row; the top hit (a site: icon, title, host); Bookmarks and History;
-   the search engine's suggestions; "Find on This Page" with the match
-   count, when a page is open.
+3. While you type, in this order: the completed address, when the text
+   starts the host of a site you visited or saved (C35); a row that does
+   exactly what you typed (opens the address, or searches for the
+   words); a Quick Website Search row; the top hit (a site: icon, title,
+   host) when nothing completed; Bookmarks and History; the search
+   engine's suggestions; "Find on This Page" with the match count, when a
+   page is open.
+
+- **The completion is a row, not text after the cursor.** The field is
+  tvOS's own and is never written while it is edited, so Return acts on
+  what the field shows and Down from the keyboard lands on the
+  completion. The site you use most of those that start with the text
+  wins (frecency, `AddressCompletion`; the rules compared are in
+  `docs/roadmap/candidates/c35-inline-address-completion.md`). The rows
+  follow the field however its text got there: the Siri Remote, the
+  phone, or Edit Address.
 
 - **Your own sites come before the engine's guesses.** They are the
   likeliest target and need no network.
@@ -1250,6 +1281,11 @@ ROADMAP's Later list.
   does nothing special: focus goes to the toolbar and the tile stays
   where it was. The new order is saved when the tile is dropped, so
   iCloud and the phone see it.
+- **Open as App** in a favourite's held menu, checked while on (C32):
+  the favourite opens full screen in a tab of its own, and opened again
+  it shows that tab as it was. The same switch is in the phone's
+  bookmark editor, and On Launch lists each app favourite by its
+  tile's name.
 - **Only the carried tile jiggles**, as on tvOS, where Apple's guide
   says the app being moved jiggles (owner, 2026-11-15): about 1° either
   way and a 0.5 pt shake, twice a second. tvOS publishes no numbers
@@ -1450,9 +1486,10 @@ more, **Advanced**. Advanced holds what describes the engine and not a
 choice: list and rule counts, compile times, digests, the diagnostics log,
 userscript and extension internals, My Filters. Reason: Apple's settings
 show choices; the old screen showed SHA-256 values and orange engine
-warnings between them. One switch is there on purpose: Check Video
+warnings between them. Two switches are there on purpose: Check Video
 Streams, a safety switch of the native player that stays on and is
-turned off only to try a site whose video breaks (owner, 2026-12-04).
+turned off only to try a site whose video breaks (owner, 2026-12-04),
+and Show Remote Presses, for making screen recordings of the app (C52).
 
 ### Focus, selected and the other states
 
@@ -1647,6 +1684,13 @@ gets.
   Reason for off by default: each reading costs about a second and 65 to
   130 MB, and the TV has not been measured
   ([research](docs/research/2026-11-16-vision-smart-focus.md)).
+- **The Magnifier's lens** (C6) is a 480 by 300 pt rounded rectangle
+  (`md` corner) with the link ring's 6 pt accent edge and dark outline and
+  a soft dark shadow. It shows the page at 2× and holds a ring the pointer
+  disc's size in its middle, in the accent, where Select clicks. Past the
+  page's edge it is `chrome-opaque`. It sits above the area it shows,
+  below near the screen's top, inside the safe area, and never over that
+  area.
 - **The pointer disc and the link ring** keep their
   drawing. Their sizes are the `pointer` group of the front matter and
   their colours `pointer-disc`, `pointer-edge`, `link-ring-outline` and
@@ -1663,12 +1707,28 @@ gets.
 
 ### Teaching
 
-- **No tutorial screen** (owner, 2026-11-14). The Remote Controls Guide
-  no longer opens at a profile's first launch; it stays in Settings.
-- **Three hints, each once per profile**, each a 6 s toast (owner,
+- **One short screen on the install's first launch** (C58, 2026-12-18),
+  in place of "no tutorial screen" (owner, 2026-11-14). Both new-user
+  walkthroughs missed the Play/Pause toast and found the remote's
+  controls only in Settings
+  ([`docs/research/2026-12-17-new-user-walkthrough.md`](docs/research/2026-12-17-new-user-walkthrough.md),
+  finding 1). It is not the old tutorial: four rows, not the full guide,
+  over the start page, once per install, not per profile. Its title is
+  Siri Remote, with the remote's symbol on the leading half as on Settings
+  > Siri Remote. Rows: Play/Pause, Hold Select on a link, Hold Play/Pause,
+  Back. A last line says where the full guide is. OK is focused, so one
+  Select closes it. Back closes it and stays in the app. Play/Pause closes
+  it and takes its step of the cycle, as over the Settings guide. The
+  Remote Controls Guide is the first row of Settings > Siri Remote. The
+  comparison of forms is in
+  [`c58-remote-guide-on-first-launch.md`](docs/roadmap/candidates/c58-remote-guide-on-first-launch.md).
+- **Four hints, each once per profile**, each a 6 s toast (owner,
   2026-11-14): "Press Play/Pause for the toolbar" on the first page a
   profile opens; "Hold Select to close a tab" the first time All Tabs
-  opens, and again the first time the sidebar opens.
+  opens, and again the first time the sidebar opens; and (C9,
+  2026-12-18) "To leave this site at once, hold Select on Back in the
+  toolbar, then Leave This Site" on the first Back that walks a site's
+  own pages with three or more Backs left to leave it.
 - **Holds are taught where they apply**, not listed up front.
 - **Bookmarks teaches its held menu once**: the line "Press and hold a
   bookmark for more options" under the grid shows the first time
@@ -1783,13 +1843,24 @@ gets.
 AVKit's `AVPlayerViewController`, unchanged: the system's transport bar,
 content tabs, subtitles, audio and Picture in Picture. The app adds menus
 only through AVKit's own extension points (Subtitles, Subtitle Delay,
-Speed). It adds no skip buttons: a click on the clickpad's edge skips
+Speed, and Video Streams while the page loaded another stream). It adds no skip buttons: a click on the clickpad's edge skips
 10 s, and Apple's TV app shows none (owner, 2026-11-16). One thing of ours
 is drawn over the video: the subtitle line, for a page's own subtitles
 (its WebVTT tracks, or a file sent from the phone). AVKit shows only the
 subtitles inside the stream it plays, so the app draws these itself, in
 the viewer's system caption style and above the transport bar while it
 shows. Nothing else is drawn there, and the toolbar and pill are hidden.
+
+**Video Streams** (C20) is one system sheet, from the page menu or the
+transport bar: the page's streams longest first, each row its length, its
+picture size when known and its host ("1:30:00 · 720p · host"), with
+"Playing now" on the one the player plays. Clips of a minute or less are
+left out, as When You Start a Video leaves a pre-roll in the page, and
+the sheet's message says so. A sheet, like a `<select>`'s, because the
+phone presses a system sheet's rows, and one sheet serves both places.
+An AVKit menu of the streams would need every length read before the
+player opens, for each video, and AVKit shows no line under an item.
+Turkish: Video Akışları.
 
 **A page's video in full screen** (its own, or enlarged in the page) skips
 10 s with Left and Right, as a click on the clickpad's edge does in the TV

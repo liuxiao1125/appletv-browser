@@ -29,3 +29,8 @@ too (`unlockTV`, 2026-11-15); it unlocks no other session.
 Tests: `PinEntryTypistsTests` (4); e2e.mts "after four wrong digits from
 the phone, the right PIN typed at the TV switches, and that phone stays
 locked".
+
+On 2026-12-17 `c6b49d8d` let every paired phone ride on a PIN typed at
+the TV, and that check expected the phone open. The owner reverted it the
+same day (two PINs, the safest: a paired phone is not the profile's
+owner), and the check expects the phone locked again.

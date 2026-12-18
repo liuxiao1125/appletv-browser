@@ -131,6 +131,8 @@ import Testing
         for lines in [
             "// @grant unsafeWindow\n", "// @grant unsafeWindow\n// @grant GM_getValue\n// @grant GM_addStyle\n",
             "// @grant unsafeWindow\n// @grant window.onurlchange\n// @inject-into page\n",
+            // Full-screen listeners only hear what the page could see for itself (C44).
+            "// @grant unsafeWindow\n// @grant GM_addFullscreenListener\n// @grant GM.removeFullscreenListener\n",
         ] {
             let metadata = try UserscriptMetadata.parse("// ==UserScript==\n// @name A\n\(lines)// ==/UserScript==")
                 .get()
@@ -595,6 +597,78 @@ extension UserscriptRuntimeTests {
         #expect(context.evaluateScript("seen.join(';')").toString() == "k||1|false;k|1|2|true")
     }
 
+    /// A document with WebKit's `addEventListener` on `EventTarget.prototype`, and `fire(type)` to
+    /// send the document an event, for the full-screen tests (C44).
+    private static let screenPage = """
+        var EventTarget = function () {};
+        EventTarget.prototype.addEventListener = function (type, fn) {
+          this.l = this.l || {};
+          (this.l[type] = this.l[type] || []).push(fn);
+        };
+        window.EventTarget = EventTarget;
+        window.document = new EventTarget();
+        document.fullscreenElement = null;
+        var fire = function (type) { (document.l[type] || []).forEach(function (fn) { fn({ type: type }); }); };
+        """
+
+    @Test("Full-screen listeners hear the page's element full screen and the browser's player, each change once")
+    func fullscreenListeners() throws {
+        let (context, posted, injection) = try run(
+            ["GM_addFullscreenListener", "GM_removeFullscreenListener"],
+            code: """
+                window.heard = [];
+                var id = GM_addFullscreenListener(function (e) { heard.push(e.kind + ':' + e.fullscreen); });
+                var gone = GM_addFullscreenListener(function (e) { heard.push('removed'); });
+                GM_removeFullscreenListener(gone);
+                window.promised = typeof GM.addFullscreenListener === 'function';
+                """, page: Self.screenPage)
+        // The player's events come from the app, so the script has a handler; it posts nothing itself.
+        #expect(injection.handlerName != nil)
+        #expect(ops(posted).isEmpty)
+        // WebKit sends both the standard and the prefixed event; the listener hears one change.
+        context.evaluateScript(
+            "document.fullscreenElement = {}; fire('fullscreenchange'); fire('webkitfullscreenchange');")
+        context.evaluateScript(UserscriptRuntime.playerFullscreen(Self.channel, on: true))
+        context.evaluateScript(UserscriptRuntime.playerFullscreen(Self.channel, on: true))
+        context.evaluateScript(UserscriptRuntime.playerFullscreen(Self.channel, on: false))
+        context.evaluateScript("document.fullscreenElement = null; fire('fullscreenchange');")
+        // Only the app, with the script's secret, speaks for the player.
+        let forged = UserscriptChannel(handlerName: "x", hookName: Self.channel.hookName, secret: "guess")
+        context.evaluateScript(UserscriptRuntime.playerFullscreen(forged, on: true))
+        #expect(
+            context.evaluateScript("heard.join(',')").toString()
+                == "page:true,player:true,player:false,page:false")
+        #expect(context.objectForKeyedSubscript("promised").toBool())
+    }
+
+    @Test("A page that replaced addEventListener first is handed native code, not the runtime's source")
+    func fullscreenListenerShowsNoSource() throws {
+        let (context, _, _) = try run(
+            ["GM_addFullscreenListener"], code: "GM_addFullscreenListener(function () {});",
+            runAt: "document-end",
+            page: Self.screenPage + """
+                window.taken = [];
+                var own = EventTarget.prototype.addEventListener;
+                EventTarget.prototype.addEventListener = function (type, fn) {
+                  taken.push(Function.prototype.toString.call(fn));
+                  return own.apply(this, arguments);
+                };
+                """)
+        let taken = try #require(context.evaluateScript("JSON.stringify(taken)").toString())
+        #expect(taken.contains("fullscreenchange") == false)
+        #expect(taken.contains("[native code]"))
+        #expect(!taken.contains("tellScreen") && !taken.contains("secret"))
+    }
+
+    @Test("Without the grant the runtime listens to nothing and the app's player message is ignored")
+    func fullscreenNeedsTheGrant() throws {
+        let (context, _, _) = try run(
+            ["GM_setValue"], code: "window.ok = typeof GM_addFullscreenListener === 'undefined';",
+            page: Self.screenPage)
+        #expect(context.objectForKeyedSubscript("ok").toBool())
+        #expect(context.evaluateScript("document.l === undefined").toBool())
+    }
+
     @Test("Tab objects and cookies come back through calls the app answers")
     func calls() throws {
         let (context, posted, _) = try run(
@@ -975,5 +1049,54 @@ extension UserscriptRuntimeTests {
         #expect(
             UserscriptAddress.downloadURL(metadata: metadata, installedFrom: "https://y.test/a.user.js")?
                 .absoluteString == "https://y.test/a.user.js")
+    }
+}
+
+/// A `@require` runs as the script's own code and a `@resource` is handed to it, so neither may
+/// come over plain http from anywhere but the script's own host. The rule was checked on the
+/// address only, and the install followed a redirect to plain http
+/// (docs/bugs/2026-12-17-https-rule-first-address-only.md).
+@Suite(.serialized) struct UserscriptDependencyTests {
+    private let script = URL(string: "http://scripts.example/a.user.js")!
+
+    @Test("https anywhere, plain http only on the script's own host")
+    func rule() {
+        #expect(UserscriptDependency.url("https://cdn.example/lib.js", of: script) != nil)
+        #expect(UserscriptDependency.url("lib.js", of: script)?.absoluteString == "http://scripts.example/lib.js")
+        #expect(UserscriptDependency.url("http://cdn.example/lib.js", of: script) == nil)
+        #expect(UserscriptDependency.url("http://cdn.example/lib.js", of: nil) == nil, "code from the phone")
+        #expect(UserscriptDependency.url("ftp://scripts.example/lib.js", of: script) == nil)
+    }
+
+    @Test("A redirect is held to the same rule as the address")
+    func redirects() async throws {
+        let configuration = URLSessionConfiguration.browserEphemeral(resourceTimeout: 30)
+        configuration.protocolClasses = [StubServer.self]
+        let session = URLSession(configuration: configuration)
+        let rule: @Sendable (URL) -> Bool = { [script] in UserscriptDependency.allows($0, script: script) }
+        // From the script's host to plain http elsewhere: refused, and nothing read there.
+        StubServer.serve("/dep-away", .init(chunks: 1, chunkSize: 10, redirectTo: "http://cdn.example/dep-far"))
+        StubServer.serve("/dep-far", .init(chunks: 1, chunkSize: 10))
+        await #expect(throws: CappedFetch.Failure.refused(URL(string: "http://cdn.example/dep-far"))) {
+            _ = try await CappedFetch.data(
+                for: URLRequest(url: URL(string: "http://scripts.example/dep-away")!), session: session,
+                maxBytes: 1024, onlyTo: rule)
+        }
+        #expect(StubServer.sent("/dep-far") == 0)
+        // From https to plain http, even on the script's own host: refused.
+        StubServer.serve("/dep-down", .init(chunks: 1, chunkSize: 10, redirectTo: "http://scripts.example/dep-near"))
+        StubServer.serve("/dep-near", .init(chunks: 1, chunkSize: 10))
+        await #expect(throws: CappedFetch.Failure.refused(URL(string: "http://scripts.example/dep-near"))) {
+            _ = try await CappedFetch.data(
+                for: URLRequest(url: URL(string: "https://cdn.example/dep-down")!), session: session, maxBytes: 1024,
+                onlyTo: rule)
+        }
+        // To another https host: followed.
+        StubServer.serve("/dep-moved", .init(chunks: 1, chunkSize: 10, redirectTo: "https://mirror.example/dep-new"))
+        StubServer.serve("/dep-new", .init(chunks: 1, chunkSize: 10))
+        let (data, _) = try await CappedFetch.data(
+            for: URLRequest(url: URL(string: "https://cdn.example/dep-moved")!), session: session, maxBytes: 1024,
+            onlyTo: rule)
+        #expect(data.count == 10)
     }
 }

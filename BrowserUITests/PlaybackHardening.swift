@@ -228,6 +228,25 @@ nonisolated final class PlaybackHardening: XCTestCase {
         pressMenu(app, until: [Self.surface])
     }
 
+    // MARK: A video without a source until its play button
+
+    /// JW Player draws its play icon inside an icon container, and only the icon listens. Play
+    /// Video clicked the container, so the film site's player never started, its video had no
+    /// address and Play Video said there was no source
+    /// (docs/bugs/2026-12-18-play-video-clicks-the-icon-container.md). It now clicks the inner
+    /// icon, and the native player opens on the video the click gave a source.
+    @MainActor
+    func testPlayVideoClicksThePlayIconInsideItsContainer() throws {
+        resetState()
+        let app = launch(page: "/lazy-video?kind=nested")
+        openNativePlayer(app)
+        XCTAssertNotNil(
+            waitForReport("lazy-video") { $0["clicked"] == "inner" },
+            "Play Video did not click the icon inside its container: \(state()?["lazy-video"] ?? "nothing")")
+        Thread.sleep(forTimeInterval: 1)
+        pressMenu(app, until: [Self.surface])
+    }
+
     // MARK: Videos in shadow roots
 
     // A player built as a web component keeps its video in its shadow root, where the document's
@@ -737,6 +756,33 @@ nonisolated final class PlaybackHardening: XCTestCase {
         XCTAssertFalse(app.buttons["OK"].exists, "Can't Play This Video after the fresh address")
         let measured = text.split(separator: "\n").filter { $0.contains("fresh address from the page") }
         print("WB-FRESH-LINK \(measured.joined(separator: " | "))")
+    }
+
+    /// Select held in the native player plays at double speed until it is let go, then the speed
+    /// from before comes back (docs/remote-controls.md, In the native player). The hold is the
+    /// player's alone: the browser's held-Select menu does not open under it, and the player stays
+    /// up. A short press after it is still AVKit's own, with no hold of ours.
+    @MainActor
+    func testHeldSelectPlaysTheNativePlayerAtDoubleSpeed() throws {
+        let app = launch(page: "/video")
+        let container = clearAppLog()
+        openNativePlayer(app)
+        // Past the transport bar the player shows when it opens: with it up, Select is its control's.
+        Thread.sleep(forTimeInterval: 6)
+        XCUIRemote.shared.press(.select, forDuration: 2.5)
+        Thread.sleep(forTimeInterval: 1)
+        var text = appLog(container)
+        XCTAssertTrue(text.contains("Native player: 2× while Select is held"), "the hold did not play at 2×")
+        XCTAssertTrue(text.contains("Native player: Select let go, back to 1×"), "the release did not go back to 1×")
+        expectFocus(app, notOn: Self.surface, "the native player after the hold")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "the hold opened a menu under the player")
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 1.5)
+        text = appLog(container)
+        XCTAssertEqual(
+            text.components(separatedBy: "while Select is held").count - 1, 1, "a short press started a hold")
+        expectFocus(app, notOn: Self.surface, "the native player after a short press")
+        pressMenu(app, until: [Self.surface])
     }
 
     /// A media playlist that answers 503 once: the loader asks it again a second later itself,
@@ -1419,6 +1465,127 @@ nonisolated final class PlaybackHardening: XCTestCase {
         XCTAssertEqual(waitForReport("skip-controls") { _ in true }?["pressed"], "intro", "Skip Intro was not pressed")
     }
 
+    /// C23 in another site's frame (2026-12-18): a film site embeds its player from another
+    /// site, and its Skip Intro and Next Episode live in that frame. The page menu offers both and
+    /// presses Skip Intro there, as the user's click (Trusted Clicks). Not that frame's Skip Ad,
+    /// and not the Next Episode of an ad's small frame from the same other site whose video fills
+    /// it: an ad's creative draws both.
+    @MainActor
+    func testPageMenuPressesSkipIntroInAnotherSitesPlayerFrame() throws {
+        resetState()
+        let app = launch(page: "/skip-controls?framed=1")
+        openPageMenu(app)
+        let intro = app.buttons["page.offer.skipIntro"].firstMatch
+        XCTAssertTrue(intro.waitForExistence(timeout: 6), "the page menu does not offer the player frame's Skip Intro")
+        XCTAssertTrue(app.buttons["page.offer.nextEpisode"].exists, "the player frame's Next Episode is not offered")
+        XCTAssertFalse(app.buttons["page.offer.skipAd"].exists, "a Skip Ad in another site's frame is offered")
+        let container = clearAppLog()
+        moveFocus(app, to: intro)
+        XCUIRemote.shared.press(.select)
+        let pressed = waitForReport("skip-controls") { _ in true }?["pressed"]
+        let log = appLog(container).split(separator: "\n").filter { $0.contains(" input ") }
+        XCTAssertEqual(pressed, "frame-intro", "the player frame's Skip Intro was not pressed: \(log)")
+    }
+
+    // MARK: Video Streams (C20)
+
+    /// A film site's page loads the film, a trailer and, last, a pre-roll, and Play Video would
+    /// play the newest stream, the ad. The page menu's Video Streams lists the film first with its
+    /// length and size, then the trailer, and leaves the 30-second pre-roll out; the film picked
+    /// plays in the native player.
+    @MainActor
+    func testVideoStreamsFromThePageMenuPlaysTheFilm() throws {
+        resetState()
+        let app = launch(page: "/stream-choice")
+        XCTAssertNotNil(
+            waitForReport("stream-choice-page", timeout: 15) { $0["ready"] == "1" },
+            "the page did not load its three streams: \(list("stream-choice"))")
+        openPageMenu(app)
+        let offer = app.buttons["page.offer.chooseStream"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 4), "the page menu does not offer Video Streams")
+        moveFocus(app, to: offer)
+        XCUIRemote.shared.press(.select)
+        let film = streamRow(app, "1:30:")
+        XCTAssertTrue(film.waitForExistence(timeout: 8), "Video Streams does not list the film: \(sheetRows(app))")
+        XCTAssertTrue(film.label.contains("720p"), "the film's row does not name its size: \(film.label)")
+        XCTAssertTrue(film.label.contains("127.0.0.1"), "the film's row does not name its host: \(film.label)")
+        XCTAssertFalse(film.label.contains("/"), "a row shows more of the address than its host: \(film.label)")
+        XCTAssertTrue(streamRow(app, "2:0").exists, "Video Streams does not list the trailer")
+        XCTAssertFalse(streamRow(app, "0:").exists, "Video Streams lists the 30-second pre-roll")
+        XCTAssertLessThan(
+            film.frame.minY, streamRow(app, "2:0").frame.minY, "the film is not above the trailer")
+        let picked = Date().timeIntervalSince1970
+        moveFocus(app, to: film)
+        XCUIRemote.shared.press(.select)
+        expectFocus(app, notOn: Self.surface, "the native player", timeout: 10)
+        XCTAssertNotNil(
+            waitForList("stream-choice", timeout: 15) { entry in
+                entry["name"] == "film" && entry["file"]?.hasSuffix(".ts") == true
+                    && (Double(entry["at"] ?? "") ?? 0) > picked
+            }, "the native player did not play the film: \(list("stream-choice"))")
+        XCTAssertFalse(
+            list("stream-choice").contains { $0["name"] == "ad" && $0["file"]?.hasSuffix(".ts") == true },
+            "the ad's segments were fetched")
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// Play Video on the same page plays the ad, the browser's own pick. Video Streams in the
+    /// transport bar lists it as playing now, with the film above it; the film picked replaces it
+    /// in the native player.
+    @MainActor
+    func testVideoStreamsInThePlayerSwitchesToTheFilm() throws {
+        resetState()
+        let app = launch(page: "/stream-choice")
+        XCTAssertNotNil(
+            waitForReport("stream-choice-page", timeout: 15) { $0["ready"] == "1" },
+            "the page did not load its three streams: \(list("stream-choice"))")
+        openNativePlayer(app)
+        XCTAssertNotNil(
+            waitForList("stream-choice", timeout: 10) { $0["name"] == "ad" && $0["file"]?.hasSuffix(".ts") == true },
+            "Play Video did not play the newest stream, the ad: \(list("stream-choice"))")
+        // Paused, the transport bar stays up while its button is found.
+        XCUIRemote.shared.press(.playPause)
+        Thread.sleep(forTimeInterval: 1.5)
+        let button = app.cells["Video Streams"].firstMatch
+        XCUIRemote.shared.press(.up)
+        Thread.sleep(forTimeInterval: 0.6)
+        for _ in 0..<4 where !button.hasFocus {
+            XCUIRemote.shared.press(.left)
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        XCTAssertTrue(button.hasFocus, "Video Streams is not in the transport bar")
+        XCUIRemote.shared.press(.select)
+        let film = streamRow(app, "1:30:")
+        XCTAssertTrue(
+            film.waitForExistence(timeout: 8), "Video Streams over the player does not list the film: \(sheetRows(app))"
+        )
+        let ad = streamRow(app, "0:30")
+        XCTAssertTrue(ad.exists, "the ad playing now is not listed")
+        XCTAssertTrue(ad.label.hasSuffix("Playing now"), "the ad's row does not say it plays now: \(ad.label)")
+        let picked = Date().timeIntervalSince1970
+        moveFocus(app, to: film)
+        XCUIRemote.shared.press(.select)
+        XCTAssertNotNil(
+            waitForList("stream-choice", timeout: 15) { entry in
+                entry["name"] == "film" && entry["file"]?.hasSuffix(".ts") == true
+                    && (Double(entry["at"] ?? "") ?? 0) > picked
+            }, "the native player did not switch to the film: \(list("stream-choice"))")
+        expectFocus(app, notOn: Self.surface, "the native player with the film", timeout: 10)
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// The buttons on screen, from one snapshot, for a failure's message.
+    @MainActor
+    private func sheetRows(_ app: XCUIApplication) -> String {
+        app.debugDescription.split(separator: "\n").filter { $0.contains("Button") }.joined(separator: "\n")
+    }
+
+    /// A row of the open Video Streams sheet whose label starts with `prefix` (its length).
+    @MainActor
+    private func streamRow(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
     // MARK: Skipping in the native player (C12)
 
     /// The native player skips with AVKit's own click on the clickpad's right edge (Right), as the
@@ -1445,6 +1612,31 @@ nonisolated final class PlaybackHardening: XCTestCase {
         let seconds = title.components(separatedBy: " at ").last.flatMap { Int($0) } ?? -1
         // Paused about 3 s after the start, so without the skip the page would be back near 4.
         XCTAssertTrue((11...19).contains(seconds), "the page did not get the skipped position back: \(title)")
+    }
+
+    // MARK: The video's end (C60)
+
+    /// AVKit on tvOS leaves the player open at the video's end on a black screen with no controls,
+    /// until a press (docs/research/2026-12-17-new-user-walkthrough.md, finding 5). The 6 s video
+    /// plays to its end with nothing pressed: the player closes by itself, and the page gets its
+    /// video back at the end and sees it end, as a site's next-episode or replay screen needs.
+    @MainActor
+    func testPlayerClosesAtTheVideosEnd() throws {
+        let app = launch(page: "/video-end")
+        XCTAssertNotNil(
+            waitForReport("video-end") { (Double($0["d"] ?? "") ?? 0) > 5 }, "the page's video did not load")
+        openNativePlayer(app)
+        // The page reports nothing while the player covers it (WebKit suspends it), so a report
+        // with the end in it comes only once the player has gone.
+        let back = waitForReport("video-end", timeout: 30) { $0["ended"] == "1" }
+        let report = try XCTUnwrap(
+            back, "the player did not close at the video's end: \(state()?["video-end"] ?? "nothing")")
+        XCTAssertEqual(report["t"], "6.0", "the page's video is not at its end")
+        XCTAssertEqual(report["paused"], "true", "the page's video plays again after its end")
+        // Back on the browser: the toolbar the player was opened from, or the page.
+        FocusLook.wait(app, "the browser after the video's end", timeout: 5) {
+            $0 == Self.surface || $0.hasPrefix("toolbar.")
+        }
     }
 
     // MARK: Remembered player choices (C15)
@@ -1554,9 +1746,11 @@ nonisolated final class PlaybackHardening: XCTestCase {
     }
 
     /// With the setting off, element full screen answers on as WebKit's does, the page draws its
-    /// subtitles itself, and the player gets no track and no begin event: what the setting fixes.
+    /// subtitles itself from the file it fetched, and gets no begin event. Until 2026-12-16 the
+    /// player then showed no subtitles, what the setting fixed; now it offers the file the page
+    /// fetched (`FetchedSubtitles`), and starts with it, the one the page drew.
     @MainActor
-    func testWithoutIPhoneFullScreenThePageDrawsItsSubtitles() throws {
+    func testWithoutIPhoneFullScreenTheFetchedFileStillShows() throws {
         resetState()
         let app = launch(
             page: "/iphone-subtitles",
@@ -1565,9 +1759,11 @@ nonisolated final class PlaybackHardening: XCTestCase {
             waitForIPhoneReport { $0["event"] == "load" }, "the page did not report: \(iPhoneReports())")
         XCTAssertEqual(load["way"], "drawn", "\(load)")
         XCTAssertEqual(load["fullscreenEnabled"], "true", "\(load)")
+        Thread.sleep(forTimeInterval: 1)
         openNativePlayer(app)
-        Thread.sleep(forTimeInterval: 3)
-        XCTAssertFalse(app.staticTexts["Turkish subtitle"].exists, "the player showed a track the page never added")
+        XCTAssertTrue(
+            app.staticTexts["Turkish subtitle"].firstMatch.waitForExistence(timeout: 6),
+            "the file the page fetched and drew did not start on")
         pressMenu(app, until: [Self.surface])
         XCTAssertFalse(
             iPhoneReports().contains { $0["event"] != "load" },
@@ -1585,7 +1781,8 @@ nonisolated final class PlaybackHardening: XCTestCase {
     func testHLSSubtitleRenditionWithIPhoneFullScreen() throws {
         let app = launch(page: "/wk-fullscreen?src=hls", arguments: Self.englishStreamSubtitles)
         let page = waitForReport("wk-fullscreen") { ($0["tracks"] ?? "").hasPrefix("subtitles:English:en:showing:1:") }
-        XCTAssertNotNil(page, "WebKit did not show the stream's subtitles in the page: \(state()?["wk-fullscreen"] ?? "")")
+        XCTAssertNotNil(
+            page, "WebKit did not show the stream's subtitles in the page: \(state()?["wk-fullscreen"] ?? "")")
         resetState()
         openNativePlayer(app)
         try expectStreamSubtitlesThroughTheBrowser(app)
@@ -1599,7 +1796,8 @@ nonisolated final class PlaybackHardening: XCTestCase {
         let app = launch(page: "/wk-fullscreen?src=hls&webkit-subs=refuse", arguments: Self.englishStreamSubtitles)
         let page = waitForReport("wk-fullscreen") { ($0["tracks"] ?? "").hasPrefix("subtitles:English:en:") }
         XCTAssertNotNil(page, "the page has no subtitle track: \(state()?["wk-fullscreen"] ?? "")")
-        XCTAssertFalse(page?["tracks"]?.hasPrefix("subtitles:English:en:showing:1:") ?? true, "WebKit loaded the cue anyway")
+        XCTAssertFalse(
+            page?["tracks"]?.hasPrefix("subtitles:English:en:showing:1:") ?? true, "WebKit loaded the cue anyway")
         resetState()
         openNativePlayer(app)
         try expectStreamSubtitlesThroughTheBrowser(app)
@@ -1616,6 +1814,298 @@ nonisolated final class PlaybackHardening: XCTestCase {
         XCTAssertTrue(
             seen.contains { ($0["path"] ?? "").hasPrefix("/schemes/master.m3u8?kind=stream-subtitles") },
             "not the stream: \(seen)")
+    }
+
+    // MARK: A wrapper around another site's player frame, and subtitles the page fetched
+
+    /// A film site's page wraps another site's player frame and asks full screen for the wrapper,
+    /// which holds no video: the video is in the frame, out of the page's reach. The frame's video
+    /// must open, with its track and its full-screen events; not the page's own muted preview,
+    /// the document's first video, which the request used to fall back to
+    /// (docs/research/2026-12-13-tracked-sources.md, item 2).
+    @MainActor
+    func testWrapperOfAPlayerFrameOpensTheFramesVideo() throws {
+        try expectWrappedFrameOpens(page: "/wrapped-player?anyclick=1&decoy=1")
+    }
+
+    /// The same with the player one frame deeper, inside the wrapper's frame.
+    @MainActor
+    func testWrapperOfANestedPlayerFrameOpensItsVideo() throws {
+        try expectWrappedFrameOpens(page: "/wrapped-player?anyclick=1&nested=1")
+    }
+
+    @MainActor
+    private func expectWrappedFrameOpens(page: String) throws {
+        resetState()
+        let app = launch(page: page, arguments: ["-settings.playerChoices", ""])
+        XCTAssertNotNil(
+            waitForList("wrapped-player") { $0["from"] == "frame" && $0["event"] == "load" },
+            "the player frame did not load: \(list("wrapped-player"))")
+        // The page asks full screen for its wrapper on a click anywhere but a button.
+        XCUIRemote.shared.press(.select)
+        expectFocus(app, notOn: Self.surface, "the native player for the wrapper's request", timeout: 10)
+        XCTAssertNotNil(
+            waitForList("wrapped-player") { $0["from"] == "frame" && $0["event"] == "webkitbeginfullscreen" },
+            "the frame was not told its video went full screen: \(list("wrapped-player"))")
+        XCTAssertTrue(
+            app.staticTexts["First subtitle line"].firstMatch.waitForExistence(timeout: 8),
+            "the frame's shown track did not start on: the player did not take the frame's video")
+        pressMenu(app, until: [Self.surface])
+        XCTAssertNotNil(
+            waitForList("wrapped-player") { $0["from"] == "frame" && $0["event"] == "webkitendfullscreen" },
+            "the frame was not told its video left full screen: \(list("wrapped-player"))")
+    }
+
+    /// A film site's player fetched its subtitle file by script and drew it itself, so the video had
+    /// no track and the native player showed none
+    /// (docs/bugs/2026-12-13-script-drawn-subtitles-not-in-native-player.md). The file the page
+    /// fetched now starts on in the player, fetched again with the page as its Referer; the seek
+    /// previews it fetched as WebVTT are not offered.
+    @MainActor
+    func testSubtitlesThePageFetchedShowInTheNativePlayer() throws {
+        let fetched = try expectFetchedSubtitles(page: "/fetched-subtitles", line: "Fetched line one")
+        let again = fetched.filter { ($0["path"] ?? "") == "/fetched-subs/s" }
+        XCTAssertEqual(again.count, 2, "the page's fetch, then the player's: \(fetched)")
+        XCTAssertTrue(again.last?["referer"]?.contains("/fetched-subtitles") ?? false, "\(again)")
+        XCTAssertEqual(
+            fetched.filter { ($0["path"] ?? "").hasSuffix("thumbs.vtt") }.count, 1, "previews fetched again: \(fetched)"
+        )
+    }
+
+    /// The same from a frame of another site, read with XMLHttpRequest, in SubRip: the file is the
+    /// frame's, so the player's request carries the frame's address as its Referer.
+    @MainActor
+    func testSubRipAFrameFetchedShowsWithTheFramesReferer() throws {
+        let fetched = try expectFetchedSubtitles(
+            page: "/fetched-subtitles?framed=1&via=xhr&file=srt", line: "Fetched SubRip line")
+        let again = fetched.filter { ($0["path"] ?? "") == "/fetched-subs/film.srt" }
+        XCTAssertEqual(again.count, 2, "\(fetched)")
+        let frameHost = again.first?["host"] ?? "-"
+        XCTAssertTrue(
+            again.last?["referer"]?.contains("\(frameHost)/fetched-subtitles") ?? false,
+            "not the frame's Referer: \(again)")
+    }
+
+    /// A page that fetches its file and also gives the video a `<track>` of it: the menu lists the
+    /// page's own track once, not the file a second time.
+    @MainActor
+    func testFetchedFileWithAPageTrackIsOfferedOnce() throws {
+        resetState()
+        let app = launch(page: "/fetched-subtitles?file=vtt&track=1", arguments: ["-settings.playerChoices", ""])
+        let container = clearAppLog()
+        XCTAssertNotNil(waitForList("fetched-subtitles") { $0["event"] == "drawn" }, "\(list("fetched-subtitles"))")
+        openNativePlayer(app)
+        Thread.sleep(forTimeInterval: 2)
+        pressMenu(app, until: [Self.surface])
+        let log = appLog(container)
+        XCTAssertTrue(
+            log.contains("Native player: the page fetched 1 subtitle file(s)"), "no fetched file reached the player")
+        XCTAssertTrue(
+            log.contains("Native player: the page fetched 1 subtitle file(s); 0 offered beside 1 track(s) of its own"),
+            "the fetched file was offered beside the page's own track")
+    }
+
+    // MARK: Caption lists of page players (C14)
+
+    /// JW Player, video.js and PlayerJS draw the language shown from the one file they fetched and
+    /// keep the rest of their list to themselves (2026-12-18). Each stand-in, in a frame from
+    /// another site, shows Turkish and fetched only that file; with English remembered, the native
+    /// player starts on the English file only the player's list names, fetched with the frame's
+    /// Referer. Before, it had the fetched Turkish file alone, with no name.
+    @MainActor
+    func testCaptionsOfAFramedJWLikePlayerReachTheNativePlayer() throws {
+        try expectPlayerCaptions(player: "jw")
+    }
+
+    @MainActor
+    func testCaptionsOfAFramedVideoJSLikePlayerReachTheNativePlayer() throws {
+        try expectPlayerCaptions(player: "videojs")
+    }
+
+    @MainActor
+    func testCaptionsOfAFramedPlayerJSSetupReachTheNativePlayer() throws {
+        try expectPlayerCaptions(player: "playerjs")
+    }
+
+    @MainActor
+    private func expectPlayerCaptions(player: String) throws {
+        resetState()
+        let app = launch(page: "/player-captions?player=\(player)&framed=1", arguments: Self.englishStreamSubtitles)
+        let container = clearAppLog()
+        let drawn = waitForList("player-captions") { $0["event"] == "drawn" }
+        XCTAssertEqual(drawn?["tracks"], "0", "the stand-in gave its video a track: \(list("player-captions"))")
+        XCTAssertFalse(
+            list("player-subs").contains { $0["path"] == "/player-subs/en.vtt" },
+            "the page fetched the English file itself: \(list("player-subs"))")
+        openNativePlayer(app)
+        XCTAssertTrue(
+            app.staticTexts["English player line"].firstMatch.waitForExistence(timeout: 8),
+            "the English file of the player's list did not start: \(list("player-subs"))")
+        pressMenu(app, until: [Self.surface])
+        let log = appLog(container)
+        XCTAssertTrue(
+            log.contains("Native player: the page's player (\(player)) lists 2 subtitle file(s); 2 offered"),
+            "the player's list did not reach the native player")
+        let english = list("player-subs").filter { $0["path"] == "/player-subs/en.vtt" }
+        let frameHost = english.first?["host"] ?? "-"
+        XCTAssertTrue(
+            english.last?["referer"]?.contains("\(frameHost)/player-captions") ?? false,
+            "not the frame's Referer: \(english)")
+    }
+
+    @MainActor
+    private func expectFetchedSubtitles(page: String, line: String) throws -> [[String: String]] {
+        resetState()
+        let app = launch(page: page, arguments: ["-settings.playerChoices", ""])
+        let drawn = waitForList("fetched-subtitles") { $0["event"] == "drawn" }
+        XCTAssertEqual(drawn?["tracks"], "0", "the page gave its video a track: \(list("fetched-subtitles"))")
+        openNativePlayer(app)
+        XCTAssertTrue(
+            app.staticTexts[line].firstMatch.waitForExistence(timeout: 8),
+            "the file the page fetched did not start on: \(list("fetched-subs"))")
+        pressMenu(app, until: [Self.surface])
+        return list("fetched-subs")
+    }
+
+    /// A list a page or the server keeps in `/test-state`.
+    private func list(_ name: String) -> [[String: String]] {
+        (state()?[name] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+    }
+
+    private func waitForList(
+        _ name: String, timeout: TimeInterval = 10, _ accepts: ([String: String]) -> Bool
+    ) -> [String: String]? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if let entry = list(name).first(where: accepts) { return entry }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < deadline
+        return nil
+    }
+
+    // MARK: Subtitles that come after the native player opened
+
+    /// When You Start a Video opened the native player as a film site's play button started the
+    /// video, before the site's player had fetched its subtitle file, and that opening had none
+    /// (Apple TV, 2026-12-17). Subtitles that come while the player shows the video now reach it
+    /// and turn on, nothing showing yet and the viewer having picked nothing.
+    @MainActor
+    func testFetchedFileAfterTheStartReachesTheOpenPlayer() throws {
+        try expectLateSubtitles(kind: "fetch", line: "Late fetched line", logs: "(1 fetched), turned on")
+    }
+
+    /// The same for a `<track>` the page adds a second after its video started.
+    @MainActor
+    func testTrackAddedAfterTheStartReachesTheOpenPlayer() throws {
+        try expectLateSubtitles(kind: "track", line: "Late track line", logs: "(0 fetched), turned on")
+    }
+
+    /// Full Screen Like an iPhone: a player that adds its track a second after
+    /// `webkitbeginfullscreen`, not at once, gets it into the player too.
+    @MainActor
+    func testTrackAddedAfterTheBeginEventReachesTheOpenPlayer() throws {
+        try expectLateSubtitles(kind: "begin", line: "Late track line", logs: "(0 fetched), turned on")
+    }
+
+    /// A page that fetched its file and then added its own track of it: the menu keeps the
+    /// track and drops the fetched copy, so the subtitles are listed once, and they stay on.
+    @MainActor
+    func testOwnTrackAfterTheFetchedFileTakesItsPlace() throws {
+        try expectLateSubtitles(
+            kind: "both", line: "Late fetched line", logs: "(0 fetched), the fetched copies gone, turned on",
+            waitsFor: "added")
+    }
+
+    /// A player that fetches its file as its video starts: the video was read at the play event and
+    /// the file came before the player opened, so no change came after it. The bridge posts the
+    /// video once as the player opens (on the Apple TV, 2026-12-17, the film site's file came that
+    /// way).
+    @MainActor
+    func testFetchedFileAtTheStartReachesTheOpenPlayer() throws {
+        try expectLateSubtitles(
+            kind: "atplay", line: "Late fetched line", logs: "(1 fetched), turned on", waitsFor: "fetched")
+    }
+
+    /// Full Screen Like an iPhone: a track added inside the `webkitbeginfullscreen` listener came
+    /// after the player read the video's tracks, and was lost.
+    @MainActor
+    func testTrackAddedInTheBeginEventReachesTheOpenPlayer() throws {
+        try expectLateSubtitles(kind: "onbegin", line: "Late track line", logs: "(0 fetched), turned on")
+    }
+
+    @MainActor
+    private func expectLateSubtitles(kind: String, line: String, logs: String, waitsFor: String? = nil) throws {
+        resetState()
+        // No remembered choice: an Off another test remembered for this site would rightly leave
+        // them off.
+        let app = launch(
+            page: "/late-subtitles?kind=\(kind)",
+            arguments: ["-settings.videoStart", "native", "-settings.playerChoices", ""])
+        let container = clearAppLog()
+        // The page's Go button fills the screen, under the pointer.
+        XCUIRemote.shared.press(.select)
+        expectFocus(app, notOn: Self.surface, "the native player as the video starts", timeout: 10)
+        XCTAssertNotNil(
+            waitForList("late-subtitles", timeout: 8) {
+                $0["event"] == (waitsFor ?? (kind == "fetch" ? "fetched" : "added"))
+            },
+            "the page did not get its subtitles: \(list("late-subtitles"))")
+        let shows = app.staticTexts[line].firstMatch.waitForExistence(timeout: 8)
+        let log = appLog(container)
+        let lines = log.split(separator: "\n").filter { $0.contains("Native player") || $0.contains("native player") }
+        pressMenu(app, until: [Self.surface])
+        XCTAssertTrue(shows, "the subtitles that came after the player opened did not show: \(lines.suffix(8))")
+        XCTAssertTrue(
+            log.contains("arrived after it opened \(logs)"), "the log did not say \(logs): \(lines.suffix(8))")
+    }
+
+    /// A seeded remembered Off, as a plist string: the argument domain would read a bare `{...}`
+    /// as a dictionary.
+    private static let rememberedOff = [
+        "-settings.rememberSubtitleLanguage", "YES", "-settings.playerChoices", #""{\"t\":\"off\",\"p\":[]}""#,
+    ]
+
+    /// A remembered Off keeps the track a page shows on `webkitbeginfullscreen` off: when the viewer
+    /// picked Off, subtitles stay off until they turn them on (owner, 2026-12-17). For one night
+    /// that track won over a remembered Off (cf83ec94), since a film site shows it there only while
+    /// its own subtitle switch is on; the owner chose the viewer's Off. The log names the rule, so
+    /// the missing lines are not mistaken for a page without subtitles.
+    @MainActor
+    func testRememberedOffKeepsTheBeginTrackOff() throws {
+        resetState()
+        let app = launch(page: "/iphone-subtitles", arguments: Self.rememberedOff)
+        XCTAssertNotNil(waitForIPhoneReport { $0["event"] == "load" }, "the page did not report: \(iPhoneReports())")
+        let container = clearAppLog()
+        openNativePlayer(app)
+        XCTAssertNotNil(
+            waitForIPhoneReport { $0["event"] == "webkitbeginfullscreen" },
+            "the page was not told its video went full screen: \(iPhoneReports())")
+        let shows = app.staticTexts["Turkish subtitle"].firstMatch.waitForExistence(timeout: 4)
+        let log = appLog(container)
+        let lines = log.split(separator: "\n").filter { $0.contains("Native player") }
+        pressMenu(app, until: [Self.surface])
+        XCTAssertFalse(shows, "the page's begin track showed over a remembered Off")
+        XCTAssertTrue(
+            log.contains("Native player: 1 page subtitle track(s), starts off: remembered Off"),
+            "the log did not say the remembered Off kept them off: \(lines.suffix(8))")
+    }
+
+    /// Tracks the page does not show still respect a remembered Off, and the log says that was it,
+    /// not a page without subtitles.
+    @MainActor
+    func testRememberedOffKeepsTracksThePageDoesNotShowOff() throws {
+        resetState()
+        let app = launch(page: "/player-choices", arguments: Self.rememberedOff)
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let shows = app.staticTexts["Turkish subtitle"].firstMatch.waitForExistence(timeout: 3)
+        let log = appLog(container)
+        let lines = log.split(separator: "\n").filter { $0.contains("Native player") }
+        pressMenu(app, until: [Self.surface])
+        XCTAssertFalse(shows, "subtitles showed under a remembered Off")
+        XCTAssertTrue(
+            log.contains("page subtitle track(s), starts off: remembered Off"),
+            "the log did not say the remembered Off kept them off: \(lines.suffix(8))")
     }
 
     private func iPhoneReports() -> [[String: String]] {

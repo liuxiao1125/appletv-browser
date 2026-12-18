@@ -4,8 +4,8 @@
 //
 //  What the page on screen offers right now, as rows at the top of the page menu above Zoom:
 //  the site's own Skip Intro, Skip Recap, Skip Ad or Next Episode control (C23), a redirect the
-//  browser stopped (C55), and Allow This Website over a page a block list stopped (C25). Each acts
-//  on the page itself. They come and go with the page; the menu's own eleven rows keep their places
+//  browser stopped (C55), Allow This Website over a page a block list stopped (C25), and the
+//  site's feed in Reader (C49). Each acts on the page itself. They come and go with the page; the menu's own twelve rows keep their places
 //  under them. Opening the page in another app (Infuse, YouTube) is Share's Open In group
 //  (`ShareMenu`), not an offer.
 //
@@ -22,6 +22,10 @@ public enum PageOffer: Hashable, Sendable {
     case alwaysAllowRedirects
     /// Turns blocking off for the site of the page a block list stopped and loads it (C25).
     case allowBlockedSite
+    /// Video Streams: the streams the page loaded, to pick the film over an ad (`StreamChooser`).
+    case chooseStream
+    /// Latest from This Site: the feed the page advertises, its items in Reader (`FeedDiscovery`).
+    case showFeed
 
     /// A stable name for UI tests and the phone's screen list (`page.offer.<name>`).
     public var identifier: String {
@@ -30,6 +34,8 @@ public enum PageOffer: Hashable, Sendable {
         case .allowRedirect: "offer.allowRedirect"
         case .alwaysAllowRedirects: "offer.alwaysAllowRedirects"
         case .allowBlockedSite: "offer.allowBlockedSite"
+        case .chooseStream: "offer.chooseStream"
+        case .showFeed: "offer.showFeed"
         }
     }
 
@@ -42,6 +48,10 @@ public enum PageOffer: Hashable, Sendable {
         case .allowRedirect: 10
         case .alwaysAllowRedirects: 11
         case .allowBlockedSite: 12
+        // Stays while the page does, after the site's own buttons, before the redirect rows.
+        case .chooseStream: 8
+        // Stays while the page does and is the least pressing: last.
+        case .showFeed: 20
         }
     }
 
@@ -119,6 +129,38 @@ public struct PageControl: Equatable, Sendable {
         return MediaRequest.site(of: frameHost) == MediaRequest.site(of: pageHost)
     }
 
+    /// Which of a frame's controls the page menu may press.
+    public enum FrameAccess: Equatable, Sendable {
+        /// None: another site's frame that holds no film.
+        case none
+        /// Every kind: the page's own frames and frames of its site.
+        case all
+        /// Another site's frame that holds the page's player (`PageControlScan.holdsPlayer`): a
+        /// film site embeds its player from another site, and its Skip Intro and Next Episode
+        /// live there (C23, 2026-12-18). Not Skip Ad, which an ad's creative also draws over its
+        /// own video, and a link only to the page's site or the frame's.
+        case player
+    }
+
+    /// `accepts(frameHost:pageHost:)`, and another site's frame that holds a player and is at
+    /// least `minimumPlayerFrame` on the page (`frameSize`, CSS pixels of the main frame): an
+    /// ad's creative fills its own small frame with its video too (300 by 250, 728 by 90).
+    public static func access(
+        frameHost: String?, pageHost: String?, holdsPlayer: Bool, frameSize: CGSize
+    ) -> FrameAccess {
+        if accepts(frameHost: frameHost, pageHost: pageHost) { return .all }
+        guard holdsPlayer, pageHost != nil, frameSize.width >= minimumPlayerFrame.width,
+            frameSize.height >= minimumPlayerFrame.height
+        else { return .none }
+        return .player
+    }
+
+    /// The smallest player frame from another site whose controls are taken.
+    public static let minimumPlayerFrame = CGSize(width: 400, height: 225)
+
+    /// The kinds a player frame from another site may offer.
+    public static let playerFrameKinds: Set<Kind> = [.skipIntro, .skipRecap, .nextEpisode]
+
     /// Whether a control that is a link may be pressed: a link that leaves the page's site is an
     /// ad's click-through dressed as a player control.
     public static func accepts(link: URL?, pageHost: String?) -> Bool {
@@ -178,18 +220,28 @@ public struct PageControlScan: Equatable, Sendable {
     }
 
     public var viewportWidth: Double
+    /// The viewport's height in CSS pixels; 0 when the answer gave none.
+    public var viewportHeight: Double
     public var scroll: CGPoint
     public var found: [Found]
     public var frames: [LinkTargets.Frame]
+    /// The frame holds a film's player: a video with a source, at least `playerShare` of the
+    /// frame's viewport, that no ad name marks (`PageFunctions.looksLikeAdVideo`).
+    public var holdsPlayer: Bool
 
-    /// Parses `{vw, sx, sy, items: [{n, x, y, h}], frames: [{path, l, t, w, h}]}`; nil for anything
-    /// else, a `wrongFrame` answer included.
+    /// How much of a frame's viewport its video covers for the frame to count as a player's.
+    public static let playerShare = 0.4
+
+    /// Parses `{vw, vh, sx, sy, player, items: [{n, x, y, h}], frames: [{path, l, t, w, h}]}`; nil for
+    /// anything else, a `wrongFrame` answer included.
     public init?(json: String?) {
         guard let data = json?.data(using: .utf8),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let width = Self.number(object["vw"]), width > 0, let items = object["items"] as? [[String: Any]]
         else { return nil }
         viewportWidth = width
+        viewportHeight = Self.number(object["vh"]) ?? 0
+        holdsPlayer = object["player"] as? Bool ?? false
         scroll = CGPoint(x: Self.number(object["sx"]) ?? 0, y: Self.number(object["sy"]) ?? 0)
         found = items.compactMap { raw in
             guard let name = raw["n"] as? String, let x = Self.number(raw["x"]), let y = Self.number(raw["y"]) else {
@@ -207,14 +259,30 @@ public struct PageControlScan: Equatable, Sendable {
         }
     }
 
+    /// Whether `control` (in page coordinates) lies in this main frame's viewport. A frame checks
+    /// only its own viewport, and a frame partly below the main viewport reports a control a
+    /// click there cannot reach (2026-12-18). With no height known, every control is in.
+    public func shows(_ control: PageControl) -> Bool {
+        guard viewportHeight > 0 else { return true }
+        let x = control.point.x - scroll.x
+        let y = control.point.y - scroll.y
+        return x >= 0 && y >= 0 && x <= viewportWidth && y <= viewportHeight
+    }
+
     /// The controls this answer holds that the page menu may press, in page coordinates of the
     /// main frame: `box` is the answering frame's content box in the main viewport (nil for the
     /// main frame), `mainScroll` the main frame's scroll position. Each kind once, the first.
-    public func controls(pageHost: String?, box: CGRect? = nil, mainScroll: CGPoint) -> [PageControl] {
+    /// `playerFrameHost` names another site's player frame (`PageControl.FrameAccess.player`):
+    /// only `PageControl.playerFrameKinds` count, and a link may go to that frame's site too.
+    public func controls(
+        pageHost: String?, box: CGRect? = nil, mainScroll: CGPoint, playerFrameHost: String? = nil
+    ) -> [PageControl] {
         var kinds = Set<PageControl.Kind>()
         return found.compactMap { item in
             guard let kind = PageControl.kind(named: item.name),
-                PageControl.accepts(link: item.link, pageHost: pageHost),
+                playerFrameHost == nil || PageControl.playerFrameKinds.contains(kind),
+                PageControl.accepts(link: item.link, pageHost: pageHost)
+                    || playerFrameHost.map({ PageControl.accepts(link: item.link, pageHost: $0) }) == true,
                 kinds.insert(kind).inserted
             else { return nil }
             var point = item.point

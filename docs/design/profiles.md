@@ -45,8 +45,9 @@ explicit App ID and has no lock.
   profile is active, but each phone session to a profile with a PIN
   starts locked and must type the PIN on the phone (owner, 2026-11-08,
   after a family member's phone could drive an unlocked profile;
-  [`remote.md`](../remote.md#profiles)). Option C, a phone trusted for one
-  profile, stays a later step.
+  [`remote.md`](../remote.md#profiles)), also while the TV has that
+  profile open with its PIN (owner, 2026-12-17: two PINs, the safest).
+  Option C, a phone trusted for one profile, stays a later step.
 - **Hide What's Playing from Other Devices** (owner, 2026-11-08): per
   profile, on by default for a profile with a PIN; Now Playing then gets
   the app's name and nothing of the page, from page media and the native
@@ -219,7 +220,8 @@ today's shares in its own suite.
 - **The PIN verifier, per profile**, service `<bundle id>.profile-pin`,
   account `<id>`, this device only: a random 16-byte salt, PBKDF2-SHA256
   with 100,000 rounds over the PIN, and the failed-attempt count with the
-  time of the last failure (so a kill does not reset the wait). Not
+  time of the last failure on the device's continuous clock (so a kill
+  does not reset the wait, and setting the clock does not end it). Not
   reversible from the plist or a backup, but four digits are four digits:
   this is a lock against the family, not against someone with the device
   and a Mac.
@@ -329,8 +331,21 @@ after a sleep ([`testing.md`](../testing.md), Launch flags).
 
 ## The PIN
 
-Four digits, optional per profile, set in the profile's Edit sheet by
-typing it twice. Changing or removing it asks for the old one.
+Four digits, optional per profile, set by typing it twice in Add Profile
+or in the profile's Edit sheet. Changing or removing it asks for the old
+one.
+
+Add Profile shows Edit Profile's lock rows and footer above its button
+(candidate C62, 2026-12-17;
+[`c62-pin-in-add-profile.md`](../roadmap/candidates/c62-pin-in-add-profile.md)
+compares this with a step after the add). The pad turns the two entries
+into the lock's record at once, salted and hashed (`PINRecord`), and the
+page keeps only that until Add Profile (`NewProfileLock`). The add then
+writes it for the new profile's id in the same turn, so the profile is
+never listed without its lock and iCloud never copies it. A refused add
+writes nothing. Before the add, Change PIN and Use a Pattern Instead ask for
+no old lock, and Remove PIN forgets the lock without a pad. If the Keychain
+refuses the lock, an alert says the profile was added without it.
 
 ### On the TV
 
@@ -389,6 +404,15 @@ until it types the PIN. Before, the TV counted the phone's digits since its
 request, so four wrong digits from the phone followed by the right PIN at
 the TV unlocked the phone too.
 
+A PIN typed at the TV opens no phone, so a switch made on the TV is typed
+again on each paired phone. For one night it did: while the TV had the
+profile open with its PIN, every paired phone's session was open
+(`c6b49d8d`, after the first-time walkthrough's finding 9 asked for the
+PIN typed once). The owner reverted it on 2026-12-17 and chose two PINs as
+the safest: in that window another person's paired phone, out of sight,
+could read the profile's tabs, history and bookmarks and save an
+unencrypted backup of them.
+
 Agent access (`-WBAgentAccess`) can read the picker and press its cards,
 but the pad's dots carry no digit, and the probe flags never set a PIN.
 A test launch takes `-WBProfile <id>` to open a profile without the
@@ -400,9 +424,11 @@ app (testing.md, Launch flags).
 Owner, 2026-11-15, from option 4 of
 [`research/2026-11-15-pin-entry-and-clickpad-touch.md`](../research/2026-11-15-pin-entry-and-clickpad-touch.md).
 A profile's lock can be a direction pattern instead of the PIN. Edit
-Profile offers Set PIN and Set Pattern; a locked profile offers Change,
-Use a Pattern Instead (or Use a PIN Instead) and Remove. Each asks for the
-lock the profile has first. Setting a lock stays on the TV: the phone
+Profile and Add Profile offer Set PIN and Set Pattern; a locked profile
+offers Change, Use a Pattern Instead (or Use a PIN Instead) and Remove.
+Each asks for the lock the profile has first. Back from the pad, focus is on the lock's first
+row (Change PIN after Set PIN); it fell to the name at the top of the page
+until 2026-12-17 (first-time walkthrough, finding 11). Setting a lock stays on the TV: the phone
 never sets one and never learns which kind a profile has until it is
 asked for it.
 
@@ -489,6 +515,20 @@ so the build keeps it to one seam:
 So encryption of the app's own data is a later step on the same seam;
 encryption of site data stays a separate, harder decision.
 
+## Allowed websites
+
+Added 2026-12-18 (C36): Settings > Privacy > Allowed Websites Only, a
+setting of the profile, keeps its tabs, private ones included, on a list
+of sites ([`engine.md`](../engine.md#allowed-websites)). It reuses the
+PIN: while it is on, turning it off or changing the list shows the
+profile's pad with the title "Change Allowed Websites" (`PinPadModel`
+purpose `confirm`), for the owner profile's PIN whenever the owner has
+one, and for the profile's own only while the owner has none; the phone
+asks for the same PIN, and the setting's footer names whose. A child's
+profile is fenced by the owner's PIN, with or without a PIN of its own,
+so a child who knows their own PIN cannot change the list. Guest is
+outside the fence.
+
 ## Guest
 
 Always private: a Guest session is a set of private tabs with no profile
@@ -523,7 +563,14 @@ What a switch does, in order:
    switch from the phone, iCloud or a deletion takes the same step.
 3. The current profile's session is saved (`SaveSchedule`'s immediate
    save), its tab session storage read from the live tabs, its cookie
-   backup written.
+   backup written. Each wait has a limit (`ProfileLeave.Step.limit`: 2 s
+   for the screens to close, 3 s for the session storage, 3 s for the
+   cookies). Past it the switch goes on and the log says which wait gave
+   up: a tab that did not answer keeps the session storage read before, and
+   the Keychain keeps its last cookie copy, which a late answer never
+   overwrites. Until 2026-12-17 a wait that never ended held the switch
+   ([bug](../bugs/2026-12-01-profile-switch-old-audio.md), "The leave's
+   waits").
 4. Every tab closes, private ones included (`BrowserTab.close`): its web
    view goes and WebKit closes its page at once
    ([`engine.md`](../engine.md#closing-a-page)). The private store is
@@ -634,7 +681,9 @@ who can also pick up the Siri Remote.
   their digit.
 - The PIN's progress is announced as a count, never the digits.
 - Avatars are a symbol on a colour, never colour alone; the 8 colours keep
-  4.5:1 against the symbol.
+  4.5:1 against the symbol. Each colour swatch in Edit Profile is read by
+  its name (`profiles.color.blue` and the others, `ProfileAvatar.colorNames`);
+  they had no label until 2026-12-17 (first-time walkthrough, finding 13).
 - Reduce Motion: no shake, no card zoom beyond tvOS's own focus effect.
 - Bold Text and larger text sizes: names wrap to two lines under the card.
 
@@ -653,6 +702,7 @@ comment for translators:
 | `profiles.name` | Name |
 | `profiles.avatar` | Picture |
 | `profiles.pin.set` | Set PIN |
+| `profiles.color.blue` … `profiles.color.gray` | Blue, Red, Green, Purple, Orange, Teal, Pink, Gray |
 | `profiles.pin.change` | Change PIN |
 | `profiles.pin.remove` | Remove PIN |
 | `profiles.pin.enter` | Enter the PIN for %@ |
@@ -666,6 +716,7 @@ comment for translators:
 | `profiles.lockAfter` | Lock After |
 | `profiles.limit` | You can have up to %d profiles. |
 | `profiles.locked.badge` | Locked with a PIN |
+| `profiles.lock.notSaved` | %@ was added without its lock. Set a PIN or a pattern in Settings > Profiles. |
 | `profiles.phone.switch` | The TV is on %@'s profile. |
 | `favorite.guest.footer` | Guest can't save favorites. |
 

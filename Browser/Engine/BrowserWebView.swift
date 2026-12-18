@@ -22,17 +22,27 @@ protocol BrowserWebViewDelegate: AnyObject {
     func webView(_ webView: BrowserWebView, didFailLoad error: any Error)
     /// The title, URL, progress, loading state or history changed.
     func webViewDidChangeState(_ webView: BrowserWebView)
-    /// A frame of the page asked for a new window at an http(s) address: `window.open`, or a
-    /// `target=_blank` link or form. WebKit asks for every one, a user gesture or not.
-    func webView(_ webView: BrowserWebView, requestsNewTabWith url: URL)
+    /// A frame of the page asked for a new window at an http(s) address or a blank one (nil, or
+    /// `about:blank`): `window.open`, or a `target=_blank` link or form. WebKit asks for every one,
+    /// a user gesture or not. `source`: the page's `window.open`, a form or a link, from the
+    /// navigation type. Returns the view made from `configuration` for the window
+    /// (`init(window:…)`), which WebKit then loads (a form's POST with its body) and links to its
+    /// opener; nil opens nothing in WebKit's eyes (`window.open` returns null, a form's request
+    /// goes nowhere), whatever the browser opened itself.
+    func webView(
+        _ webView: BrowserWebView, requestsWindowWith url: URL?, source: PageWindow.Source,
+        configuration: WebKitWebViewConfiguration
+    ) -> BrowserWebView?
+    /// The page of a view made for a window (`isWindow`) called `window.close()`.
+    func webViewDidClose(_ webView: BrowserWebView)
     /// A frame, the main frame or any subframe, posted `body` to the video message handler.
     func webView(_ webView: BrowserWebView, didReceiveVideoMessage body: Any, from frame: WebKitFrameInfo)
     /// The compiled list `list` stopped the load of `url` for this page. A load two lists block
     /// is reported once per list.
     func webViewDidBlockLoad(_ webView: BrowserWebView, url: URL, list: String)
-    /// A script in WebKit's client world (`ClientScript`) posted `body` to its handler `name`,
-    /// from the main frame or a subframe. Only that world has these handlers, so the page's own
-    /// scripts cannot post to them.
+    /// A script in WebKit's client world, or beside the video bridge in its world (`ClientScript`),
+    /// posted `body` to its handler `name`, from the main frame or a subframe. Only that world has
+    /// these handlers, so the page's own scripts cannot post to them.
     func webView(
         _ webView: BrowserWebView, didReceiveClientMessage body: Any, named name: String, from frame: WebKitFrameInfo)
     /// The main frame committed a navigation: a new document replaced the old one.
@@ -62,6 +72,10 @@ protocol BrowserWebViewDelegate: AnyObject {
     /// `HTTPSignIn`). `answer` takes the credential, or nil to go on without one, so the
     /// server's 401 page shows; one released unanswered replies nil.
     func webView(_ webView: BrowserWebView, asksSignIn prompt: HTTPSignIn.Prompt, answer: OnceReply<URLCredential?>)
+    /// A server shows `trust` for `host` and `port` (0 when WebKit names none): true accepts it
+    /// without WebKit's check, because the user chose Visit This Website Anyway for that
+    /// certificate there (`CertificateExceptions.allows`).
+    func webView(_ webView: BrowserWebView, acceptsServerTrust trust: SecTrust, host: String, port: Int) -> Bool
     /// A main-frame response is a PDF, or a file WebKit cannot show whose bytes may be one
     /// (`PDFResponse`). True turns it into a download for the reader; false leaves it to WebKit.
     func webView(_ webView: BrowserWebView, takesDocument response: URLResponse) -> Bool
@@ -81,6 +95,9 @@ final class BrowserWebView: UIView {
 
     /// Private web views keep cookies and storage in memory only (see WebsiteData).
     let isPrivate: Bool
+    /// Made from the configuration WebKit passed for a page's window (`init(window:…)`): WebKit
+    /// links it to its opener, and its page may close it with `window.close()`.
+    let isWindow: Bool
 
     private let engine: WebKitWebView
     private let engineView: UIView
@@ -92,6 +109,9 @@ final class BrowserWebView: UIView {
     /// The client-world scripts' handlers and the world they listen in, nil when this WebKit
     /// cannot run a script in the client world.
     private let clientMessageNames: [String]
+    /// The handlers of the scripts beside the bridge (`BaseScripts.videoClient`), in `videoWorld`;
+    /// none without content worlds.
+    private let videoClientMessageNames: [String]
     private let clientWorld: WebKitContentWorld?
     private let coordinator = Coordinator()
     /// The content rule lists attached to this view.
@@ -155,12 +175,15 @@ final class BrowserWebView: UIView {
     /// document start in every frame, in the page's own world, and has no handler there. `video`
     /// runs in every frame in the video bridge's world (`videoWorld`) and posts to its handler,
     /// which only that world has; without content worlds it runs in the page's world with its
-    /// handler there, as before 2026-12-01. `client` run in every frame in the default client
-    /// world; without content worlds they do not run. Each script's handler name stays the same
-    /// from one navigation to the next.
+    /// handler there, as before 2026-12-01. `videoClient` run after it in the same world, each with
+    /// its handler there, and share that world's `window` with the bridge (its `__wbVideo`); without
+    /// content worlds they do not run. `client` run in every frame in the default client world;
+    /// without content worlds they do not run. Each script's handler name stays the same from one
+    /// navigation to the next.
     struct BaseScripts {
         var page: String
         var video: ClientScript
+        var videoClient: [ClientScript]
         var client: [ClientScript]
     }
 
@@ -180,12 +203,28 @@ final class BrowserWebView: UIView {
     /// cannot be loaded; for a private view, when it cannot get a non-persistent data store (a
     /// private page never falls back to the persistent one); and for a normal view, when the
     /// profile has no store of its own (Guest, or a WebKit that cannot keep profiles apart).
-    init?(userAgent: String?, baseScripts: @escaping (String) -> BaseScripts, isPrivate: Bool) {
+    ///
+    /// `window`: the configuration WebKit passed to `createWebViewWith` for a page's window. WebKit
+    /// requires the view to be made from it, with the opener's process pool and data store, and
+    /// raises otherwise; it already carries the opener's store and URL scheme handlers, which
+    /// cannot be set twice. It shares the opener's user content controller, so the view gets one
+    /// of its own: the opener's scripts and message handlers stay the opener's. The preferences
+    /// object stays shared; everything the browser sets on it is app-wide. Nil when the store is
+    /// not the one `isPrivate` asks for. The caller never loads it: WebKit loads the window's page.
+    init?(
+        userAgent: String?, baseScripts: @escaping (String) -> BaseScripts, isPrivate: Bool,
+        window: WebKitWebViewConfiguration? = nil
+    ) {
         guard let configurationClass = WebKitRuntime.configuration, WebKitRuntime.canMakeWebViews,
             let userScriptClass = WebKitRuntime.userScript
         else { return nil }
-        let configuration = configurationClass.init()
-        if isPrivate {
+        let configuration = window ?? configurationClass.init()
+        if let window {
+            guard let controllerClass = WebKitRuntime.userContentController,
+                window.websiteDataStore.isPersistent == !isPrivate
+            else { return nil }
+            window.userContentController = controllerClass.init()
+        } else if isPrivate {
             // The store must be on the configuration before the web view exists.
             guard let setStore = configuration.setWebsiteDataStore, let store = WebsiteData.currentPrivateStore()
             else { return nil }
@@ -199,7 +238,8 @@ final class BrowserWebView: UIView {
             setStore(store)
         }
         // Extensions' web-accessible resources (`wbext:`); the handler serves nothing else to a tab.
-        if WebKitRuntime.canHostExtensions {
+        // A window's configuration has its opener's already, and WebKit raises on a second one.
+        if window == nil, WebKitRuntime.canHostExtensions {
             ((configuration as AnyObject) as? WebKitURLSchemeHandlers)?.setURLSchemeHandler(
                 ExtensionSchemeHandler.pages, forURLScheme: ExtensionRuntime.scheme)
         }
@@ -219,6 +259,13 @@ final class BrowserWebView: UIView {
             videoWorld = world
         }
         if videoWorld == nil { userContentController.add(coordinator, name: base.video.messageName) }
+        var videoClientMessageNames: [String] = []
+        if let videoWorld, let worlds = (userContentController as AnyObject) as? WebKitUserContentWorlds {
+            for script in base.videoClient {
+                worlds.add(coordinator, contentWorld: videoWorld, name: script.messageName)
+                videoClientMessageNames.append(script.messageName)
+            }
+        }
         var clientWorld: WebKitContentWorld?
         var clientMessageNames: [String] = []
         if let (world, _) = WebKitRuntime.clientWorldScripts,
@@ -288,6 +335,7 @@ final class BrowserWebView: UIView {
             let engineView = engine as? UIView, !isPrivate || !engine.configuration.websiteDataStore.isPersistent
         else { return nil }
         self.isPrivate = isPrivate
+        isWindow = window != nil
         self.engine = engine
         self.engineView = engineView
         self.userContentController = userContentController
@@ -296,6 +344,7 @@ final class BrowserWebView: UIView {
         self.videoMessageName = base.video.messageName
         self.videoWorld = videoWorld
         self.clientMessageNames = clientMessageNames
+        self.videoClientMessageNames = videoClientMessageNames
         self.clientWorld = clientWorld
         self.baseUserScripts = baseUserScripts
         pageWorldNames = names
@@ -358,6 +407,9 @@ final class BrowserWebView: UIView {
         // The controller keeps its handler alive; remove it so the coordinator can go.
         if let videoWorld, let worlds = (userContentController as AnyObject) as? WebKitUserContentWorlds {
             worlds.removeScriptMessageHandler(forName: videoMessageName, contentWorld: videoWorld)
+            for name in videoClientMessageNames {
+                worlds.removeScriptMessageHandler(forName: name, contentWorld: videoWorld)
+            }
         } else {
             userContentController.removeScriptMessageHandler(forName: videoMessageName)
         }
@@ -851,24 +903,41 @@ final class BrowserWebView: UIView {
     /// page it loads (`ruleListsFor`), and WebKit judges every load by the document that makes it.
     /// A WebKit that cannot do that gets the lists only while the page being loaded has blocking
     /// on, as before 2026-12-04, when the page on screen took that page's choice for its own loads.
+    /// Third-Party Requests' lists (`ThirdPartyBlocker`) work the same way: all of them stay on,
+    /// and a page turns on only its own; without per-page lists only the loading page's is on.
     private func attachRuleLists() {
         guard let ruleLists else { return }
         let perPage = WebKitRuntime.canChooseRuleListsPerPage
+        let thirdParty =
+            perPage
+            ? ThirdPartyBlocker.ruleLists()
+            : ThirdPartyBlocker.identifier(for: blockingPage, isPrivate: isPrivate).map { own in
+                ThirdPartyBlocker.ruleLists().filter { $0.identifier == own }
+            } ?? []
         let wanted =
             (perPage || !ContentBlocker.isBlockingOff(for: blockingPage, isPrivate: isPrivate)
                 ? ContentBlocker.activeRuleLists : [])
-            + ExtensionRules.ruleLists(isPrivate: isPrivate)
+            + ExtensionRules.ruleLists(isPrivate: isPrivate) + thirdParty
         for list in wanted where !attachedRuleLists.contains(where: { $0 === list }) { ruleLists.add(list) }
         for list in attachedRuleLists where !wanted.contains(where: { $0 === list }) { ruleLists.remove(list) }
         attachedRuleLists = wanted
     }
 
+    /// The lists again, after a third-party list a navigation waited for has compiled.
+    fileprivate func attachRuleListsNow() { attachRuleLists() }
+
     /// Whether the block lists apply to the page at `url`, for the navigation that loads it: not
     /// where blocking is off for its site, and the extensions' network rules apply either way, as
-    /// exceptions to that choice.
+    /// exceptions to that choice. Of the third-party lists only the page's own applies, whatever
+    /// blocking does (`ThirdPartyRules.pageLists`).
     fileprivate func ruleListsFor(_ url: URL?) -> (enabled: Bool, exceptions: Set<String>) {
-        guard ContentBlocker.isBlockingOff(for: url, isPrivate: isPrivate) else { return (true, []) }
-        return (false, Set(ExtensionRules.ruleLists(isPrivate: isPrivate).map(\.identifier)))
+        ThirdPartyRules.pageLists(
+            blocking: !ContentBlocker.isBlockingOff(for: url, isPrivate: isPrivate),
+            thirdParty: ThirdPartyBlocker.identifier(for: url, isPrivate: isPrivate),
+            thirdPartyLists: attachedRuleLists.map(\.identifier).filter {
+                $0.hasPrefix(ThirdPartyRules.identifierPrefix)
+            },
+            extensionLists: ExtensionRules.ruleLists(isPrivate: isPrivate).map(\.identifier))
     }
 
     /// Gives the page loading now its scripts beyond the base ones (`PageAddOns`): the block
@@ -899,8 +968,9 @@ final class BrowserWebView: UIView {
     }
 
     /// WebKit's user scripts for `base`, each at document start in every frame: the page script
-    /// in the page's world, the video script in `videoWorld` (the page's world without one), the
-    /// client scripts in `clientWorld` (none without one). Their handlers are the view's already.
+    /// in the page's world, the video script in `videoWorld` (the page's world without one) and the
+    /// scripts beside it there (none without one), the client scripts in `clientWorld` (none
+    /// without one). Their handlers are the view's already.
     private static func userScripts(
         _ base: BaseScripts, page: WebKitUserScript.Type, videoWorld: WebKitContentWorld?,
         clientWorld: WebKitContentWorld?
@@ -909,11 +979,13 @@ final class BrowserWebView: UIView {
         var scripts = [page.init(source: base.page, injectionTime: 0, forMainFrameOnly: false)]
         let inWorld = WebKitRuntime.clientWorldScripts?.script
         if let videoWorld {
-            if let script = inWorld?.init(
-                source: base.video.source, injectionTime: 0, forMainFrameOnly: false, in: videoWorld)
-                as? WebKitUserScript
-            {
-                scripts.append(script)
+            for source in [base.video.source] + base.videoClient.map(\.source) {
+                if let script = inWorld?.init(
+                    source: source, injectionTime: 0, forMainFrameOnly: false, in: videoWorld)
+                    as? WebKitUserScript
+                {
+                    scripts.append(script)
+                }
             }
         } else {
             scripts.append(page.init(source: base.video.source, injectionTime: 0, forMainFrameOnly: false))
@@ -1143,6 +1215,32 @@ final class BrowserWebView: UIView {
 
     private static var hoverFailureLogged = false
 
+    /// Keyboard mode (`KeyDelivery.webKit` in BrowserCore): WebKit presses `key` itself, through
+    /// `_performInteraction:` with the key press action (private API). The page gets a trusted
+    /// keydown and keyup at its focused element, and WebKit's default action follows. True when
+    /// WebKit pressed it; false when this WebKit cannot or reported an error, and the caller
+    /// then sends it by script.
+    func pressKeyAsUser(_ key: PageKey) async -> Bool {
+        guard let interactionClass = WebKitRuntime.keyInteraction,
+            let performer = (engine as AnyObject) as? WebKitWebViewInteraction
+        else { return false }
+        let interaction = interactionClass.init(action: PageKey.keyPressAction)
+        interaction.setText?(key.webKitName)
+        return await withCheckedContinuation { continuation in
+            performer.performInteraction(interaction) { result in
+                let error = (result as? WebKitTextExtractionInteractionResult)?.error
+                if let error, !Self.keyFailureLogged {
+                    // Once per launch: a held arrow would log ten times a second.
+                    Self.keyFailureLogged = true
+                    Diagnostics.log(.input, "Key press failed: \(String(describing: error))")
+                }
+                continuation.resume(returning: result != nil && error == nil)
+            }
+        }
+    }
+
+    private static var keyFailureLogged = false
+
     /// Runs `script` in `frame` (nil for the main frame) in WebKit's default client world, as
     /// `evaluateIsolated(_:)` does: the world the client scripts live in. A frame that has gone
     /// away, or a WebKit without content worlds, gives nil.
@@ -1285,6 +1383,41 @@ final class BrowserWebView: UIView {
             decisionHandler: @escaping (Int, AnyObject) -> Void
         ) {
             let allow = decide(action)
+            let isMain = action.targetFrame?.isMainFrame == true
+            // A page whose site blocks third-party loads waits for its list, a few milliseconds
+            // the first time, so its first loads are judged too (`ThirdPartyBlocker`). WebKit
+            // compiles one list at a time, so behind a block list group's compile (seconds, on a
+            // first launch) the wait ends after `ThirdPartyBlocker.navigationWait` and the page
+            // loads; the list attaches when it is ready.
+            if allow, isMain, let owner,
+                ThirdPartyBlocker.needsCompile(for: action.request.url, isPrivate: owner.isPrivate)
+            {
+                let url = action.request.url
+                let isPrivate = owner.isPrivate
+                Task { await ThirdPartyBlocker.prepare(for: url, isPrivate: isPrivate) }
+                Task {
+                    let deadline = ContinuousClock.now + ThirdPartyBlocker.navigationWait
+                    while ThirdPartyBlocker.needsCompile(for: url, isPrivate: isPrivate), ContinuousClock.now < deadline
+                    {
+                        try? await Task.sleep(for: .milliseconds(10))
+                    }
+                    if ThirdPartyBlocker.needsCompile(for: url, isPrivate: isPrivate) {
+                        Diagnostics.log(.engine, "Third-party list not ready: the page loads without it")
+                    }
+                    owner.attachRuleListsNow()
+                    self.finish(action, allow: true, preferences: preferences, decisionHandler: decisionHandler)
+                }
+                return
+            }
+            finish(action, allow: allow, preferences: preferences, decisionHandler: decisionHandler)
+        }
+
+        /// The rest of the decision: the page's JavaScript, rule lists, HTTPS, GPC, site privacy and
+        /// platform, then WebKit's answer.
+        private func finish(
+            _ action: WebKitNavigationAction, allow: Bool, preferences: AnyObject,
+            decisionHandler: @escaping (Int, AnyObject) -> Void
+        ) {
             let isMain = action.targetFrame?.isMainFrame == true
             // A subframe belongs to the page on screen, never to a page still loading.
             if allow, WebKitRuntime.canTurnOffJavaScript, let owner, let delegate = owner.delegate,
@@ -1448,9 +1581,10 @@ final class BrowserWebView: UIView {
         }
 
         /// HTTP sign-in: the tab asks for a user name and password when the page's own host
-        /// sends a Basic or Digest challenge (`HTTPSignIn.decision`). Everything else, the
-        /// certificate check first, gets WebKit's own handling, which refuses a certificate it
-        /// does not trust; the tab then explains the failure (`CertificateProblem`). The
+        /// sends a Basic or Digest challenge (`HTTPSignIn.decision`). A certificate the user
+        /// accepted with Visit This Website Anyway passes for its host and port. Everything
+        /// else, the certificate check first, gets WebKit's own handling, which refuses a
+        /// certificate it does not trust; the tab then explains the failure (`CertificateProblem`). The
         /// credential lasts for the data store's session: the app's for a normal tab, the
         /// private store's (memory only) for a private one. Nothing is written or logged.
         func webView(
@@ -1458,6 +1592,15 @@ final class BrowserWebView: UIView {
             completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
         ) {
             let space = challenge.protectionSpace
+            // Visit This Website Anyway: the certificate the user accepted for this host and port.
+            // Every other certificate, and this one in a private tab or under HTTPS-Only, gets
+            // WebKit's own check below.
+            if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust,
+                let owner, let delegate = owner.delegate,
+                delegate.webView(owner, acceptsServerTrust: trust, host: space.host, port: space.port)
+            {
+                return completionHandler(.useCredential, URLCredential(trust: trust))
+            }
             // The page being loaded, not the one on screen: the challenge may be its own document's
             // request, which must be able to ask. The prompt names the host that asks, and the
             // answer goes only there (docs/bugs/2026-12-04-pending-load-reaches-old-page.md).
@@ -1486,12 +1629,23 @@ final class BrowserWebView: UIView {
             _ webView: WebKitWebView, createWebViewWith configuration: WebKitWebViewConfiguration,
             for action: WebKitNavigationAction, windowFeatures: AnyObject
         ) -> WebKitWebView? {
-            if let owner, let url = action.request.url, let scheme = url.scheme?.lowercased(),
-                scheme == "http" || scheme == "https"
-            {
-                owner.delegate?.webView(owner, requestsNewTabWith: url)
+            guard let owner, let delegate = owner.delegate, PageWindow.isOpenable(action.request.url) else {
+                return nil
             }
-            return nil
+            // WebKit loads the window's page into the view itself; returned now, as WebKit asks.
+            return delegate.webView(
+                owner, requestsWindowWith: action.request.url,
+                source: PageWindow.Source(NavigationKind(webKitValue: action.navigationType)),
+                configuration: configuration)?.engine
+        }
+
+        /// The window's page called `window.close()`. On the next turn, never inside WebKit's
+        /// own call: closing the tab lets go of this view.
+        func webViewDidClose(_ webView: WebKitWebView) {
+            DispatchQueue.main.async { [weak self] in
+                guard let owner = self?.owner, owner.isWindow else { return }
+                owner.delegate?.webViewDidClose(owner)
+            }
         }
 
         func webView(
@@ -1551,7 +1705,7 @@ final class BrowserWebView: UIView {
                 ExtensionHost.handle(message.body, handler: message.name, from: message.frameInfo, in: owner)
                 return
             }
-            if owner.clientMessageNames.contains(message.name) {
+            if owner.clientMessageNames.contains(message.name) || owner.videoClientMessageNames.contains(message.name) {
                 owner.delegate?.webView(
                     owner, didReceiveClientMessage: message.body, named: message.name, from: message.frameInfo)
             } else if message.name == owner.videoMessageName {

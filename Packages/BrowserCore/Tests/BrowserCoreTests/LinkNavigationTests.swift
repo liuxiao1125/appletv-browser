@@ -98,6 +98,73 @@ import Testing
         #expect(LinkNavigation.replacement(of: poster, candidates: []) == nil)
     }
 
+    /// The walkthrough's YouTube search: Select on the search button, the site put its search bar
+    /// there, and the highlight was gone until a second Select. The bar is far wider than the
+    /// button, so `replacement`'s half of the joint area never matched it.
+    @Test("After the clicked element went away, the highlight goes to what lies under the click")
+    func successorUnderTheClick() {
+        let button = CGRect(x: 1700, y: 20, width: 60, height: 60)
+        let bar = CGRect(x: 120, y: 20, width: 1680, height: 60)
+        let clear = CGRect(x: 1720, y: 30, width: 40, height: 40)
+        let nearby = CGRect(x: 1600, y: 100, width: 80, height: 40)
+        #expect(LinkNavigation.replacement(of: button, candidates: [bar]) == nil, "the old rule found nothing")
+        #expect(LinkNavigation.successor(of: button, candidates: [nearby, bar], visible: [true, true]) == 1)
+        #expect(
+            LinkNavigation.successor(of: button, candidates: [bar, clear], visible: [true, true]) == 1,
+            "the smallest under the spot: the bar's own clear button")
+        #expect(
+            LinkNavigation.successor(of: button, candidates: [nearby], visible: [true]) == nil,
+            "a link beside the spot is not where the click went")
+        #expect(LinkNavigation.successor(of: button, candidates: [bar], visible: [false]) == nil, "not one hidden")
+    }
+
+    /// The new-user walkthrough's YouTube search (2026-12-17): Select on the search box, the site
+    /// hid it and opened a search bar at the top of the page with its field focused. Nothing lay
+    /// under the box's middle any more, so the highlight was gone and two more Selects reached
+    /// the prompt.
+    @Test("After the clicked element went away, the highlight goes to the field the page focused")
+    func focusTakenAfterTheClick() {
+        let box = CGRect(x: 130, y: 170, width: 700, height: 40)
+        let bar = CGRect(x: 110, y: 5, width: 730, height: 32)
+        let back = CGRect(x: 80, y: 5, width: 25, height: 32)
+        #expect(LinkNavigation.successor(of: box, candidates: [back, bar], visible: [true, true]) == nil)
+        #expect(LinkNavigation.focusTaken(focused: [false, true], visible: [true, true]) == 1)
+        #expect(LinkNavigation.focusTaken(focused: [false, false], visible: [true, true]) == nil, "no focus moved")
+        #expect(LinkNavigation.focusTaken(focused: [false, true], visible: [true, false]) == nil, "not one hidden")
+    }
+
+    /// YouTube's mobile home page as the simulator measured it (2026-12-17, CSS pixels of a
+    /// 1097 × 617 viewport): Explore, the wide search box and the microphone in one row under the
+    /// site's logo. The walkthrough saw Right from Explore ring the microphone; one Right moves one
+    /// step, and only a Right held past `linkRepeatDelay` walks on to the microphone
+    /// (docs/bugs/2026-12-17-youtube-right-skips-search-box.md).
+    @Test("In a row of a small button, a wide field and a small button each arrow moves one step")
+    func youTubeSearchRow() {
+        let view = CGRect(x: 0, y: 0, width: 1097, height: 617)
+        let home = CGRect(x: 80, y: 0, width: 117, height: 48)
+        let explore = CGRect(x: 103, y: 195, width: 40, height: 40)
+        let box = CGRect(x: 151, y: 195, width: 795, height: 40)
+        let voice = CGRect(x: 954, y: 195, width: 40, height: 40)
+        let row = [home, explore, box, voice]
+        func step(_ from: Int, _ direction: LinkDirection) -> LinkNavigation.Step {
+            LinkNavigation.step(from: row[from], direction: direction, candidates: row, viewport: view, skip: from)
+        }
+        #expect(step(1, .right) == .focus(2), "Right from Explore skipped the search box")
+        #expect(step(2, .right) == .focus(3))
+        #expect(step(3, .left) == .focus(2))
+        #expect(step(2, .left) == .focus(1))
+        // Down from the logo lands in the row, on Explore or the box (their scores differ by less
+        // than a pixel), never on the microphone.
+        #expect([.focus(1), .focus(2)].contains(step(0, .down)))
+    }
+
+    @Test("A highlight the page moved takes Select only once it has shown for half a second")
+    func movedRingSettles() {
+        #expect(LinkNavigation.selectActs(movedAt: nil, now: 10))
+        #expect(!LinkNavigation.selectActs(movedAt: 10, now: 10.2), "pressed before the move could be seen")
+        #expect(LinkNavigation.selectActs(movedAt: 10, now: 10.5))
+    }
+
     @Test("What an element holds, and where the ring starts in a modal")
     func containedAndModalStart() {
         let player = CGRect(x: 0, y: 0, width: 600, height: 340)
@@ -312,15 +379,16 @@ import Testing
         #expect(LinkTargets(json: #"{"vw":980,"vh":551,"trig":-1,"items":[]}"#)?.trigger == nil)
     }
 
-    @Test("Players, the page's autofocus and a modal over the ring's element are read")
+    @Test("Players, the page's autofocus and focus, and a modal over the ring's element are read")
     func playerAndModalFlags() throws {
         let targets = try #require(
             LinkTargets(
                 json:
-                    #"{"vw":980,"vh":551,"items":[{"l":0,"t":0,"r":9,"b":9,"k":"m"},{"l":0,"t":0,"r":9,"b":9,"af":1}]}"#
+                    #"{"vw":980,"vh":551,"items":[{"l":0,"t":0,"r":9,"b":9,"k":"m"},{"l":0,"t":0,"r":9,"b":9,"af":1,"fo":1}]}"#
             ))
         #expect(targets.items.map(\.isPlayer) == [true, false])
         #expect(targets.items.map(\.isAutofocus) == [false, true])
+        #expect(targets.items.map(\.isFocused) == [false, true])
         let reveal = try #require(LinkReveal(json: #"{"l":1,"t":2,"r":11,"b":22,"n":"","m":1,"out":1}"#))
         #expect(reveal.isPlayer && reveal.isOutsideModal)
         let plain = try #require(LinkReveal(json: #"{"l":1,"t":2,"r":11,"b":22,"n":"Row"}"#))

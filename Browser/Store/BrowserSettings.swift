@@ -61,10 +61,17 @@ final class BrowserSettings {
     /// Whether launch brings back the last session's tabs (On Launch > Last Session) or opens one
     /// tab on the home page. The key is the old Restore Tabs on Launch switch's.
     var restoreTabs: Bool { didSet { defaults.set(restoreTabs, forKey: Keys.restoreTabs) } }
-    /// Settings > On Launch, kept in `restoreTabs`.
+    /// On Launch's app (C32): the bookmark id of a favourite that opens as an app, or nil. Read it
+    /// through `onLaunch`, which drops an id whose favourite no longer opens as an app.
+    var launchApp: UUID? { didSet { defaults.set(launchApp?.uuidString, forKey: Keys.launchApp) } }
+    /// Settings > On Launch, kept in `restoreTabs` and `launchApp`. An app counts only while the
+    /// profile's library still has it as an app favourite.
     var onLaunch: OnLaunch {
-        get { OnLaunch(restoresSession: restoreTabs) }
-        set { restoreTabs = newValue.restoresSession }
+        get { OnLaunch(restoresSession: restoreTabs, app: launchApp, apps: Set(LibraryStore.shared.apps.map(\.id))) }
+        set {
+            restoreTabs = newValue.restoresSession
+            launchApp = newValue.app
+        }
     }
     /// Clear History On Exit: history, video positions and Recently Closed go when the app leaves
     /// the screen. Cookies, tabs and per-site settings stay.
@@ -81,6 +88,15 @@ final class BrowserSettings {
     }
     var clearHistoryOnExit: Bool {
         didSet { defaults.set(clearHistoryOnExit, forKey: Keys.clearHistoryOnExit) }
+    }
+    /// Settings > Privacy > Allowed Websites Only (C36): this profile's tabs open only the sites
+    /// on `allowedSites`; changing either while it is on asks for the lock (`AllowedSitesGate`).
+    var allowedSitesOnly: Bool {
+        didSet { defaults.set(allowedSitesOnly, forKey: Keys.allowedSitesOnly) }
+    }
+    /// The sites as typed and cleaned (`AllowedSites.lines`): "example.com", "https://example.com:8443".
+    var allowedSites: [String] {
+        didSet { defaults.set(allowedSites, forKey: Keys.allowedSites) }
     }
     /// Settings > Privacy > Remove History Items: pages and Continue Watching's videos older than
     /// this go (`HistoryLimit`, `BrowserStore.historyLimit`). One Year until the profile chooses.
@@ -99,6 +115,9 @@ final class BrowserSettings {
     /// What the clickpad's edges and a keyboard's arrow keys do while the pointer shows.
     /// Snap to Links: a pointer coming to rest beside something clickable eases onto it.
     var snapToLinks: Bool { didSet { defaults.set(snapToLinks, forKey: Keys.snapToLinks) } }
+    /// Hide Pointer When Idle: the pointer fades after a few still seconds, and the first Select
+    /// after that only brings it back (`PointerIdle`, C3).
+    var hideIdlePointer: Bool { didSet { defaults.set(hideIdlePointer, forKey: Keys.hideIdlePointer) } }
     /// Tap to Click: a light tap on the clickpad does what Select does, on a page in Pointer or
     /// smart focus (`TapToClick`). Off by default: Apple keeps the press for Select because a
     /// resting thumb taps by accident (docs/research/2026-11-15-pin-entry-and-clickpad-touch.md).
@@ -182,6 +201,14 @@ final class BrowserSettings {
     var checkVideoStreams: Bool {
         didSet { defaults.set(checkVideoStreams, forKey: Keys.checkVideoStreams) }
     }
+    /// Settings > Advanced > Show Remote Presses (C52): a drawn Siri Remote in the corner lights up
+    /// each press, for screen recordings (`RemoteVisualizerWindow`). Off by default.
+    var showRemotePresses: Bool {
+        didSet {
+            defaults.set(showRemotePresses, forKey: Keys.showRemotePresses)
+            RemoteVisualizerWindow.refresh()
+        }
+    }
     /// Block Automatic Redirects: a page's navigation to another site that no user action started
     /// is stopped (`RedirectGuard`). Off by default (owner, 2026-11-15); a site may choose its own.
     var blockRedirects: Bool {
@@ -217,6 +244,9 @@ final class BrowserSettings {
     }
     var readerTextSize: Int {
         didSet { defaults.set(readerTextSize, forKey: Keys.readerTextSize) }
+    }
+    var readerFont: ReaderFont {
+        didSet { defaults.set(readerFont.rawValue, forKey: Keys.readerFont) }
     }
     /// Settings > Reading > Voices: the voice the viewer chose for a language, by the language's
     /// key ("en", "tr"; `ReadAloudVoice.key`) and the voice's identifier. A language not here, or
@@ -260,8 +290,9 @@ final class BrowserSettings {
         }
     }
     /// Trusted Clicks: WebKit clicks at the pointer as the user (`TrustedClick`), so a site that
-    /// checks `isTrusted` takes the click. Off by default: it rests on private WebKit API that has
-    /// only been tried in the simulator (docs/research/2026-11-09-trusted-click.md).
+    /// checks `isTrusted` takes the click. On by default since 2026-12-17 (the owner's call, after
+    /// it worked on the Apple TV); a profile that turned it off keeps it off, since only the
+    /// registered default changed. A click WebKit refuses falls back to the script's.
     var trustedClicks: Bool { didSet { defaults.set(trustedClicks, forKey: Keys.trustedClicks) } }
     /// Hover: WebKit moves its own mouse to the pointer (`PointerHover`), so menus, tooltips and
     /// player controls that open under a mouse open under the pointer. On by default, as a mouse
@@ -304,8 +335,11 @@ final class BrowserSettings {
         /// Webby's global Private Browsing switch, replaced by private tabs. Read once, then removed.
         static let legacyPrivateBrowsing = "settings.privateBrowsing"
         static let restoreTabs = "settings.restoreTabs"
+        static let launchApp = "settings.launchApp"
         static let popups = "settings.popups"
         static let clearHistoryOnExit = "settings.clearHistoryOnExit"
+        static let allowedSitesOnly = "settings.allowedSitesOnly"
+        static let allowedSites = "settings.allowedSites"
         static let historyLimit = "settings.historyLimit"
         static let httpsOnly = "settings.httpsOnly"
         static let globalPrivacyControl = "settings.globalPrivacyControl"
@@ -315,6 +349,7 @@ final class BrowserSettings {
         static let arrowButtons = "settings.arrowButtons"
         static let pointerMode = "settings.pointerMode"
         static let snapToLinks = "settings.snapToLinks"
+        static let hideIdlePointer = "settings.hideIdlePointer"
         static let tapToClick = "settings.tapToClick"
         static let defaultZoom = "settings.defaultZoom"
         static let fitNarrowPages = "settings.fitNarrowPages"
@@ -340,6 +375,7 @@ final class BrowserSettings {
         static let clickThroughLayers = "settings.clickThroughLayers"
         static let blockRedirects = "settings.blockRedirects"
         static let checkVideoStreams = "settings.checkVideoStreams"
+        static let showRemotePresses = "settings.showRemotePresses"
         static let rememberSubtitleLanguage = "settings.rememberSubtitleLanguage"
         static let rememberAudioLanguage = "settings.rememberAudioLanguage"
         static let rememberSpeed = "settings.rememberSpeed"
@@ -351,6 +387,7 @@ final class BrowserSettings {
         static let pictureText = "settings.pictureText"
         static let readerTheme = "settings.readerTheme"
         static let readerTextSize = "settings.readerTextSize"
+        static let readerFont = "settings.readerFont"
         static let readAloudVoices = "settings.readAloudVoices"
         static let readAloudSpeed = "settings.readAloudSpeed"
         /// The iCloud bookmark sync switch, which is gone; deleted at launch.
@@ -378,6 +415,7 @@ final class BrowserSettings {
             Keys.restoreTabs: OnLaunch.default.restoresSession,
             Keys.popups: true,
             Keys.clearHistoryOnExit: false,
+            Keys.allowedSitesOnly: false,
             Keys.historyLimit: HistoryLimit.default.rawValue,
             Keys.httpsOnly: false,
             Keys.globalPrivacyControl: true,
@@ -390,6 +428,7 @@ final class BrowserSettings {
             // Putting the pointer back as the default is this one line.
             Keys.pointerMode: PointerMode.smartFocus.rawValue,
             Keys.snapToLinks: true,
+            Keys.hideIdlePointer: true,
             Keys.tapToClick: false,
             Keys.defaultZoom: ZoomSteps.defaultPageZoom,
             Keys.fitNarrowPages: false,
@@ -409,15 +448,17 @@ final class BrowserSettings {
             Keys.clickThroughLayers: false,
             Keys.blockRedirects: false,
             Keys.checkVideoStreams: true,
+            Keys.showRemotePresses: false,
             Keys.rememberSubtitleLanguage: true,
             Keys.rememberAudioLanguage: true,
             Keys.rememberSpeed: RememberSpeed.perSite.rawValue,
             Keys.blockAllCookies: false,
-            Keys.trustedClicks: false,
+            Keys.trustedClicks: true,
             Keys.pageHover: true,
             Keys.pictureText: false,
             Keys.readerTheme: ReaderTheme.automatic.rawValue,
             Keys.readerTextSize: ReaderTextSize.standard,
+            Keys.readerFont: ReaderFont.system.rawValue,
             Keys.readAloudSpeed: ReadAloudSpeed.normal,
         ])
         searchEngines = SearchEngines(
@@ -432,8 +473,11 @@ final class BrowserSettings {
         openedWithLegacyPrivateBrowsing = defaults.bool(forKey: Keys.legacyPrivateBrowsing)
         defaults.removeObject(forKey: Keys.legacyPrivateBrowsing)
         restoreTabs = defaults.bool(forKey: Keys.restoreTabs)
+        launchApp = defaults.string(forKey: Keys.launchApp).flatMap(UUID.init(uuidString:))
         openPopupsInNewTab = defaults.bool(forKey: Keys.popups)
         clearHistoryOnExit = defaults.bool(forKey: Keys.clearHistoryOnExit)
+        allowedSitesOnly = defaults.bool(forKey: Keys.allowedSitesOnly)
+        allowedSites = defaults.stringArray(forKey: Keys.allowedSites) ?? []
         historyLimit = HistoryLimit(stored: defaults.string(forKey: Keys.historyLimit))
         httpsOnly = defaults.bool(forKey: Keys.httpsOnly)
         globalPrivacyControl = defaults.bool(forKey: Keys.globalPrivacyControl)
@@ -441,9 +485,13 @@ final class BrowserSettings {
         scrollSpeed = defaults.double(forKey: Keys.scrollSpeed)
         edgeScrolling = defaults.bool(forKey: Keys.edgeScrolling)
         snapToLinks = defaults.bool(forKey: Keys.snapToLinks)
+        hideIdlePointer = defaults.bool(forKey: Keys.hideIdlePointer)
         tapToClick = defaults.bool(forKey: Keys.tapToClick)
         arrowButtons = ArrowButtons(rawValue: defaults.string(forKey: Keys.arrowButtons) ?? "") ?? .movePointer
-        pointerMode = PointerMode(rawValue: defaults.string(forKey: Keys.pointerMode) ?? "") ?? .smartFocus
+        // Keyboard mode is a site's choice only (`PointerMode.profileChoices`).
+        pointerMode =
+            PointerMode(rawValue: defaults.string(forKey: Keys.pointerMode) ?? "")
+            .flatMap { PointerMode.profileChoices.contains($0) ? $0 : nil } ?? .smartFocus
         // A value from a build with other lists becomes the nearest choice, so no row shows blank.
         defaultZoom = ZoomSteps.defaultPageZoom(stored: defaults.object(forKey: Keys.defaultZoom))
         fitNarrowPages = defaults.bool(forKey: Keys.fitNarrowPages)
@@ -470,6 +518,7 @@ final class BrowserSettings {
         pictureText = defaults.bool(forKey: Keys.pictureText)
         readerTheme = ReaderTheme(rawValue: defaults.string(forKey: Keys.readerTheme) ?? "") ?? .automatic
         readerTextSize = ReaderTextSize.nearest(defaults.integer(forKey: Keys.readerTextSize))
+        readerFont = ReaderFont(rawValue: defaults.string(forKey: Keys.readerFont) ?? "") ?? .system
         readAloudVoices = defaults.dictionary(forKey: Keys.readAloudVoices)?.compactMapValues { $0 as? String } ?? [:]
         readAloudSpeed = ReadAloudSpeed.nearest(defaults.integer(forKey: Keys.readAloudSpeed))
         hideNowPlaying = defaults.optionalBool(forKey: Keys.hideNowPlaying)
@@ -482,6 +531,7 @@ final class BrowserSettings {
         clickThroughLayers = defaults.bool(forKey: Keys.clickThroughLayers)
         blockRedirects = defaults.bool(forKey: Keys.blockRedirects)
         checkVideoStreams = defaults.bool(forKey: Keys.checkVideoStreams)
+        showRemotePresses = defaults.bool(forKey: Keys.showRemotePresses)
         rememberSubtitleLanguage = defaults.bool(forKey: Keys.rememberSubtitleLanguage)
         rememberAudioLanguage = defaults.bool(forKey: Keys.rememberAudioLanguage)
         rememberSpeed = RememberSpeed(rawValue: defaults.string(forKey: Keys.rememberSpeed) ?? "") ?? .perSite
@@ -543,15 +593,19 @@ final class BrowserSettings {
         take(\.searchSuggestions)
         take(\.blockAds)
         take(\.restoreTabs)
+        take(\.launchApp)
         take(\.httpsOnly)
         take(\.globalPrivacyControl)
         take(\.clearHistoryOnExit)
+        take(\.allowedSitesOnly)
+        take(\.allowedSites)
         take(\.historyLimit)
         take(\.openPopupsInNewTab)
         take(\.cursorSpeed)
         take(\.scrollSpeed)
         take(\.edgeScrolling)
         take(\.snapToLinks)
+        take(\.hideIdlePointer)
         take(\.tapToClick)
         take(\.arrowButtons)
         take(\.pointerMode)
@@ -576,6 +630,7 @@ final class BrowserSettings {
         take(\.clickThroughLayers)
         take(\.blockRedirects)
         take(\.checkVideoStreams)
+        take(\.showRemotePresses)
         take(\.rememberSubtitleLanguage)
         take(\.rememberAudioLanguage)
         take(\.rememberSpeed)
@@ -588,6 +643,7 @@ final class BrowserSettings {
         take(\.pictureText)
         take(\.readerTheme)
         take(\.readerTextSize)
+        take(\.readerFont)
         take(\.readAloudVoices)
         take(\.readAloudSpeed)
         take(\.siteZooms)
@@ -637,6 +693,18 @@ final class BrowserSettings {
     }
 
     /// What This Site chose for the page at `url`, its parent sites' choices included.
+    /// The site rules every navigation passes (`NavigationRules`): the profile's Allowed Websites
+    /// while Allowed Websites Only is on.
+    var navigationRules: NavigationRules {
+        NavigationRules(allowed: allowedSitesOnly ? AllowedSites(allowedSites) : nil)
+    }
+
+    /// Whether search, and its suggestions, stay on: off while Allowed Websites Only is on and the
+    /// engine's results are not on the list.
+    var allowsSearch: Bool {
+        navigationRules.allowsSearch(with: searchEngine.searchURL(for: "search"))
+    }
+
     func sitePreferences(for url: URL?, isPrivate: Bool) -> SitePreferences {
         PrivateSession.choices.resolved(for: url, saved: sitePreferences, isPrivate: isPrivate)
     }
@@ -753,7 +821,7 @@ final class BrowserSettings {
     /// from the normal tabs' look and keeps its changes in memory).
     func readerAppearance(isPrivate: Bool) -> ReaderAppearance {
         if isPrivate, let own = PrivateSession.readerAppearance { return own }
-        return ReaderAppearance(theme: readerTheme, textSize: readerTextSize)
+        return ReaderAppearance(theme: readerTheme, textSize: readerTextSize, font: readerFont)
     }
 
     /// Changes Reader's look: for normal tabs in the profile's settings, for private tabs in memory only.
@@ -764,6 +832,7 @@ final class BrowserSettings {
         }
         if readerTheme != appearance.theme { readerTheme = appearance.theme }
         if readerTextSize != appearance.textSize { readerTextSize = appearance.textSize }
+        if readerFont != appearance.font { readerFont = appearance.font }
     }
 
     /// Whether the site's articles open in Reader by themselves (Website Settings' Use Reader
@@ -824,6 +893,11 @@ extension PointerMode {
             String(
                 localized: "Click Only",
                 comment: "Pointer Mode: the pointer shows, the surface only clicks (tvOS Settings' Clickpad word)")
+        case .keys:
+            String(
+                localized: "Keyboard",
+                comment: "Pointer Mode, a site's choice: the remote's arrows and Select reach the page as keyboard keys"
+            )
         }
     }
 
@@ -832,6 +906,7 @@ extension PointerMode {
         case .smartFocus: "square.dashed"
         case .pointer: "cursorarrow"
         case .clicksOnly: "hand.tap"
+        case .keys: "keyboard"
         }
     }
 }
@@ -842,6 +917,18 @@ extension DarkPages {
         case .off: String(localized: "Off")
         case .on: String(localized: "On")
         case .automatic: String(localized: "Automatic")
+        }
+    }
+}
+
+extension ReaderFont {
+    var localizedName: String {
+        switch self {
+        case .system:
+            String(
+                localized: "readerFont.system", defaultValue: "System", comment: "A Reader typeface: the app's own font"
+            )
+        case .serif: String(localized: "Serif", comment: "A Reader typeface: letters with serifs, as in a printed book")
         }
     }
 }
@@ -924,6 +1011,8 @@ extension OnLaunch {
         switch self {
         case .lastSession: String(localized: "Last Session", comment: "On Launch setting")
         case .homePage: String(localized: "Home Page", comment: "On Launch setting")
+        // A favourite that opens as an app, by the name its tile shows.
+        case .app(let id): LibraryStore.shared.bookmarks.first { $0.id == id }?.tileTitle ?? ""
         }
     }
 }

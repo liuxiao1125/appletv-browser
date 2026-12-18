@@ -11,11 +11,11 @@
 /// Answer Cookie Banners' Reject disables them (`CookieBannerMode.disabledRules`).
 public enum CookieBannerNotices {
     /// The autoconsent version the names were taken from.
-    public static let version = "18.19.0"
+    public static let version = "18.23.0"
     /// The SHA-256 of the compact-rules.json shipped with them: `CookieBannerNoticesTests` fails
     /// when the vendored file is another one.
-    public static let compactRulesSHA256 = "06746414d72e7d8b24d4525b949acc12a6c3761730fb80e189b44d73a6ad4a32"
-    /// 229 rules, 76 of them generic (they run on every site).
+    public static let compactRulesSHA256 = "9c3599f97773c326ce57537190abd7de17895a6cda084bae62cbfba6b3eec7a0"
+    /// 229 rules, 77 of them generic (they run on every site).
     public static let names: [String] = [
         "2gis",
         "aa-cookie-banner",
@@ -43,7 +43,6 @@ public enum CookieBannerNotices {
         "bom-gov-au",
         "boxprivacy",
         "brainshare",
-        "bricklink",
         "bringatrailer",
         "bt-com-au",
         "buonmedico",
@@ -166,6 +165,7 @@ public enum CookieBannerNotices {
         "optum",
         "optum-legal-banner",
         "orthinform.de",
+        "paciolan",
         "peda.net",
         "pekao24",
         "pfron-gov-pl",

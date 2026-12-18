@@ -2,7 +2,7 @@
 # Merges a branch into main the one checked way, so main only ever holds merges that passed:
 #   1. a real merge commit (--no-ff) of the branch onto origin/main, in a scratch worktree, so
 #      this checkout and its uncommitted work are never touched;
-#   2. `mise run lint`; `mise run build:tools` when the merge touches scripts/blocklists/ or
+#   2. `mise run lint` and `mise run test:scripts`; `mise run build:tools` when the merge touches scripts/blocklists/ or
 #      Packages/BrowserCore/; then a Release build for the Apple TV, the BrowserCore package
 #      tests and a compile of the UI tests (a Debug build-for-testing for the simulator) at the
 #      same time, stopping all when one fails (only the lint when the merge changes nothing but
@@ -14,7 +14,12 @@
 #   tier (mise run e2e:quick) in a simulator of its own, deleted afterwards: for a branch that
 #   touches the remote, the panel, the loader or profiles (docs/testing.md#merging-a-branch;
 #   scripts/gate/e2e-step.sh).
-# Usage: scripts/merge-gate.sh <branch> [-m "<merge subject>"] [--install] [--e2e] [--continue]
+#   With --ui-smoke, after the builds and before the e2e checks, it runs the UI test cases in
+#   scripts/gate/ui-smoke.txt on the gate's own UI test build (the Debug one, or with --e2e the
+#   Release simulator build; no second build) in a pool simulator: for a branch that touches
+#   page-world scripts, windows or the video shim (scripts/gate/ui-smoke-step.sh; it needs
+#   devlock, as the pool does).
+# Usage: scripts/merge-gate.sh <branch> [-m "<merge subject>"] [--install] [--e2e] [--ui-smoke] [--continue]
 #   --continue  the merge stopped on conflicts and you finished it by hand in the worktree
 #               (commit included); start again at the lint.
 #   Run it in the background: it takes about 70 s (lint, then build and tests side by side).
@@ -52,19 +57,27 @@ branch=""
 subject=""
 install=0
 e2e=0
+ui_smoke=0
 resume=0
 while [ $# -gt 0 ]; do
     case "$1" in
     -m) subject=$2; shift ;;
     --install) install=1 ;;
     --e2e) e2e=1 ;;
+    --ui-smoke) ui_smoke=1 ;;
     --continue) resume=1 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) branch=$1 ;;
     esac
     shift
 done
-[ -n "$branch" ] || { echo "usage: scripts/merge-gate.sh <branch> [-m subject] [--install] [--e2e] [--continue]" >&2; exit 2; }
+[ -n "$branch" ] || { echo "usage: scripts/merge-gate.sh <branch> [-m subject] [--install] [--e2e] [--ui-smoke] [--continue]" >&2; exit 2; }
+# The smoke claims its simulator from the pool, which only devlock's locks keep: say so now, not
+# after the builds.
+if [ "$ui_smoke" = 1 ] && ! command -v devlock >/dev/null 2>&1; then
+    echo "--ui-smoke needs the simulator pool, and the pool needs devlock (docs/testing.md#the-simulator-pool)" >&2
+    exit 2
+fi
 [ "$install" = 0 ] || : "${WB_ATV_UDID:?Set WB_ATV_UDID to the Apple TV UDID for --install}"
 
 # A non-interactive shell can have Homebrew's older Bun ahead of the one mise.toml pins, even
@@ -104,7 +117,7 @@ if [ -n "$changed" ] && [ -z "$code" ]; then
     docs_only=1
     echo "path: docs only ($(printf '%s\n' "$changed" | wc -l | tr -d ' ') files under docs/ or root *.md): lint, no build or tests"
 else
-    echo "path: full (${code:-no changed files}): lint, Release build, package tests, UI test compile"
+    echo "path: full (${code:-no changed files}): lint, Release build, package tests, UI test compile$([ "$ui_smoke" = 0 ] || echo ", UI smoke")"
 fi
 
 # What git ignores but a build needs: the signing team, this machine's mise env, the bundled
@@ -118,6 +131,16 @@ if ! mise -C "$tree" run lint >"$logs/lint.log" 2>&1; then
     tail -30 "$logs/lint.log"; echo "LINT FAILED (log: $(kept lint))"; exit 1
 fi
 echo "lint ok ($(($(date +%s) - started)) s)"
+
+# The scripts' own tests run in CI's "Scripts' tests" step and nowhere in the gate, so a merge
+# that broke one reached main with every gate step green: test_alerts.py counted the app's
+# marked lists, Video Streams added a third, and main's CI failed for four merges (2026-12-18).
+started=$(date +%s)
+if ! mise -C "$tree" run test:scripts >"$logs/test-scripts.log" 2>&1; then
+    grep -E 'FAIL|Error|\(fail\)' "$logs/test-scripts.log" | head -20 || true
+    echo "SCRIPTS' TESTS FAILED (log: $(kept test-scripts))"; exit 1
+fi
+echo "scripts' tests ok ($(($(date +%s) - started)) s)"
 
 # The block list tools link BrowserBlocking but are a package of their own, so neither the app
 # build nor the package tests compile them: a change to either side could break the next
@@ -196,6 +219,20 @@ if [ "$e2e" = 1 ] && [ "$docs_only" = 0 ]; then
         echo "SIMULATOR BUILD FAILED, app or UI tests (log: $(kept sim-build))"; exit 1
     fi
     echo "simulator build ok, UI tests included"
+fi
+
+# The UI smoke runs on the UI test build above: the Debug one, or with --e2e the Release simulator
+# build. It is this checkout's script, as the e2e step is; the cases come from the merged tree.
+if [ "$ui_smoke" = 1 ] && [ "$docs_only" = 1 ]; then
+    echo "UI smoke skipped: only docs changed, so the app and its UI tests are the same as before the merge"
+elif [ "$ui_smoke" = 1 ]; then
+    if [ "$e2e" = 1 ]; then smoke_build=("$derived-sim" Release); else smoke_build=("$derived-uitests" Debug); fi
+    started=$(date +%s)
+    "$root/scripts/gate/ui-smoke-step.sh" "$tree" "${smoke_build[@]}" "$logs" "$branch"
+    echo "UI smoke ok ($(($(date +%s) - started)) s, lock waits included)"
+fi
+
+if [ "$e2e" = 1 ] && [ "$docs_only" = 0 ]; then
     # The checks have timeouts of seconds and fail at random on a busy Mac
     # (docs/bugs/2026-11-15-e2e-fails-under-heavy-load.md), and the load can rise after they start
     # (docs/bugs/2026-11-21-e2e-load-rises-during-run.md). The step waits for a quiet Mac, watches

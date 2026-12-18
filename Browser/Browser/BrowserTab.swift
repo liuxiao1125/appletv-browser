@@ -9,8 +9,15 @@ import UIKit
 
 protocol BrowserTabDelegate: AnyObject {
     /// The page opened a window. `inBackground`: it came without a click (This Site > Pop-ups >
-    /// Allow), so the new tab is not shown.
-    func tab(_ tab: BrowserTab, requestsNewTabWith url: URL, inBackground: Bool)
+    /// Allow), so the new tab is not shown. `scripted`: by `window.open`, not a link or a form.
+    func tab(_ tab: BrowserTab, requestsNewTabWith url: URL, inBackground: Bool, scripted: Bool)
+    /// The page's `window.open` or form opens a window (`PageWindow.Opening.window`): a new tab shown at
+    /// once, after `tab`, whose web view is made from `configuration` (`BrowserTab.makeWindow`).
+    /// `url` is nil for a blank window. Nil when the view could not be made.
+    func tab(_ tab: BrowserTab, opensWindowWith configuration: WebKitWebViewConfiguration, url: URL?)
+        -> BrowserWebView?
+    /// The page in `tab`'s window called `window.close()` (`PageWindow.close`).
+    func tabClosesWindow(_ tab: BrowserTab)
     /// The page asked for a window without a click from the user, and got none.
     func tabDidBlockPopup(_ tab: BrowserTab)
     func tabDidUpdate(_ tab: BrowserTab)
@@ -28,6 +35,8 @@ protocol BrowserTabDelegate: AnyObject {
     func tab(
         _ tab: BrowserTab, requestsNativePlaybackOf video: PageVideo, in frame: WebKitFrameInfo,
         trigger: NativePlaybackTrigger)
+    /// Subtitles reached `video` while the native player shows it (`LateSubtitles`).
+    func tab(_ tab: BrowserTab, hasLateSubtitlesFor video: PageVideo)
     /// The address the user typed as `text` could not be reached; offer a search for it instead.
     func tab(_ tab: BrowserTab, offersSearchFor text: String)
     /// Something the user should know about the tab's page, for a toast.
@@ -67,7 +76,10 @@ protocol BrowserTabDelegate: AnyObject {
     /// credential, or nil to go on without one.
     func tab(_ tab: BrowserTab, asksSignIn prompt: HTTPSignIn.Prompt, answer: OnceReply<URLCredential?>)
     /// `url` failed its certificate check, so it did not open; the tab shows what it had before.
-    func tab(_ tab: BrowserTab, failedCertificateCheckOf url: URL?, problem: CertificateProblem)
+    /// `certificate` is the one the server showed, when WebKit's error names it.
+    func tab(
+        _ tab: BrowserTab, failedCertificateCheckOf url: URL?, problem: CertificateProblem,
+        certificate: ServerCertificate?)
 }
 
 @Observable
@@ -81,6 +93,10 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// The tab's place in the order tabs were opened, higher for newer; kept across relaunches.
     /// When the saved session runs out of room, the lowest go first (`DefaultsBudget.trimmedSession`).
     let opened: Int
+    /// The favourite whose app this tab holds (C32, `WebApp`): its bookmark's id. The browser
+    /// leaves the page alone on screen while the tab shows a page of that favourite's site.
+    /// Kept across relaunches with the session.
+    var webApp: UUID?
     private(set) var title: String = ""
     private(set) var url: URL?
     private(set) var isLoading = false
@@ -93,9 +109,13 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// Which compiled lists blocked the last few loads, so a blocked page can say which list
     /// stopped it (`PageBlocker`, C25). Memory only.
     @ObservationIgnored private var blockReports = BlockReports()
+    /// What the page's third-party list blocked (C26), for This Site's host list; memory only.
+    @ObservationIgnored private(set) var thirdPartyBlocked = ThirdPartyBlockedLoads()
     /// Reader shows the page's article over the page, which stays underneath where it was
     /// (`showReader`, `ReaderScript`). Per tab and per document: a new document ends it.
     private(set) var isReaderActive = false
+    /// Reader shows the site's feed (`showFeed`), not the page's article.
+    private(set) var readerShowsFeed = false
     /// Readability's `isProbablyReaderable` said yes for the document on screen, so the page menu
     /// offers Show Reader (`ReaderOffer`).
     private(set) var isReaderable = false
@@ -156,6 +176,9 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// Pointer Mode; nil follows the site. A new document forgets it (DESIGN.md, "Hold Select for
     /// the pointer": a new page starts in smart focus again, unless the site says otherwise).
     @ObservationIgnored var pagePointer: PointerMode?
+    /// Keyboard mode: the last stroke sent (`sendKey`), and how many still wait for the page.
+    @ObservationIgnored private var keyStrokes: Task<Void, Never>?
+    @ObservationIgnored private var keyStrokesInFlight = 0
     /// Where smart focus's highlight was on this tab's page when another tab was shown: it comes
     /// back there when this tab does, if the page is the same (`BrowserViewController`,
     /// `displaySelectedTab`). In memory only.
@@ -252,7 +275,11 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         self.pendingURL = url
     }
 
-    var isStartPage: Bool { url == nil && pendingURL == nil && !isLoading }
+    /// A page's blank window (`window.open()`), until its first web page: not the start page,
+    /// though it has no address yet. The opener writes into it or sends it somewhere.
+    private var isBlankWindow = false
+
+    var isStartPage: Bool { url == nil && pendingURL == nil && !isLoading && !isBlankWindow }
 
     /// What the browser's chrome (progress bar, status capsule, error toast) shows for this tab.
     /// Observing it tracks exactly the properties the chrome reads.
@@ -290,11 +317,33 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     @discardableResult
     func makeWebViewIfNeeded() -> BrowserWebView? {
         if let webView { return webView }
+        guard let view = makeView(window: nil) else { return nil }
+        if let pendingURL {
+            self.pendingURL = nil
+            addressRule.browserStarts(.address(pendingURL))
+            if !restoreHistory(in: view, page: pendingURL) { view.load(URLRequest(url: pendingURL)) }
+        }
+        return view
+    }
+
+    /// A page's window (`PageWindow.Opening.window`): the tab's web view is made from the
+    /// configuration WebKit passed, before the tab is shown, and loads nothing: WebKit loads the
+    /// window's page into it and links it to its opener. Nil when it could not be made.
+    func makeWindow(configuration: WebKitWebViewConfiguration) -> BrowserWebView? {
+        guard webView == nil, let view = makeView(window: configuration) else { return nil }
+        isBlankWindow = url == nil
+        pendingURL = nil
+        return view
+    }
+
+    /// The tab's web view, set up for it; `window` as in `makeWindow`.
+    private func makeView(window: WebKitWebViewConfiguration?) -> BrowserWebView? {
         let frameProbe = TestMode.frameProbe && (!isPrivate || TestMode.privateTabs)
         guard
             let view = BrowserWebView(
                 userAgent: userAgent(for: pendingURL ?? url),
-                baseScripts: { Self.baseScripts(channel: $0, frameProbe: frameProbe) }, isPrivate: isPrivate)
+                baseScripts: { Self.baseScripts(channel: $0, frameProbe: frameProbe) }, isPrivate: isPrivate,
+                window: window)
         else {
             let message =
                 isPrivate
@@ -313,11 +362,6 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         webView = view
         keepsNoHistory = false
         if !mediaSuspensions.isEmpty { view.setMediaSuspended(true) }
-        if let pendingURL {
-            self.pendingURL = nil
-            addressRule.browserStarts(.address(pendingURL))
-            if !restoreHistory(in: view, page: pendingURL) { view.load(URLRequest(url: pendingURL)) }
-        }
         return view
     }
 
@@ -503,38 +547,39 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     }
 
     /// The scripts every page gets in WebKit's client world but the media state, which takes the
-    /// navigation's channel (`baseScripts`): the page-change notifier, the stream capture, the
-    /// frame registry, and the cookie banner script when the app has it. The advanced-rule guard's
-    /// check comes with a page's advanced rules (`AdvancedBlocker`); only its handler is set up here.
-    private static let clientScripts: [BrowserWebView.ClientScript] =
-        [
-            BrowserWebView.ClientScript(source: PageScripts.pageChanges, messageName: PageScripts.changesBridgeName),
-            BrowserWebView.ClientScript(source: PageScripts.streamCapture, messageName: PageScripts.streamBridgeName),
-            BrowserWebView.ClientScript(source: PageScripts.frameRegistry, messageName: PageScripts.frameBridgeName),
-            BrowserWebView.ClientScript(
-                source: "// The advanced-rule guard's handler.", messageName: AdvancedRuleGuard.messageName),
-            BrowserWebView.ClientScript(
-                source: "// Let Clicks Through's handler.", messageName: ClickCatchers.messageName),
-        ]
-        + (CookieBanners.script.map {
-            [BrowserWebView.ClientScript(source: $0, messageName: CookieBanners.messageName)]
-        }
-            ?? [])
+    /// navigation's channel (`baseScripts`): the page-change notifier, the stream capture and the
+    /// frame registry. The advanced-rule guard's check comes with a page's advanced rules
+    /// (`AdvancedBlocker`), Let Clicks Through's sweep and the cookie banner script with the pages
+    /// that get them (`PageAddOns`); only their handlers are set up here, as a web view's handlers
+    /// are added once, when it is made.
+    private static let clientScripts: [BrowserWebView.ClientScript] = [
+        BrowserWebView.ClientScript(source: PageScripts.pageChanges, messageName: PageScripts.changesBridgeName),
+        BrowserWebView.ClientScript(source: PageScripts.streamCapture, messageName: PageScripts.streamBridgeName),
+        BrowserWebView.ClientScript(source: PageScripts.frameRegistry, messageName: PageScripts.frameBridgeName),
+        BrowserWebView.ClientScript(
+            source: "// The advanced-rule guard's handler.", messageName: AdvancedRuleGuard.messageName),
+        BrowserWebView.ClientScript(source: "// Let Clicks Through's handler.", messageName: ClickCatchers.messageName),
+        BrowserWebView.ClientScript(
+            source: "// Answer Cookie Banners' handler.", messageName: CookieBanners.messageName),
+    ]
 
     /// What every page of a web view gets, for the channel of one main-frame navigation
-    /// (`PageWorldNames`): the video shim in the page's world, the video bridge, the media state and
-    /// the client scripts above, and the frame probe when testing asked for it (`-WBFrameProbe`,
-    /// never in a private tab unless `-WBTestPrivate` says so). The media session chain goes into
-    /// the shim only where the client world runs the media state, which keeps WebKit's handlers.
+    /// (`PageWorldNames`): the video shim in the page's world, the video bridge and the media state
+    /// beside it in the bridge's world (where it hears the videos in the shadow roots the bridge
+    /// finds), the client scripts above, and the frame probe when testing asked for it
+    /// (`-WBFrameProbe`, never in a private tab unless `-WBTestPrivate` says so). The media session
+    /// chain goes into the shim only where a content world runs the media state, which keeps
+    /// WebKit's handlers.
     private static func baseScripts(channel: String, frameProbe: Bool) -> BrowserWebView.BaseScripts {
         BrowserWebView.BaseScripts(
             page: PageScripts.videoShim(channel: channel, sessionChain: WebKitRuntime.clientWorldScripts != nil),
             video: BrowserWebView.ClientScript(
                 source: PageScripts.videoBridge(channel: channel), messageName: PageScripts.videoBridgeName),
-            client: [
+            videoClient: [
                 BrowserWebView.ClientScript(
                     source: PageScripts.mediaState(channel: channel), messageName: PageScripts.mediaBridgeName)
-            ] + clientScripts
+            ],
+            client: clientScripts
                 + (frameProbe
                     ? [BrowserWebView.ClientScript(source: FrameProbe.script, messageName: FrameProbe.messageName)]
                     : []))
@@ -1031,6 +1076,35 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         Task { await evaluatePointer(script, fallback: .client) }
     }
 
+    /// Keyboard mode (`PageKey`, C7): sends one stroke of `key` to the page by `delivery`, after the
+    /// strokes before it, so a keyup never overtakes its keydown. A WebKit press that fails goes
+    /// by script instead. A repeat that comes while an earlier stroke still waits for the page is
+    /// dropped, so a busy page does not run on after the arrow is let go. False when it was dropped.
+    @discardableResult
+    func sendKey(_ key: PageKey, _ stroke: KeyStroke, delivery: KeyDelivery) -> Bool {
+        if stroke == .repeatDown, keyStrokesInFlight > 0 { return false }
+        let events = delivery.events(for: stroke, of: key)
+        guard !events.isEmpty else { return true }
+        let before = keyStrokes
+        keyStrokesInFlight += 1
+        keyStrokes = Task { [weak self] in
+            await before?.value
+            guard let self else { return }
+            defer { self.keyStrokesInFlight -= 1 }
+            guard let webView = self.webView else { return }
+            for event in events {
+                if event == .webKitPress, await webView.pressKeyAsUser(key) { continue }
+                let scripted = event == .webKitPress ? KeyDelivery.script.events(for: .tap, of: key) : [event]
+                for each in scripted {
+                    if let script = PageScripts.key(key, event: each) {
+                        _ = await webView.evaluatePointer(script, fallback: .client)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /// Runs the click at the point under the pointer and, while it lands on a frame from another
     /// origin, runs it again in that frame (`PageScripts.frameClick`), up to
     /// `FrameClickTarget.maxDepth` frames deep. Returns the last click script's answer.
@@ -1049,10 +1123,14 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             PageScripts.click(x: x, y: y, detail: detail, dispatch: false), fallback: .client)
         let kind = TrustedClick.kind(ofClickResult: found)
         if let viewPoint, let webView, TrustedClick.dispatchesNatively(kind: kind, detail: detail) {
-            // WebKit clicks as the user; whether the page cancelled the click cannot be read.
-            popupGuard.clickFound(link: ClickedLink.address(inClickResult: found))
+            // WebKit clicks as the user. On a link, the click script watches for the click event
+            // and reads afterwards whether the page cancelled it.
+            let link = ClickedLink.address(inClickResult: found)
+            popupGuard.clickFound(link: link)
             if await webView.clickAsUser(at: viewPoint) {
-                landClick(cancelled: nil)
+                var watched: String?
+                if link != nil { watched = await evaluatePointer(PageScripts.clickCancelled, fallback: .client) }
+                landClick(cancelled: ClickedLink.cancelled(inWatchAnswer: watched))
                 return kind == "frame" ? #"{"kind":"click"}"# : found
             }
         }
@@ -1180,6 +1258,8 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         /// A player (`LinkTargets.Item.isPlayer`), and whether the page asked to focus it first.
         var isPlayer = false
         var isAutofocus = false
+        /// It has the page's focus now (`LinkTargets.Item.isFocused`).
+        var isFocused = false
         /// A frame's content box in page coordinates (CSS pixels from the page's top left) and
         /// the frame's own viewport width, to map the frame's answers into the page.
         var frameBox: CGRect?
@@ -1209,7 +1289,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             LinkCandidate(
                 owner: .main, index: index, rect: item.rect, isHidden: item.isHidden, isCurrent: index == top.current,
                 isTrigger: index == top.trigger, appeared: item.appeared, isPlayer: item.isPlayer,
-                isAutofocus: item.isAutofocus, frameBox: nil, frameWidth: 0)
+                isAutofocus: item.isAutofocus, isFocused: item.isFocused, frameBox: nil, frameWidth: 0)
         }
         var pictures = top.pictures
         var queue = top.frames.map { (path: $0.path, box: $0.box) }
@@ -1231,7 +1311,8 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
                         owner: .frame(frame, path: path), index: index, rect: rect,
                         isHidden: item.isHidden || !viewport.intersects(rect), isCurrent: index == targets.current,
                         isTrigger: index == targets.trigger, appeared: item.appeared, isPlayer: item.isPlayer,
-                        isAutofocus: item.isAutofocus, frameBox: pageBox, frameWidth: width))
+                        isAutofocus: item.isAutofocus, isFocused: item.isFocused, frameBox: pageBox,
+                        frameWidth: width))
             }
             pictures += targets.pictures.map { LinkTargets.map($0, fromFrameOf: width, into: box) }
             queue += targets.frames.map { (path: $0.path, box: LinkTargets.map($0.box, fromFrameOf: width, into: box)) }
@@ -1241,8 +1322,11 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
 
     /// The site's own Skip Intro, Skip Recap, Skip Ad and Next Episode controls on screen (C23),
     /// in page coordinates, each kind once: from the main frame and its same-origin frames, and
-    /// from up to `linkFramesAsked` frames from other origins of the page's own site. Another
-    /// site's frame is an ad's creative, whose own "Skip" opens the ad, so it is never asked.
+    /// from up to `linkFramesAsked` frames from other origins, nested ones included
+    /// (`PageControl.access`): every kind from a frame of the page's own site; from another site's
+    /// frame only when it holds the page's player (a film site's player embedded from another
+    /// site), and then not Skip Ad. Any other frame from another site is an ad's creative, whose
+    /// own "Skip" opens the ad, so its controls are never taken.
     func pageControls() async -> [PageControl] {
         guard
             let top = PageControlScan(
@@ -1250,12 +1334,28 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         else { return [] }
         let pageHost = (committedPage ?? url)?.host(percentEncoded: false)
         var controls = top.controls(pageHost: pageHost, mainScroll: top.scroll)
-        for frame in top.frames.prefix(Self.linkFramesAsked) {
-            guard let (info, answer) = await runInFrame(path: frame.path, PageScripts.pageControls(path: frame.path)),
-                PageControl.accepts(frameHost: info.securityOrigin.host, pageHost: pageHost),
+        var queue = top.frames.map { (path: $0.path, box: $0.box) }
+        var asked = 0
+        while !queue.isEmpty, asked < Self.linkFramesAsked {
+            let (path, box) = queue.removeFirst()
+            asked += 1
+            guard let (info, answer) = await runInFrame(path: path, PageScripts.pageControls(path: path)),
                 let scan = PageControlScan(json: answer)
             else { continue }
-            controls += scan.controls(pageHost: pageHost, box: frame.box, mainScroll: top.scroll)
+            queue += scan.frames.map {
+                (path: $0.path, box: LinkTargets.map($0.box, fromFrameOf: scan.viewportWidth, into: box))
+            }
+            let frameHost = info.securityOrigin.host
+            switch PageControl.access(
+                frameHost: frameHost, pageHost: pageHost, holdsPlayer: scan.holdsPlayer, frameSize: box.size)
+            {
+            case .none: continue
+            case .all: controls += scan.controls(pageHost: pageHost, box: box, mainScroll: top.scroll).filter(top.shows)
+            case .player:
+                controls += scan.controls(
+                    pageHost: pageHost, box: box, mainScroll: top.scroll, playerFrameHost: frameHost
+                ).filter(top.shows)
+            }
         }
         var kinds = Set<PageControl.Kind>()
         return controls.filter { kinds.insert($0.kind).inserted }
@@ -1484,7 +1584,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         let accent = settings.accentTheme.color(in: theme.isDark ? .dark : .light)
         let largerText = UIFont.preferredFont(forTextStyle: .body).pointSize / TextStyleToken.body.size
         let css = ReaderStyle.css(
-            palette: palette, accent: accent, textSize: look.textSize, largerText: largerText)
+            palette: palette, accent: accent, textSize: look.textSize, largerText: largerText, font: look.font)
         return (css, ReaderStyle.pageCSS(palette: palette), palette)
     }
 
@@ -1501,11 +1601,64 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             webView === self.webView, document == documentCount
         else { return false }
         isReaderActive = true
+        readerShowsFeed = false
         isReaderable = true
         if !suspendMedia(true, for: .reader) { pauseMedia() }
         webView.pageBackgroundColor = style.palette.background.uiColor
         if !isPrivate { Diagnostics.log(.navigation, "Reader on \(url?.host() ?? "")") }
         // Back now closes Reader, even on a tab's first page (`BackPress`).
+        syncFromEngine()
+        return true
+    }
+
+    // MARK: The site's feed
+
+    /// The feed the page on screen advertises and may be fetched (`FeedDiscovery.pick`), or nil.
+    func advertisedFeed() async -> FeedLink? {
+        guard let webView, failure == nil, let json = await webView.evaluateIsolated(FeedDiscovery.script),
+            let found = try? JSONDecoder().decode([FeedDiscovery.Found].self, from: Data(json.utf8))
+        else { return nil }
+        return FeedDiscovery.pick(found, page: url, httpsOnly: settings.httpsOnly)
+    }
+
+    /// Feeds come from an ephemeral session: no cookie jar, cache or credentials, so nothing of a
+    /// private tab's is kept and no site's sign-in goes with it.
+    private static let feedSession = URLSession(configuration: .browserEphemeral(resourceTimeout: 15))
+
+    /// Shows `link`'s items in Reader (`FeedPage`), over the page as an article is shown. False
+    /// when the feed could not be fetched or read, or the page changed meanwhile. Every address,
+    /// redirects included, stays on the page's site (`FeedDiscovery.mayFetch`).
+    func showFeed(_ link: FeedLink) async -> Bool {
+        guard let webView, !isReaderActive else { return false }
+        let document = documentCount
+        let page = url
+        let httpsOnly = settings.httpsOnly
+        guard
+            let (data, response) = try? await CappedFetch.data(
+                for: URLRequest(url: link.url), session: Self.feedSession, maxBytes: FeedParser.maxBytes,
+                onlyTo: { FeedDiscovery.mayFetch($0, page: page, httpsOnly: httpsOnly) }),
+            (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
+            let feed = FeedParser.parse(data, base: response.url ?? link.url),
+            webView === self.webView, document == documentCount, !isReaderActive
+        else { return false }
+        let site = URLResolver.displayHost(page)
+        let article = FeedPage.article(feed, site: site) {
+            $0.formatted(date: .abbreviated, time: .omitted)
+        }
+        let style = readerStyle()
+        let script = ReaderScript.showFeed(
+            article, css: style.css, pageCSS: style.pageCSS, viewWidth: webView.bounds.width)
+        guard let json = await webView.evaluateIsolated(script),
+            let shown = try? JSONDecoder().decode(ReaderScript.Shown.self, from: Data(json.utf8)), shown.ok,
+            webView === self.webView, document == documentCount
+        else { return false }
+        isReaderActive = true
+        readerShowsFeed = true
+        if !suspendMedia(true, for: .reader) { pauseMedia() }
+        webView.pageBackgroundColor = style.palette.background.uiColor
+        if !isPrivate {
+            Diagnostics.log(.navigation, "Feed in Reader on \(url?.host() ?? ""): \(feed.items.count) items")
+        }
         syncFromEngine()
         return true
     }
@@ -1633,9 +1786,24 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// lives in such a frame, and only its own frame can read its text tracks or hear the
     /// full-screen events.
     func pickFramedVideo() async -> (video: PageVideo, frame: WebKitFrameInfo)? {
+        await pickVideo(among: mediaFrames.values.filter { !$0.isMainFrame })
+    }
+
+    /// For a page's full-screen request on a wrapper around another site's player frame
+    /// (`FullScreenRequest.framePaths`): the main video of the frames at `paths` and of the frames
+    /// inside them, as each reported its path (`frameTargets`), a playing one first, else the
+    /// first in the order of `paths` (the largest frame first).
+    func pickFramedVideo(inside paths: [String]) async -> (video: PageVideo, frame: WebKitFrameInfo)? {
+        func rank(_ path: String) -> Int { paths.firstIndex { path == $0 || path.hasPrefix($0 + ".") } ?? paths.count }
+        let frames = frameTargets.filter { FullScreenRequest.frame($0.key, isIn: paths) }
+            .sorted { (rank($0.key), $0.key.count, $0.key) < (rank($1.key), $1.key.count, $1.key) }.map(\.value)
+        return await pickVideo(among: frames)
+    }
+
+    private func pickVideo(among frames: [WebKitFrameInfo]) async -> (video: PageVideo, frame: WebKitFrameInfo)? {
         guard let webView else { return nil }
         var found: (video: PageVideo, frame: WebKitFrameInfo)?
-        for frame in mediaFrames.values where !frame.isMainFrame {
+        for frame in frames {
             guard let json = await webView.evaluateVideo(PageScripts.pickVideo(x: nil, y: nil), in: frame),
                 !json.isEmpty, let video = try? JSONDecoder().decode(PageVideo.self, from: Data(json.utf8))
             else { continue }
@@ -1712,7 +1880,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     func send(_ command: PageMediaCommand, to item: PageMediaSession.Item) {
         guard let webView, let frame = mediaFrames[item.report.frame] else { return }
         lastMediaGesture = Date()
-        Task { _ = await webView.evaluateIsolated(command.script(id: item.report.id), in: frame) }
+        Task { _ = await webView.evaluateVideo(command.script(id: item.report.id), in: frame) }
     }
 
     /// The video on screen for Left and Right to skip (C19): in page full screen (`fullScreen`) the
@@ -1744,7 +1912,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         lastMediaGesture = Date()
         let script =
             "(function(){ return window.__wbMediaUndo ? window.__wbMediaUndo('\(command.undo.rawValue)') : '0'; })();"
-        Task { _ = await webView.evaluateIsolated(script, in: frame) }
+        Task { _ = await webView.evaluateVideo(script, in: frame) }
     }
 
     /// Siri or Control Center skipped or sought the page's media (C18): the media session handler
@@ -1763,7 +1931,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             return
         }
         Task { [weak self] in
-            guard await webView.evaluateIsolated(PageMediaCommand.seek(target).script(id: id), in: frame) == "1",
+            guard await webView.evaluateVideo(PageMediaCommand.seek(target).script(id: id), in: frame) == "1",
                 let self
             else { return }
             Diagnostics.log(.video, "Media command \(action): now at \(MediaSeek.clock(target))")
@@ -1795,8 +1963,8 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     private func syncFromEngine() {
         guard let webView else { return }
         // On the start page the engine keeps its old page underneath; ignore it until the user
-        // goes back to it.
-        guard url != nil else {
+        // goes back to it. A blank window has no other page.
+        guard url != nil || isBlankWindow else {
             resetProgress()
             if siteColor != nil { siteColor = nil }
             return
@@ -1814,6 +1982,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             let scheme = current.scheme?.lowercased(), scheme == "http" || scheme == "https"
         {
             url = current
+            isBlankWindow = false
         }
         if let pageTitle = webView.title, !pageTitle.isEmpty, pageTitle != title {
             // The history entry was written when the load finished; a title the page sets later
@@ -1838,6 +2007,13 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         guard let target = request.url else { return true }
         let byBrowser =
             destination == .mainFrame && addressRule.isBrowsers(target, kind: kind, isRedirect: isRedirect)
+        // Allowed Websites Only (C36): a page outside the profile's list never starts, whoever
+        // asked for it (a link, a redirect, a typed address, a search, the phone's Open). First,
+        // so no rule below opens it some other way. A new window's page is judged in its own tab.
+        if destination == .mainFrame, case .notAllowed = settings.navigationRules.admission(of: target) {
+            refuseNotAllowed(target)
+            return false
+        }
         // The start page covers the page, which stays under it for Back: a load the page starts
         // (a meta refresh, a redirect, the next item of a player) would take the start page away.
         // Refused; the page is where it was when the user goes back to it.
@@ -2086,7 +2262,9 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
                 "Certificate check failed on \(DiagnosticsLog.page(failed, isPrivate: isPrivate)): \(nsError.code)")
             typedInput = nil
             showPageAfterIntercept()
-            delegate?.tab(self, failedCertificateCheckOf: failed, problem: problem)
+            delegate?.tab(
+                self, failedCertificateCheckOf: failed, problem: problem,
+                certificate: CertificateSession.certificate(in: nsError))
             return
         }
         Diagnostics.log(
@@ -2135,6 +2313,38 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             var named = blocker
             named.myFiltersRule = rule
             self.failure = PageFailure(reason: .blocked, address: address, blocker: named)
+            self.delegate?.tabDidUpdate(self)
+        }
+    }
+
+    /// The hosts the video sites preset allows for this page (C26): its player's streams and the
+    /// frames they came from, its large frames (a player is usually one), and blocked stream files.
+    func videoHosts() async -> [String] {
+        guard let page = url else { return [] }
+        let script = """
+            JSON.stringify([...document.querySelectorAll('iframe')].filter((frame) => {
+              const box = frame.getBoundingClientRect();
+              return box.width * box.height >= innerWidth * innerHeight * 0.2;
+            }).map((frame) => frame.src).filter(Boolean))
+            """
+        let frames =
+            await evaluate(script).flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) }?
+            .compactMap(URL.init(string:)) ?? []
+        return VideoHostInference.hosts(
+            page: page, streams: streams.entries, frames: frames, blocked: thirdPartyBlocked.addresses)
+    }
+
+    /// The error screen for a page Allowed Websites Only kept out. After the decision, as a
+    /// refused redirect's cancellation reaches the tab first.
+    private func refuseNotAllowed(_ target: URL) {
+        Diagnostics.log(
+            .navigation, "Allowed Websites Only: refused \(DiagnosticsLog.page(target, isPrivate: isPrivate))")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.typedInput = nil
+            if self.url == nil { self.url = target }
+            self.pendingURL = nil
+            self.failure = PageFailure(reason: .notAllowed, address: target)
             self.delegate?.tabDidUpdate(self)
         }
     }
@@ -2276,6 +2486,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
 
     func webViewDidBlockLoad(_ webView: BrowserWebView, url: URL, list: String) {
         blockReports.record(url: url, list: list)
+        if list.hasPrefix(ThirdPartyRules.identifierPrefix) { thirdPartyBlocked.record(url) }
         blockedLoads.record(url: url.absoluteString, list: list)
         blockedCount = blockedLoads.count
     }
@@ -2302,6 +2513,17 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             "HTTP sign-in asked\(isPrivate ? "" : " by \(prompt.host)")\(prompt.isRetry ? " again" : "")")
         guard let delegate else { return answer.reply(nil) }
         delegate.tab(self, asksSignIn: prompt, answer: answer)
+    }
+
+    /// Visit This Website Anyway: only the certificate the user accepted for this host and port,
+    /// never in a private tab or under HTTPS-Only (`CertificateExceptions.allows`).
+    func webView(_ webView: BrowserWebView, acceptsServerTrust trust: SecTrust, host: String, port: Int) -> Bool {
+        guard !isPrivate, !CertificateSession.exceptions.isEmpty,
+            let place = CertificateExceptions.Place(scheme: "https", host: host, port: port == 0 ? nil : port),
+            let fingerprint = CertificateSession.fingerprint(of: trust)
+        else { return false }
+        return CertificateSession.exceptions.allows(
+            fingerprint, at: place, isPrivate: isPrivate, httpsOnly: settings.httpsOnly)
     }
 
     /// The page's process ended. The tab on screen reloads twice in a burst of endings, and at
@@ -2399,19 +2621,42 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// a thumbnail press is refused and the link opens. This Site > Pop-ups changes that for one
     /// site: Block refuses every window, Allow takes windows without a click too, in tabs that
     /// stay in the background, so they load only when shown and a page that opens itself again
-    /// cannot multiply.
-    func webView(_ webView: BrowserWebView, requestsNewTabWith url: URL) {
-        switch popupGuard.window(to: url, at: Date(), site: popupChoice) {
+    /// cannot multiply. What the rules let through opens as `PageWindow.opening` says: a
+    /// `window.open` or a form after a click gets a real window, which has `window.opener` (a
+    /// form's as its `rel` says) and gets a form's POST with its body.
+    func webView(
+        _ webView: BrowserWebView, requestsWindowWith url: URL?, source: PageWindow.Source,
+        configuration: WebKitWebViewConfiguration
+    ) -> BrowserWebView? {
+        let scripted = source == .script
+        switch popupGuard.window(to: PageWindow.ruleAddress(url), at: Date(), site: popupChoice) {
         case .refuse(let notice, let openLink):
             if notice { delegate?.tabDidBlockPopup(self) }
             if let openLink { openClickedLink(openLink) }
         case .open(let inBackground):
-            if settings.openPopupsInNewTab {
-                delegate?.tab(self, requestsNewTabWith: url, inBackground: inBackground)
-            } else {
-                load(url)
+            switch PageWindow.opening(
+                url, source: source, inBackground: inBackground, inNewTab: settings.openPopupsInNewTab)
+            {
+            case .window:
+                if let window = delegate?.tab(self, opensWindowWith: configuration, url: url) { return window }
+                // No view could be made: a web address in a tab of its own, as before 2026-12-17.
+                guard let url, !PageWindow.isBlank(url) else { return nil }
+                delegate?.tab(self, requestsNewTabWith: url, inBackground: false, scripted: scripted)
+            case .tab(let address, let inBackground):
+                delegate?.tab(self, requestsNewTabWith: address, inBackground: inBackground, scripted: scripted)
+            case .sameTab(let address):
+                load(address)
+            case .nothing:
+                break
             }
         }
+        return nil
+    }
+
+    /// The window's page called `window.close()` (`PageWindow.close` decides).
+    func webViewDidClose(_ webView: BrowserWebView) {
+        guard webView === self.webView else { return }
+        delegate?.tabClosesWindow(self)
     }
 
     /// The page cancelled the clicked link's own navigation and asked for a window elsewhere,
@@ -2499,7 +2744,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
                 },
                 lastGesture: lastMediaGesture, now: Date())
             {
-                Task { _ = await webView.evaluateIsolated(PageMediaCommand.pause.script(id: report.id), in: frame) }
+                Task { _ = await webView.evaluateVideo(PageMediaCommand.pause.script(id: report.id), in: frame) }
                 Diagnostics.log(
                     .video,
                     "Paused media that started by itself on \(DiagnosticsLog.page(webView.url, isPrivate: isPrivate))")
@@ -2553,6 +2798,7 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
         popupGuard.committed()
         stoppedRedirect = nil
         blockReports.reset()
+        thirdPartyBlocked = ThirdPartyBlockedLoads()
         // Reflow zoom goes on before the new document's first layout, so a page of a zoomed site
         // never lays out at the old site's width first (CSS zoom waits for the load as before).
         // Reader belonged to the old document.
@@ -2603,15 +2849,34 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             videoStarted(started, in: webView, frame: frame)
             return
         }
+        // Only a video the native player shows posts these (the bridge's `native` set).
+        if let video = LateSubtitles.video(message: json) {
+            delegate?.tab(self, hasLateSubtitlesFor: video)
+            return
+        }
         // The page on screen's choice: its video asks, not a site it started loading.
         let player = settings.fullScreenPlayer(for: committedPage, isPrivate: isPrivate)
         guard player.opensNativePlayer(for: .of(message: json)) else {
             Diagnostics.log(.video, "Page full screen left to the site's player")
             return
         }
-        guard NativePlayback.acceptsPageRequest(at: Date(), lastClick: lastPageClick),
-            let video = try? JSONDecoder().decode(PageVideo.self, from: Data(json.utf8))
-        else { return }
+        guard NativePlayback.acceptsPageRequest(at: Date(), lastClick: lastPageClick) else { return }
+        // A wrapper around another site's player frame went full screen: its video is one of
+        // those frames', asked in each as Play Video asks (`pickFramedVideo`). TV Bro's e0a6bcc
+        // has the same case (docs/SOURCES.md).
+        if let paths = FullScreenRequest.framePaths(message: json) {
+            lastPageClick = nil
+            Task {
+                guard let found = await pickFramedVideo(inside: paths) else {
+                    Diagnostics.log(.video, "Page full screen on a frame's wrapper: no frame inside has a video")
+                    return
+                }
+                Diagnostics.log(.video, "Page full screen on a frame's wrapper: took the video of a frame inside")
+                delegate?.tab(self, requestsNativePlaybackOf: found.video, in: found.frame, trigger: .pageFullScreen)
+            }
+            return
+        }
+        guard let video = try? JSONDecoder().decode(PageVideo.self, from: Data(json.utf8)) else { return }
         lastPageClick = nil
         delegate?.tab(self, requestsNativePlaybackOf: video, in: frame, trigger: .pageFullScreen)
     }
@@ -2622,7 +2887,8 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
     /// or a short clip holds the click's window open in its frame for the film after it
     /// (`PrerollHold`). The click is used up only once the video has a source the player can
     /// open, so a `blob:` player's `play` can wait for its `playing`, by when the stream it loaded
-    /// may have been captured. A video the player cannot open stays in the page without a word.
+    /// may have been captured. A video the player cannot open stays in the page, with one line
+    /// saying why when the page is full screen (`VideoReason`, C22).
     private func videoStarted(_ started: StartedVideo, in webView: BrowserWebView, frame: WebKitFrameInfo) {
         let choice = settings.videoStart(for: committedPage, isPrivate: isPrivate)
         let now = Date()
@@ -2636,6 +2902,9 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             // The setting and the page's own starts are every play on every page: not logged.
             if skip != .setting, skip != .noClick {
                 Diagnostics.log(.video, "A video that started stays in the page: \(skip.rawValue)")
+            }
+            if webView.fullscreenState != 0, let reason = VideoReason.staying(skip) {
+                delegate?.tab(self, showsNotice: reason.text)
             }
             if skip == .waiting, let click = lastPageClick {
                 awaitedStart = AwaitedStart(frame: key, id: started.id, click: click)
@@ -2656,8 +2925,16 @@ final class BrowserTab: NSObject, Identifiable, BrowserWebViewDelegate {
             else { return }
             // Another start (`play`, then `playing`) or a request opened the player meanwhile.
             guard serial == nativeOpenSerial, held || (click != nil && lastPageClick == click) else { return }
-            guard NativeOnPlay.opens(StreamCapture.source(for: video, captured: streams.preferred)) else {
-                Diagnostics.log(.video, "A video that started stays in the page: no source the player can open")
+            let source = StreamCapture.source(for: video, captured: streams.preferred)
+            guard NativeOnPlay.opens(source) else {
+                Diagnostics.log(
+                    .video,
+                    "A video that started stays in the page: no source the player can open. "
+                        + DiagnosticsLog.streams(streams, isPrivate: isPrivate))
+                // In the page's full screen the viewer sees the site's player and is told why.
+                if webView.fullscreenState != 0, let reason = VideoReason.staying(source, video: video) {
+                    delegate?.tab(self, showsNotice: reason.text)
+                }
                 return
             }
             forgetPageClick()

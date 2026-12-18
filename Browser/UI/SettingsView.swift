@@ -40,6 +40,8 @@ struct SettingsView: View {
     @State private var choiceStepper = ChoiceStepper()
     /// Settings > Profiles > Recently Deleted: a profile with a PIN waiting for it before Restore.
     @State private var restoringWithPIN: DeletedProfile?
+    /// Allowed Websites' pad or list page, pushed over Privacy (`AllowedSitesSection`).
+    @State private var allowedSitesStep: AllowedSitesStep?
     /// Bytes in the diagnostics log; nil until measured.
     @State private var logBytes: Int?
     /// Website Language and App Language: the TV's, read at launch (`LanguageSettings`).
@@ -247,6 +249,9 @@ struct SettingsView: View {
                             if right { RestoreStatus.restore(entry) }
                         }
                     }
+                    .navigationDestination(item: $allowedSitesStep) { step in
+                        AllowedSitesDestination(settings: settings, step: $allowedSitesStep, current: step)
+                    }
             }
             .task { logBytes = await Diagnostics.size() }
         }
@@ -274,7 +279,12 @@ struct SettingsView: View {
         case .profiles: Profiles.shared.list.profiles.count.formatted()
         case .phoneRemote: settings.phoneRemote ? String(localized: "On") : String(localized: "Off")
         case .iCloud:
-            ICloudService.shared.isOn ? String(localized: "On") : String(localized: "Off")
+            switch ICloudRowValue(isOn: ICloudService.shared.isOn, availability: ICloudService.shared.availability) {
+            case .on: String(localized: "On")
+            case .off: String(localized: "Off")
+            case .notSignedIn: String(localized: "Not Signed In", comment: "Settings: the iCloud row with no account")
+            case .unavailable: String(localized: "Unavailable")
+            }
         case .about:
             UpdateChecker.shared.available == nil ? Self.shortVersion : String(localized: "Update Available")
         default: nil
@@ -300,7 +310,56 @@ struct SettingsView: View {
 
     // MARK: Pages
 
+    /// Blocking and the site rules first, where a new user looks for them: Ad Blocking was row 17
+    /// of 21, under the languages and the video rows (first-time walkthrough, 2026-12-16).
     @ViewBuilder private var generalPage: some View {
+        Section {
+            NavigationLink {
+                AdBlockingView(settings: settings, library: BlocklistLibrary.shared)
+            } label: {
+                HStack {
+                    Text("Ad Blocking")
+                    Spacer()
+                    Text(adBlockingValue).foregroundStyle(Theme.color(.secondary))
+                }
+            }
+            .accessibilityIdentifier("settings.adBlocking")
+            ChoiceRow(
+                "Answer Cookie Banners", selection: $settings.cookieBanners,
+                choices: CookieBannerMode.allCases.map { ($0.localizedName, $0) }, about: About.cookieBanners
+            )
+            .accessibilityIdentifier("settings.cookieBanners")
+            NavigationLink {
+                WebsiteSettingsView()
+            } label: {
+                HStack {
+                    Text("Website Settings")
+                    Spacer()
+                    Text(websiteSettingsValue).foregroundStyle(Theme.color(.secondary))
+                }
+            }
+            .accessibilityIdentifier("settings.websiteSettings")
+            NavigationLink {
+                UserscriptsView(library: UserscriptLibrary.shared)
+            } label: {
+                HStack {
+                    Text("Userscripts")
+                    Spacer()
+                    Text(userscriptsValue).foregroundStyle(Theme.color(.secondary))
+                }
+            }
+            .accessibilityIdentifier("settings.userscripts")
+            NavigationLink {
+                ExtensionsView(library: ExtensionLibrary.shared)
+            } label: {
+                HStack {
+                    Text("Extensions")
+                    Spacer()
+                    Text(extensionsValue).foregroundStyle(Theme.color(.secondary))
+                }
+            }
+            .accessibilityIdentifier("settings.extensions")
+        }
         languageSection
         Section {
             ChoiceRow(
@@ -368,53 +427,6 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.clickThroughLayers")
             SettingToggle("Block Automatic Redirects", isOn: $settings.blockRedirects, about: About.blockRedirects)
                 .accessibilityIdentifier("settings.blockRedirects")
-        }
-        Section {
-            NavigationLink {
-                AdBlockingView(settings: settings, library: BlocklistLibrary.shared)
-            } label: {
-                HStack {
-                    Text("Ad Blocking")
-                    Spacer()
-                    Text(adBlockingValue).foregroundStyle(Theme.color(.secondary))
-                }
-            }
-            .accessibilityIdentifier("settings.adBlocking")
-            ChoiceRow(
-                "Answer Cookie Banners", selection: $settings.cookieBanners,
-                choices: CookieBannerMode.allCases.map { ($0.localizedName, $0) }, about: About.cookieBanners
-            )
-            .accessibilityIdentifier("settings.cookieBanners")
-            NavigationLink {
-                WebsiteSettingsView()
-            } label: {
-                HStack {
-                    Text("Website Settings")
-                    Spacer()
-                    Text(websiteSettingsValue).foregroundStyle(Theme.color(.secondary))
-                }
-            }
-            .accessibilityIdentifier("settings.websiteSettings")
-            NavigationLink {
-                UserscriptsView(library: UserscriptLibrary.shared)
-            } label: {
-                HStack {
-                    Text("Userscripts")
-                    Spacer()
-                    Text(userscriptsValue).foregroundStyle(Theme.color(.secondary))
-                }
-            }
-            .accessibilityIdentifier("settings.userscripts")
-            NavigationLink {
-                ExtensionsView(library: ExtensionLibrary.shared)
-            } label: {
-                HStack {
-                    Text("Extensions")
-                    Spacer()
-                    Text(extensionsValue).foregroundStyle(Theme.color(.secondary))
-                }
-            }
-            .accessibilityIdentifier("settings.extensions")
         }
     }
 
@@ -631,9 +643,11 @@ struct SettingsView: View {
 
     @ViewBuilder private var tabsPage: some View {
         Section {
+            // A favourite marked Open as App is a choice too (C32), by its tile's name.
             ChoiceRow(
                 "On Launch", selection: $settings.onLaunch,
-                choices: OnLaunch.allCases.map { ($0.localizedName, $0) }
+                choices: OnLaunch.choices(apps: LibraryStore.shared.apps.map(\.id)).map { ($0.localizedName, $0) },
+                about: "A favorite set to Open as App can open at launch, in front of the last session's tabs."
             )
             .accessibilityIdentifier("settings.onLaunch")
             ChoiceRow(
@@ -646,6 +660,12 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var siriRemotePage: some View {
+        // The guide first, where the first launch's guide says it is (C58): as the last row, below
+        // ten switches, both new-user walkthroughs missed it.
+        Section {
+            Button("Remote Controls Guide", action: onShowControls)
+                .accessibilityIdentifier("settings.controlsGuide")
+        }
         Section {
             ChoiceRow("Pointer Speed", selection: $settings.cursorSpeed, choices: Self.speeds)
                 .accessibilityIdentifier("settings.cursorSpeed")
@@ -660,7 +680,7 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.arrowButtons")
             ChoiceRow(
                 "Pointer Mode", selection: $settings.pointerMode,
-                choices: PointerMode.allCases.map { ($0.localizedName, $0) },
+                choices: PointerMode.profileChoices.map { ($0.localizedName, $0) },
                 about:
                     "Smart Focus moves a highlight between links, buttons and fields; Pointer moves a pointer with your thumb, and Click Only with the arrows. Hold Select on a page to switch it to the pointer and back."
             )
@@ -675,6 +695,12 @@ struct SettingsView: View {
                 about: "When the pointer stops near a link or button, it moves onto it."
             )
             .accessibilityIdentifier("settings.snapToLinks")
+            SettingToggle(
+                "Hide Pointer When Idle", isOn: $settings.hideIdlePointer,
+                about:
+                    "The pointer fades after 5 seconds without a move. A move brings it back; so does the next press of Select, which then clicks nothing."
+            )
+            .accessibilityIdentifier("settings.hideIdlePointer")
             SettingToggle(
                 "Tap to Click", isOn: $settings.tapToClick,
                 about:
@@ -705,10 +731,6 @@ struct SettingsView: View {
                     "Where Smart Focus finds nothing to move to, it reads the text in the page's canvases, pictures and players, so buttons drawn there can be highlighted. The text is read on the Apple TV and nothing is kept. The first move on such a page takes about a second."
             )
             .accessibilityIdentifier("settings.pictureText")
-        }
-        Section {
-            Button("Remote Controls Guide", action: onShowControls)
-                .accessibilityIdentifier("settings.controlsGuide")
         }
     }
 
@@ -765,13 +787,17 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings.pairedPhone")
             }
-            // Destructive, so red, and it asks first (DESIGN.md, Panels and Settings).
-            Button(role: .destructive) {
-                confirmForgetPhones = true
-            } label: {
-                DestructiveLabel("Forget All Phones", systemImage: "iphone.slash")
+            // Destructive, so red, and it asks first (DESIGN.md, Panels and Settings). Only while
+            // a phone is paired: a new user met it red with nothing to forget
+            // (docs/bugs/2026-12-17-forget-all-phones-with-none-paired.md).
+            if !PhoneRemote.shared.pairedPhones.isEmpty {
+                Button(role: .destructive) {
+                    confirmForgetPhones = true
+                } label: {
+                    DestructiveLabel("Forget All Phones", systemImage: "iphone.slash")
+                }
+                .accessibilityIdentifier("settings.forgetPairedPhones.destructive")
             }
-            .accessibilityIdentifier("settings.forgetPairedPhones.destructive")
         } header: {
             FormNote {
                 Text("Paired Phones")
@@ -780,6 +806,9 @@ struct SettingsView: View {
             FormNote {
                 if let phoneStatus {
                     Text(phoneStatus).foregroundStyle(Theme.color(.positive))
+                } else if PhoneRemote.shared.pairedPhones.isEmpty {
+                    Text("No phone is paired yet.")
+                        .accessibilityIdentifier("settings.noPairedPhones")
                 }
             }
         }
@@ -868,6 +897,7 @@ struct SettingsView: View {
                 }
             }
         }
+        AllowedSitesSection(settings: settings, step: $allowedSitesStep)
         Section {
             Button(role: .destructive) {
                 confirmClearAll = true
@@ -932,6 +962,14 @@ struct SettingsView: View {
         } header: {
             FormNote {
                 Text("Native Player")
+            }
+        }
+        Section {
+            SettingToggle("Show Remote Presses", isOn: $settings.showRemotePresses, about: About.showRemotePresses)
+                .accessibilityIdentifier("settings.showRemotePresses")
+        } header: {
+            FormNote {
+                Text("Screen Recordings")
             }
         }
         BlockingInternals(settings: settings, library: BlocklistLibrary.shared)
@@ -1243,6 +1281,8 @@ enum About {
     static let boldText: LocalizedStringKey = "Thickens thin text and darkens faint text."
     static let hideStickyBars: LocalizedStringKey =
         "Headers scroll away and bars along the bottom hide. Dialogs and players stay."
+    static let showRemotePresses: LocalizedStringKey =
+        "A Siri Remote drawn in the corner lights up each button you press, for screen recordings. TV, Siri and volume stay dark: the Apple TV keeps those presses."
     static let checkVideoStreams: LocalizedStringKey =
         "The Native Player loads each video through the browser, so a video's playlist can name only web addresses. Turn it off if a site's video stops playing."
     static let fullScreenLikeIPhone: LocalizedStringKey =
@@ -1259,6 +1299,8 @@ enum About {
         "Reject presses a banner's reject button and leaves a notice that offers no choice on screen. Reject or Dismiss also presses its OK or close button, which some sites take as consent."
     static let blockRedirects: LocalizedStringKey =
         "A site can no longer send you to another site by itself, with a timer or a script. What you click still opens, and sign-in pages still send you back. The page menu offers a stopped redirect."
+    static let blockUnsafeSites: LocalizedStringKey =
+        "Turns the malware and phishing lists below on or off together. Only the lists are downloaded; no address you open is sent anywhere."
 }
 
 /// The list a choice row opens; This Site's Request As button opens it too.
@@ -1322,78 +1364,121 @@ struct ControlsGuideView: View {
     /// held Play/Pause's text is built from `ControlsGuide`, so it follows `HeldSelect`,
     /// `ToolbarMachine` and `PlayPauseHold` (docs/bugs/2026-11-12-remote-controls-guide-out-of-date.md).
     private var rows: [(symbol: String, name: String, text: String)] {
-        ControlsGuide.Row.allCases.map { row in
-            switch row {
-            case .swipe:
-                (
-                    "hand.draw.fill",
-                    String(localized: "Swipe or Arrows", comment: "Remote Controls Guide: an input"),
-                    String(
-                        localized:
-                            "Move the highlight to the next link, button or field that way; where there is none, scroll the page. With the pointer, a swipe moves it and an edge scrolls.",
-                        comment: "Remote Controls Guide: what a swipe or a click on the clickpad's edge does")
+        ControlsGuide.Row.allCases.map { Self.entry($0) }
+    }
+
+    /// A row's symbol, name and text. `brief`: the first launch's shorter words for its four rows
+    /// (`FirstLaunchGuideView`), each a line or two. `FirstLaunchGuideTests` holds them to
+    /// `ToolbarMachine`, `LinkActions`, `PlayPauseHold` and `BackPress`.
+    static func entry(_ row: ControlsGuide.Row, brief: Bool = false) -> (symbol: String, name: String, text: String) {
+        let full = fullEntry(row)
+        guard brief else { return full }
+        switch row {
+        case .playPause:
+            return (
+                full.symbol, full.name,
+                String(
+                    localized: "The toolbar; again, the sidebar with your tabs and Settings; again, the page.",
+                    comment: "The first launch's guide to the remote: the Play/Pause cycle, press by press")
+            )
+        case .holdPlayPause:
+            return (
+                full.symbol, full.name,
+                String(
+                    localized: "Play the video full screen. While something plays, show the toolbar.",
+                    comment: "The first launch's guide to the remote: what a held Play/Pause does")
+            )
+        case .holdSelect:
+            return (
+                full.symbol, full.name,
+                String(
+                    localized: "On a link, its choices: open it in a new tab, bookmark it and more.",
+                    comment: "The first launch's guide to the remote: what a held Select does on a link")
+            )
+        case .back:
+            return (
+                full.symbol, full.name,
+                String(
+                    localized:
+                        "Go back a page. On a tab's first page, the toolbar comes up; Back again leaves the app.",
+                    comment: "The first launch's guide to the remote: what Back does")
+            )
+        default:
+            return full
+        }
+    }
+
+    private static func fullEntry(_ row: ControlsGuide.Row) -> (symbol: String, name: String, text: String) {
+        switch row {
+        case .swipe:
+            (
+                "hand.draw.fill",
+                String(localized: "Swipe or Arrows", comment: "Remote Controls Guide: an input"),
+                String(
+                    localized:
+                        "Move the highlight to the next link, button or field that way; where there is none, scroll the page. With the pointer, a swipe moves it and an edge scrolls.",
+                    comment: "Remote Controls Guide: what a swipe or a click on the clickpad's edge does")
+            )
+        case .click:
+            (
+                "hand.tap.fill",
+                String(
+                    localized: "controlsGuide.select", defaultValue: "Select",
+                    comment: "Remote Controls Guide: an input, the Siri Remote's Select (the clickpad's press)"),
+                String(
+                    localized: "Click the highlighted link, button or text field, or the one under the pointer.",
+                    comment: "Remote Controls Guide: what a click does")
+            )
+        case .holdSelect:
+            (
+                "hand.point.up.left.fill",
+                String(
+                    localized: "controlsGuide.holdSelect", defaultValue: "Hold Select",
+                    comment: "Remote Controls Guide: an input, Select held"),
+                String(
+                    localized:
+                        "On a link, its choices: open it in a new tab, bookmark it, send it to a phone. Elsewhere, switch this page between \(Self.holdModes). With the pointer on a slider, map or canvas, drag it. On the toolbar's Back or Forward, Tab History; on New Tab, All Tabs or a tab, more choices.",
+                    comment:
+                        "Remote Controls Guide: what a held click does; the argument names the two modes, such as “Smart Focus and Pointer”. On a link it opens the link menu"
                 )
-            case .click:
-                (
-                    "hand.tap.fill",
-                    String(
-                        localized: "controlsGuide.select", defaultValue: "Select",
-                        comment: "Remote Controls Guide: an input, the Siri Remote's Select (the clickpad's press)"),
-                    String(
-                        localized: "Click the highlighted link, button or text field, or the one under the pointer.",
-                        comment: "Remote Controls Guide: what a click does")
-                )
-            case .holdSelect:
-                (
-                    "hand.point.up.left.fill",
-                    String(
-                        localized: "controlsGuide.holdSelect", defaultValue: "Hold Select",
-                        comment: "Remote Controls Guide: an input, Select held"),
-                    String(
-                        localized:
-                            "On a link, its choices: open it in a new tab, bookmark it, send it to a phone. Elsewhere, switch this page between \(Self.holdModes). With the pointer on a slider, map or canvas, drag it. On the toolbar's Back or Forward, Tab History; on New Tab, All Tabs or a tab, more choices.",
-                        comment:
-                            "Remote Controls Guide: what a held click does; the argument names the two modes, such as “Smart Focus and Pointer”. On a link it opens the link menu"
-                    )
-                )
-            case .playPause:
-                (
-                    "playpause.fill", String(localized: "Play / Pause", comment: "Remote Controls Guide: an input"),
-                    ControlsGuide.playPauseCycle.map(Self.playPauseStep).joined(separator: " ")
-                )
-            case .holdPlayPause:
-                (
-                    "play.rectangle.fill",
-                    String(localized: "Hold Play / Pause", comment: "Remote Controls Guide: an input"),
-                    ControlsGuide.holdPlayPause.map(Self.holdPlayPause).joined(separator: " ")
-                )
-            case .back:
-                (
-                    "arrow.uturn.backward",
-                    String(localized: "Back", comment: "Remote Controls Guide: an input"),
-                    String(
-                        localized:
-                            "Close the sidebar, then the toolbar, else go back a page. On a tab's first page: the tab that opened it, or the toolbar; again, leave the app.",
-                        comment: "Remote Controls Guide: what Back does")
-                )
-            case .upAtTop:
-                (
-                    "arrow.up.to.line",
-                    String(localized: "Up at the Top", comment: "Remote Controls Guide: an input"),
-                    String(
-                        localized: "Swipe or click up once the page is at its top to show the toolbar.",
-                        comment: "Remote Controls Guide: what Up does at the top of a page")
-                )
-            case .leftAtEdge:
-                (
-                    "sidebar.left",
-                    String(localized: "Left at the Edge", comment: "Remote Controls Guide: an input"),
-                    String(
-                        localized:
-                            "Swipe or click left once nothing lies further left to open the sidebar with your tabs.",
-                        comment: "Remote Controls Guide: what Left does at the leading edge of a page")
-                )
-            }
+            )
+        case .playPause:
+            (
+                "playpause.fill", String(localized: "Play / Pause", comment: "Remote Controls Guide: an input"),
+                ControlsGuide.playPauseCycle.map(Self.playPauseStep).joined(separator: " ")
+            )
+        case .holdPlayPause:
+            (
+                "play.rectangle.fill",
+                String(localized: "Hold Play / Pause", comment: "Remote Controls Guide: an input"),
+                ControlsGuide.holdPlayPause.map(Self.holdPlayPause).joined(separator: " ")
+            )
+        case .back:
+            (
+                "arrow.uturn.backward",
+                String(localized: "Back", comment: "Remote Controls Guide: an input"),
+                String(
+                    localized:
+                        "Close the sidebar, then the toolbar, else go back a page. On a tab's first page: the tab that opened it, or the toolbar; again, leave the app.",
+                    comment: "Remote Controls Guide: what Back does")
+            )
+        case .upAtTop:
+            (
+                "arrow.up.to.line",
+                String(localized: "Up at the Top", comment: "Remote Controls Guide: an input"),
+                String(
+                    localized: "Swipe or click up once the page is at its top to show the toolbar.",
+                    comment: "Remote Controls Guide: what Up does at the top of a page")
+            )
+        case .leftAtEdge:
+            (
+                "sidebar.left",
+                String(localized: "Left at the Edge", comment: "Remote Controls Guide: an input"),
+                String(
+                    localized:
+                        "Swipe or click left once nothing lies further left to open the sidebar with your tabs.",
+                    comment: "Remote Controls Guide: what Left does at the leading edge of a page")
+            )
         }
     }
 
@@ -1439,21 +1524,7 @@ struct ControlsGuideView: View {
             // rows instead of being pushed to the bottom edge, where its focus lift crossed it.
             VStack(alignment: .leading, spacing: CGFloat(SpacingToken.md.value)) {
                 ForEach(rows.indices, id: \.self) { index in
-                    let row = rows[index]
-                    HStack(alignment: .firstTextBaseline, spacing: 36) {
-                        Image(systemName: row.symbol)
-                            .font(.title3)
-                            // The accent marks on and current only (DESIGN.md); these are labels.
-                            .foregroundStyle(Theme.color(.secondary))
-                            .frame(width: 80)
-                            .accessibilityHidden(true)
-                        // A name wraps, never cut with an ellipsis (DESIGN.md).
-                        Text(verbatim: row.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-                            .frame(width: 340, alignment: .leading)
-                        Text(verbatim: row.text).font(.callout).foregroundStyle(Theme.color(.secondary))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityElement(children: .combine)
+                    ControlsGuideRow(entry: rows[index])
                 }
                 HStack {
                     Spacer()
@@ -1469,12 +1540,91 @@ struct ControlsGuideView: View {
     }
 }
 
+/// One row of a guide to the remote: the input's symbol, its name and what it does.
+private struct ControlsGuideRow: View {
+    let entry: (symbol: String, name: String, text: String)
+    /// The text under the name, not beside it: the first launch's guide sits in a list panel's
+    /// 780 pt column, where three columns took twice the height and pushed OK off the screen.
+    var stacked = false
+
+    var body: some View {
+        // Stacked, the symbol column is narrower, so Russian and German lines wrap less.
+        HStack(alignment: .firstTextBaseline, spacing: stacked ? 24 : 36) {
+            Image(systemName: entry.symbol)
+                .font(.title3)
+                // The accent marks on and current only (DESIGN.md); these are labels.
+                .foregroundStyle(Theme.color(.secondary))
+                .frame(width: stacked ? 60 : 80)
+                .accessibilityHidden(true)
+            if stacked {
+                VStack(alignment: .leading, spacing: CGFloat(SpacingToken.xs.value)) {
+                    Text(verbatim: entry.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    text
+                }
+            } else {
+                // A name wraps, never cut with an ellipsis (DESIGN.md).
+                Text(verbatim: entry.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 340, alignment: .leading)
+                text
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var text: some View {
+        Text(verbatim: entry.text).font(.callout).foregroundStyle(Theme.color(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The first launch's guide to the remote (C58; DESIGN.md, Teaching): once per install, over the
+/// start page, the four inputs a new user could not find (`ControlsGuide.firstLaunchRows`), drawn
+/// as Settings > Siri Remote draws its page, with the remote's symbol on the leading half. OK is
+/// focused, so one Select closes it; Back closes it too; Play/Pause closes it and takes its usual
+/// step, as if the guide were not there. The last line says where the full guide is.
+struct FirstLaunchGuideView: View {
+    let dismiss: () -> Void
+    let onPlayPause: () -> Void
+
+    var body: some View {
+        ZStack {
+            PanelBackground()
+            ListPanelLayout(title: Text("Siri Remote"), picture: .symbol("appletvremote.gen4.fill")) {
+                VStack(alignment: .leading, spacing: CGFloat(SpacingToken.md.value)) {
+                    ForEach(ControlsGuide.firstLaunchRows, id: \.self) { row in
+                        ControlsGuideRow(entry: ControlsGuideView.entry(row, brief: true), stacked: true)
+                    }
+                    Text(
+                        "Every control is in Settings > Siri Remote > Remote Controls Guide.",
+                        comment: "The first launch's guide to the remote: where the full guide is"
+                    )
+                    .font(.callout)
+                    .foregroundStyle(Theme.color(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, CGFloat(SpacingToken.sm.value))
+                    Button(String(localized: "OK"), action: dismiss)
+                        .font(.callout)
+                        .accessibilityIdentifier("remoteGuide.ok")
+                        .padding(.top, CGFloat(SpacingToken.lg.value))
+                }
+                // No Form's 35 pt top inset here (`ListPanelLayout`): in Russian, the longest
+                // language, OK needs that room at the bottom of the screen.
+            }
+        }
+        .onExitCommand(perform: dismiss)
+        .onPlayPauseCommand(perform: onPlayPause)
+    }
+}
+
 // MARK: - Data cleaning
 
 /// Clear Cookies & Website Data. Private tabs need nothing here: their store lives in memory
 /// and goes when the last private tab closes.
 enum DataCleaner {
     static func clearWebsiteData() async {
+        // Visit This Website Anyway's exceptions: a cleared browser trusts no certificate it
+        // was told to (Clear History & Website Data runs this too).
+        CertificateSession.end()
         // The Keychain copy of the cookies goes first, so no backup can bring them back.
         CookieVault.deleteBackup()
         // Pages: cookies, caches, local storage, IndexedDB and service workers in WebKit's

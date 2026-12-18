@@ -44,6 +44,10 @@ HLS_ENCRYPTED = os.path.join(ASSETS, "hls-encrypted")
 # The test video as two HLS streams, its picture alone and its sound alone (make_hls_split), for a
 # master with separate audio playlists (/playlist-schemes?kind=named-txt).
 HLS_SPLIT = os.path.join(ASSETS, "hls-split")
+# The film site's source B as a test stream, an hour long, with an I-frame playlist of byte ranges
+# (make_iframe_seek, /iframe-seek; docs/bugs/2026-12-05-film-source-stalls-after-seek.md).
+IFRAME_SEEK = os.path.join(ASSETS, "iframe-seek")
+IFRAME_SEEK_SECONDS = 3600
 # /playlist-schemes?kind=named-<name>: the master's own name under each, and how the playlists it
 # lists are named (a function of the base name).
 NAMED_PLAYLISTS = {
@@ -102,6 +106,10 @@ def index(handler, query):
         f'<li><a href="{path}">{html.escape(title)}</a></li>'
         for path, title in [
             ("/video", "Video: MP4 with a WebVTT track"),
+            ("/wrapped-player?decoy=1", "A page that asks full screen for its wrapper around another site's player frame (?anyclick=1, ?nested=1)"),
+            ("/late-subtitles", "A player whose subtitles come 1 s after its video starts (?kind=fetch|track|begin|both)"),
+            ("/fetched-subtitles", "A player that fetches its subtitle file by script and draws it itself (?via=xhr, ?file=vtt|srt, ?track=1, ?framed=1)"),
+            ("/player-captions", "Stand-ins of JW Player, video.js and PlayerJS that keep their subtitle list to themselves (?player=jw|videojs|playerjs, ?framed=1)"),
             ("/iphone-subtitles", "A player that adds its <track> only on an iPhone (touch, both fullscreenEnabled flags false, webkitEnterFullscreen) and draws the subtitles itself anywhere else (Full Screen Like an iPhone)"),
             ("/wk-fullscreen","WebKit's own video full screen probe (-WBWebKitFullscreen): a button that calls webkitEnterFullscreen, each media event and the video's text tracks to /test-state \"wk-fullscreen\" (?src=hls: HLS with a subtitle rendition; &webkit-subs=refuse: its subtitles refused to WebKit's own player)"),
             ("/watchdog", "A playing video whose script restarts it whenever it pauses (the native player must keep it paused)"),
@@ -110,6 +118,10 @@ def index(handler, query):
             ("/hostile-range", "The three-minute film from a server that answers byte ranges badly (?mode=cap: at most 64 KB per answer, whatever was asked; ignore: the whole file with 200 to any Range; token&uses=N: N requests, then 404; redirect&ttl=N: a redirector to a target signed for N s; drop: closes halfway through each range; nobytes: closes the first answer to each range after its headers; star: no total in Content-Range; gzip: the whole file gzipped when offered; swap: the second half from another file; slow: 64 KB a second; token&gone=1: 410; start=N starts the page at N s)"),
             ("/faults", "Streams that fail as the player's recovery ladder must handle (?mode=hang, outage&for=N, expire, expire-all, playlist-503-once, key-503-once, live&window=N, drm, eme, codec)"),
             ("/mirrors", "A stream whose segments alternate between two hosts holding the same files, one of which refuses (?bad=429, 404, later: refuses only after it served a segment; single: every segment on the refusing host; 429-once, 503-once: one host that refuses one segment for 2 s; start=N starts the page at N s)"),
+            ("/keys", "Logs every key it gets, with isTrusted, and counts clicks on a big button in the middle (Hide Pointer When Idle, Pointer Mode Keyboard; ?focus=button|field, ?prevent=1, ?frame=1)"),
+            ("/small-targets", "Eleven small buttons in a row across the middle of the screen, 14 points wide and 27 apart, that report which one a click hit (the Magnifier)"),
+            ("/video-end", "A 6-second video for the native player's end of playback (the player closes, the page sees ended)"),
+            ("/iframe-seek", "An hour-long stream with an AUDIO playlist, two renditions and an I-frame playlist of byte ranges (long seeks in the native player)"),
             ("/playlist-schemes", "Playlists that name file:, data: and http-from-https addresses (?kind=files, subtitles, disguised, data-key, redirect-file, mixed over HTTPS; controls: stream-subtitles, live, mp4; player-only for Play Without Checking)"),
             ("/click-catcher", "An invisible layer over the page that catches the first click (?kind=dim, dialog, banner, player)"),
             ("/visibility", "Reports visibilitychange, pagehide, blur and the video's state (what a page is told under the player, the menu, another tab)"),
@@ -126,12 +138,13 @@ def index(handler, query):
             ("/session-storage", "Counts visits in sessionStorage and moves on to /find (tab history after a relaunch)"),
             ("/page-fullscreen", "A box without a video that goes full screen, with a button to click inside it"),
             ("/multi-video", "Several videos: a large paused one, a muted looping preview, a smaller one with a control bar"),
-            ("/lazy-video?kind=overlay", "A video that gets its source only from its play overlay (?kind=preload: on play)"),
+            ("/lazy-video?kind=overlay", "A video that gets its source only from its play overlay (?kind=preload: on play; ?kind=nested: from the icon inside an icon container)"),
             ("/site-captions", "A player that draws its own captions: its captions button is on, no track shows"),
             ("/broken-video", "A video whose file is not a video (the native player's failure alert)"),
             ("/embeds", "A YouTube and a Vimeo embed that report play and pause (pausing cross-origin embeds)"),
             ("/codecs", "What the browser's media stack says it plays (canPlayType, Media Source), sent to the log"),
             ("/stream", "A blob: video filled after loading an HLS master and variant (stream capture; ?frame=1 in another origin's frame)"),
+            ("/stream-choice", "A blob: video after a 90-minute film, a 2-minute trailer and a 30-second pre-roll, for Video Streams"),
             ("/hotlink", "A video in another site's frame whose host wants the frame's origin as Referer (?kind=mp4, ?kind=txt)"),
             ("/signin","Sign-in form with position: fixed fields (30-day cookie)"),
             ("/signin-race", "Sign-in form whose page starts a slow load to another host"),
@@ -139,15 +152,19 @@ def index(handler, query):
             ("/fields?only=date", "One field where the pointer starts: date, time, month, week, contenteditable (?only=)"),
             ("/forms", "Forms: what Enter submits"),
             ("/popups", "Pop-ups: a flood without clicks, and one per click"),
+            ("/popup-window", "Pop-up window: a sign-in button whose window posts back to window.opener and closes itself (?kind=blank: window.open('') then a move; ?other=1: the window on the server's other name; ?auto=1: opened at load, no click)"),
+            ("/popup-form", "Pop-up form: a Pay button whose form posts into a new window (?target=_blank or a name such as shop; ?rel=opener, noopener or noreferrer; ?auto=1: submitted at load, no click)"),
             ("/popup-guard?kind=ad", "Pop-up guard: a thumbnail link whose click opens an ad window (?kind=ad-cancel, blank, own, button, tabunder, tabunder-same)"),
             ("/dialogs", "alert, confirm and prompt (also ?kind=confirm, ?kind=prompt, ?frame=1, ?delay=5)"),
             ("/heavy", "Heavy JavaScript"),
             ("/webgpu", "WebGPU: navigator.gpu, an adapter, and a triangle read back (the -WBWebGPU probe)"),
             ("/shader-cache?mark=abc123", "A WebGL program named after the mark, compiled, drawn and timed (the GPU process's shared shader cache)"),
-            ("/idle-probe?id=a", "Counts its loads in /test-state, for idle tabs (?audio=1: a looping tone from the start)"),
+            ("/idle-probe?id=a", "Counts its loads in /test-state, for idle tabs (?audio=1: a looping tone from the start; ?window=1: window.open instead of a link)"),
             ("/pdf", "PDF links for the reader: by type, by name, sniffed, not a PDF, broken, crafted, behind a cookie, too large, too many pages"),
             ("/trackers", "Tracker page (ad blocking)"),
             ("/my-filters", "My Filters: an element to hide, a script to block, a script a list added by address blocks (/filters/custom.txt), and a tracker"),
+            ("/allowed-sites", "A link to a page on the other name, for Allowed Websites Only (C36)"),
+            ("/third-party", "A picture, a script, a fetch and a playlist from the other name, for Third-Party Requests (C26)"),
             ("/blocked-page", "A link to a page on the other name that My Filters or /filters/blocked-page.txt blocks: the blocked page's screen"),
             ("/http-error", "Main-frame answers with an error status: an empty 503 (?kind=blank, own, late, canvas, markup, ok-empty; &status=N)"),
             ("/typed-leak", "A page that listens for what is typed in the browser while it is open: it replaces String.prototype.toLowerCase and others and reports any string holding wbtyped"),
@@ -155,9 +172,11 @@ def index(handler, query):
             ("/advanced-css/a", "A page that looks for the block lists' CSS rules (test rules from -WBTestAdvancedRules) in every style sheet it can reach and tries to undo them (?undo=1), leaves (?go=) and comes back"),
             ("/trusted-rules", "A list added by address with a trusted scriptlet (/filters/trusted.txt): what ran before and after the TV's Allow"),
             ("/find", "Find on Page: fixed text"),
+            ("/cert-visit", "Visit This Website Anyway: over the self-signed HTTPS port, reports its host, scheme and a same-origin fetch to /test-state (?next=<https address>: then moves there; ?again=1: opens itself again every 2 s, counting in n)"),
             ("/article", "An article long enough for Reader"),
             ("/reader", "Reader: an article with a picture, headings, a list and links, in a page of bars, ads and links (?lang=tr: Turkish)"),
             ("/browser-names", "A page that looks for the names the browser's own scripts leave in its world, on window, in webkit.messageHandlers, in window.open and its style sheets (?click=open, ?click=blank: one window or tab on Select)"),
+            ("/feed-site", "A blog's front page that advertises its RSS feed, for Latest from This Site in Reader (?kind=atom: an Atom feed; ?kind=other: only a feed on the server's other name; ?kind=none: no feed)"),
             ("/reader-attack", "Reader's article in a page that works against Reader: it looks for the view's shadow root, reads its style sheet, writes into the article, restyles, moves and covers it"),
             ("/dark-state", "A white page whose title says whether Dark Pages has darkened it (dark=1 or dark=0)"),
             ("/dark-sample", "Dark Pages' sampling page: default-coloured text, a black box, a picture, one in a shadow root, one in a background shorthand (?own=1: its own dark theme)"),
@@ -176,12 +195,14 @@ def index(handler, query):
             ("/next?to=/find", "A page that moves on by itself (session saving)"),
             ("/branch?step=a", "Moves on to step b, and to step c once you come back to it (Tab History's branches)"),
             ("/hop?p=a&plan=b,~,c", "Walks a plan of pages and Backs, one a second, then stops (Tab History's tree map)"),
+            ("/spa?views=4", "From localhost: goes on to 127.0.0.1, which pushes four views (Tab History's Leave This Site)"),
             ("/late-title", "A page that sets its title two seconds after it loaded (history titles)"),
             ("/drag", "Drag mode: a range slider, a box moved by mouse handlers, a canvas to draw on"),
             ("/dblclick", "Clicks with detail, double clicks, and a link set on mousemove"),
             ("/agent", "What the browser says it is: navigator.userAgent, platform, maxTouchPoints, userAgentData and the User-Agent and Client Hints headers, in the page and in another origin's frame"),
             ("/languages", "Which languages the browser tells sites: Accept-Language on the page, another origin's frame, an image, a fetch and a worker's fetch, and navigator.languages in each"),
             ("/trusted-click", "Whether a click counts as the user's: isTrusted, user activation and window.open, in the page and in another origin's frame"),
+            ("/trusted-select", "Whether a choice in a menu counts as the user's: a change handler that ignores untrusted events"),
             ("/hover", "Hover: a CSS menu, a mouseenter menu, a tooltip, a player whose controls show on mousemove, and another origin's frame"),
             ("/late-button", "A button that appears under the resting pointer 3 s after the load (hover refresh)"),
             ("/frames", "A field and a button in a same-origin frame, and a button in a shadow root"),
@@ -309,6 +330,184 @@ def iphone_subtitles(handler, query):
     )
 
 
+@route("/wrapped-player")
+def wrapped_player(handler, query):
+    # A page that wraps another site's player frame, as a film site embeds a player from another
+    # site and asks full screen for its own wrapper: the frame (on the server's other name) holds
+    # the video with a shown English track; the page's Full screen button, outside the frame, asks
+    # requestFullscreen on the wrapper, which holds no video of its own. ?anyclick=1: a click
+    # anywhere but a button asks it too, so a UI test can ask from where the pointer starts.
+    # ?decoy=1: a small muted looping video before the wrapper, the document's first video, which
+    # the request must not take. ?nested=1: the frame holds the player in a frame of its own (from
+    # the first name). Page and frame report to /wrapped-player/report (/test-state
+    # "wrapped-player").
+    port = handler.server.server_port
+    nested = "1" if query.get("nested", [""])[0] == "1" else "0"
+    back = html.escape(handler.headers.get("Host") or "")
+    frame = f"//{other_host(handler)}:{port}/wrapped-player/frame?nested={nested}&back={back}"
+    decoy = (
+        '<video playsinline muted loop autoplay width=200 src="/test.mp4?wrapped=decoy"></video>'
+        if query.get("decoy", [""])[0] == "1"
+        else ""
+    )
+    anyclick = query.get("anyclick", [""])[0] == "1"
+    # The click area keeps the middle of the screen, where the pointer starts, off the frame: a
+    # click there would go to the frame's document, not the page's.
+    area = '<div id=area style="height:900px;background:#eef">Click anywhere here: full screen</div>' if anyclick else ""
+    listener = (
+        "document.addEventListener('click', function(e) { if (!(e.target.closest && e.target.closest('button'))) { full(); } });"
+        if anyclick
+        else ""
+    )
+    return page(
+        "A wrapper around another site's player frame",
+        f"{decoy}{area}<p><button id=full style=\"font-size:36px\">Full screen</button></p>"
+        f'<div id=wrap style="width:960px;height:540px;background:#000"><iframe src="{frame}" width=960 height=540'
+        ' style="border:0" allow="fullscreen; autoplay"></iframe></div>'
+        "<script>function report(q) { fetch('/wrapped-player/report?from=page&' + q); }"
+        "function full() { var w = document.getElementById('wrap'); report('event=request');"
+        " w.requestFullscreen().then(function() { report('event=resolved'); },"
+        " function(e) { report('event=rejected&e=' + encodeURIComponent(e)); }); }"
+        "document.getElementById('full').addEventListener('click', full);"
+        "document.addEventListener('fullscreenchange', function() { var e = document.fullscreenElement;"
+        " report('event=change&element=' + (e ? e.id : 'none')); });"
+        f"{listener}</script>",
+    )
+
+
+@route("/wrapped-player/frame")
+def wrapped_player_frame(handler, query):
+    # The player frame of /wrapped-player: its video plays muted from the start, as an embedded
+    # player's does after its own play button, and with its shown English track reports each
+    # full-screen event (Full Screen Like an iPhone) to /wrapped-player/report. With nested=1 it
+    # holds that player in a frame from the first name instead.
+    port = handler.server.server_port
+    back = query.get("back", [""])[0]
+    if query.get("nested", [""])[0] == "1" and back:
+        return (
+            "<!doctype html><body style=\"margin:0;background:#000\">"
+            f'<iframe src="//{html.escape(back)}/wrapped-player/frame?nested=0" width=960 height=540'
+            ' style="border:0" allow="fullscreen; autoplay"></iframe></body>'
+        )
+    return (
+        "<!doctype html><body style=\"margin:0;background:#000\">"
+        '<video id=v playsinline muted autoplay loop width=960 height=540 src="/test.mp4?wrapped=frame">'
+        '<track kind=subtitles label="English" srclang=en src="/test.vtt" default></video>'
+        "<script>(function () { var v = document.getElementById('v');"
+        " v.textTracks[0].mode = 'showing';"
+        " function report(q) { fetch('/wrapped-player/report?from=frame&' + q); }"
+        " report('event=load&host=' + location.host);"
+        " ['webkitbeginfullscreen', 'webkitendfullscreen', 'play', 'pause'].forEach(function (e) {"
+        " v.addEventListener(e, function () { report('event=' + e + '&t=' + v.currentTime.toFixed(1)); }); });"
+        " })();</script></body>"
+    )
+
+
+@route("/late-subtitles")
+def late_subtitles(handler, query):
+    # A player whose subtitles come after its video starts, as a film site's embedded player's
+    # do: its big Go button plays the three-minute film, and 1 s after the play event the player
+    # gets its subtitles. The button is not named Play, or the browser would take it for the
+    # video's play control and open the player at the Select, before the page hears the click;
+    # and a clip of a minute or less may be a pre-roll, which stays in the page. ?kind=fetch (the default) fetches the file by script (an address with a token
+    # and no extension, text/vtt) and draws the cues itself; track adds a <track> of
+    # /late-subs/tr.vtt, shown; begin adds that track 1 s after webkitbeginfullscreen (Full
+    # Screen Like an iPhone), not on play; onbegin adds it inside the webkitbeginfullscreen
+    # listener, at once; atplay fetches the file at once on play, not 1 s later; both fetches the
+    # file and adds the track of it 1 s later. With When You Start a Video set to Open the Native Player the player is open by then.
+    # The page reports to /late-subtitles/report (/test-state "late-subtitles"), and each request
+    # for a file goes to "late-subs" with its Referer.
+    kind = query.get("kind", ["fetch"])[0]
+    token = os.urandom(6).hex()
+    return page(
+        "A player whose subtitles come late",
+        '<button id=go style="font-size:40px;width:1800px;height:900px">Go</button>'
+        '<div style="position:relative;width:640px"><video id=v playsinline width=640 src="/test-film.mp4?subs=late"></video>'
+        '<div id=drawn style="position:absolute;bottom:40px;width:100%;text-align:center;color:#fff;'
+        'font-size:28px;text-shadow:0 0 4px #000"></div></div>'
+        "<script>(function () { var v = document.getElementById('v'), done = false;"
+        f" var kind = {json.dumps(kind)}, file = '/late-subs/s?token={token}';"
+        " function report(q) { fetch('/late-subtitles/report?' + q); }"
+        " function seconds(x) { return x.split(':').reduce(function (a, b) { return a * 60 + parseFloat(b); }, 0); }"
+        " function addTrack() { var t = document.createElement('track'); t.kind = 'subtitles'; t.label = 'Türkçe';"
+        " t.srclang = 'tr'; t.src = kind === 'both' ? file : '/late-subs/tr.vtt'; v.appendChild(t);"
+        " t.track.mode = 'showing'; report('event=added&tracks=' + v.textTracks.length); }"
+        " function fetchFile(then) { fetch(file).then(function (r) { return r.text(); }).then(function (text) {"
+        " var cues = []; text.split(/\\n\\n+/).forEach(function (block) {"
+        " var m = /([\\d:.]+) --> ([\\d:.]+)\\n([\\s\\S]*)/.exec(block); if (m) { cues.push([seconds(m[1]), seconds(m[2]), m[3]]); } });"
+        " v.addEventListener('timeupdate', function () { var now = v.currentTime, line = '';"
+        " cues.forEach(function (c) { if (now >= c[0] && now < c[1]) { line = c[2]; } });"
+        " document.getElementById('drawn').textContent = line; });"
+        " report('event=fetched&cues=' + cues.length); if (then) { setTimeout(then, 1000); } }); }"
+        " v.addEventListener('play', function () { report('event=play');"
+        " if (done || kind === 'begin' || kind === 'onbegin') { return; } done = true;"
+        " if (kind === 'atplay') { fetchFile(null); return; }"
+        " setTimeout(function () { if (kind === 'track') { addTrack(); } else { fetchFile(kind === 'both' ? addTrack : null); } }, 1000); });"
+        " v.addEventListener('webkitbeginfullscreen', function () { report('event=begin'); if (done) { return; }"
+        " if (kind === 'onbegin') { done = true; addTrack(); } else if (kind === 'begin') { done = true; setTimeout(addTrack, 1000); } });"
+        " document.getElementById('go').addEventListener('click', function () { v.play(); });"
+        " report('event=load&kind=' + kind); })();</script>",
+    )
+
+
+@route("/fetched-subtitles")
+def fetched_subtitles(handler, query):
+    # A player that fetches its subtitle file by script and draws the cues itself, as a film
+    # site's embedded player does: the video gets no <track>. ?via=fetch (default, read with
+    # text()) or xhr (responseText); ?file=token (default: an address without an extension,
+    # text/vtt, a fresh token each load), vtt or srt (SubRip served as text/plain). Before its
+    # subtitles it fetches seek-preview sprites as WebVTT (/fetched-subs/thumbs.vtt), which must not
+    # be offered. ?track=1 also gives the video a hidden <track> with the same address, which must
+    # not show up twice. ?framed=1 puts the player in a frame from the server's other name. The
+    # page reports to /fetched-subtitles/report, and each request for a subtitle file goes to
+    # /test-state "fetched-subs" with its Referer and agent.
+    port = handler.server.server_port
+    if query.get("framed", [""])[0] == "1":
+        rest = "&".join(f"{k}={quote(v[0])}" for k, v in query.items() if k != "framed")
+        return page(
+            "A player that fetches its subtitles, in a frame",
+            f'<iframe src="//{other_host(handler)}:{port}/fetched-subtitles?{rest}" width=900 height=620'
+            ' style="border:0" allow="fullscreen"></iframe>',
+        )
+    via = "xhr" if query.get("via", [""])[0] == "xhr" else "fetch"
+    kind = query.get("file", ["token"])[0]
+    address = {
+        "vtt": "/fetched-subs/tr.vtt",
+        "srt": "/fetched-subs/film.srt",
+    }.get(kind, f"/fetched-subs/s?token={os.urandom(6).hex()}")
+    track = (
+        f"var t = document.createElement('track'); t.kind = 'subtitles'; t.label = 'Own'; t.src = {json.dumps(address)};"
+        " v.appendChild(t); t.track.mode = 'hidden';"
+        if query.get("track", [""])[0] == "1"
+        else ""
+    )
+    load = (
+        "function load(url, then) { var x = new XMLHttpRequest(); x.open('GET', url);"
+        " x.onload = function () { then(x.responseText); }; x.send(); }"
+        if via == "xhr"
+        else "function load(url, then) { fetch(url).then(function (r) { return r.text(); }).then(then); }"
+    )
+    return page(
+        "A player that fetches its subtitles",
+        '<div style="position:relative;width:640px"><video id=v controls playsinline width=640 src="/test.mp4?subs=fetched"></video>'
+        '<div id=drawn style="position:absolute;bottom:40px;width:100%;text-align:center;color:#fff;'
+        'font-size:28px;text-shadow:0 0 4px #000"></div></div>'
+        "<script>(function () { var v = document.getElementById('v');"
+        f" {track} {load}"
+        " function report(q) { fetch('/fetched-subtitles/report?' + q); }"
+        " function seconds(x) { return x.replace(',', '.').split(':').reduce(function (a, b) { return a * 60 + parseFloat(b); }, 0); }"
+        " load('/fetched-subs/thumbs.vtt', function () {"
+        f" load({json.dumps(address)}, function (text) {{"
+        " var cues = []; text.replace(/\\r/g, '').split(/\\n\\n+/).forEach(function (block) {"
+        " var m = /([\\d:.,]+) --> ([\\d:.,]+)\\n([\\s\\S]*)/.exec(block); if (m) { cues.push([seconds(m[1]), seconds(m[2]), m[3]]); } });"
+        " report('event=drawn&cues=' + cues.length + '&tracks=' + v.textTracks.length);"
+        " v.addEventListener('timeupdate', function () { var now = v.currentTime, line = '';"
+        " cues.forEach(function (c) { if (now >= c[0] && now < c[1]) { line = c[2]; } });"
+        " document.getElementById('drawn').textContent = line; }); }); });"
+        " })();</script>",
+    )
+
+
 @route("/video")
 def video(handler, query):
     # /video?autoplay=1 starts muted and reports the video's state to the server log every two
@@ -332,6 +531,117 @@ def video(handler, query):
         '<track kind=subtitles label="English" srclang=en src="/test.vtt" default></video>'
         "<p>Expect: Play Video or a held Play/Pause opens the native player at the page's time, "
         "with the subtitle lines and a Subtitles menu.</p>" + report,
+    )
+
+
+# Key events, the page's and its frame's, for Pointer Mode > Keyboard (C7): every keydown, keyup and keypress
+# goes to /keys/report and is kept in order as /test-state "keys-events", with its key, code,
+# keyCode, repeat, isTrusted, where it landed and its place in its document's order (seq). The latest state (clicks on the big button, the
+# page's scrollY, what has focus) is /test-state "keys". The button fills the middle of the screen,
+# where the pointer starts, so its clicks show whether a Select clicked (Hide Pointer When Idle,
+# C3). ?focus=button or field focuses one at load; ?prevent=1 cancels every keydown, as a site with
+# its own TV layout does; ?frame=1 adds a same-origin frame with a focusable button of its own.
+KEYS_LOG = (
+    "var seq = 0; function log(ev, where) {"
+    " fetch('/keys/report?seq=' + (++seq) + '&event=' + ev.type + '&key=' + encodeURIComponent(ev.key) + '&code=' + ev.code"
+    " + '&keyCode=' + ev.keyCode + '&repeat=' + ev.repeat + '&trusted=' + ev.isTrusted + '&where=' + where"
+    " + '&target=' + (ev.target.id || ev.target.nodeName), {keepalive: true}); }"
+)
+
+
+@route("/keys")
+def keys(handler, query):
+    focus = query.get("focus", [""])[0]
+    prevent = query.get("prevent", ["0"])[0] == "1"
+    frame = (
+        '<iframe id=fr src="/keys/frame" width=500 height=160 style="position:absolute;left:40px;top:900px"></iframe>'
+        if query.get("frame", ["0"])[0] == "1"
+        else ""
+    )
+    return page(
+        "Keys",
+        '<button id=b style="position:fixed;left:50%;top:50%;width:640px;height:320px;margin:-160px 0 0 -320px;'
+        'font-size:40px">Clicks: <span id=n>0</span></button>'
+        '<input id=f placeholder="A field" style="font-size:30px"><div style="height:4000px"></div>' + frame +
+        "<script>var clicks = 0, n = document.getElementById('n');"
+        + KEYS_LOG
+        + " function state() { fetch('/keys/report?clicks=' + clicks + '&scrollY=' + Math.round(scrollY)"
+        " + '&active=' + (document.activeElement ? document.activeElement.id || document.activeElement.nodeName : ''));"
+        " }"
+        " document.getElementById('b').addEventListener('click', function () { clicks++; n.textContent = clicks;"
+        " state(); });"
+        " ['keydown', 'keyup', 'keypress'].forEach(function (t) { addEventListener(t, function (ev) { log(ev, 'page');"
+        + (" if (t === 'keydown') ev.preventDefault();" if prevent else "")
+        + " state(); }, true); });"
+        + (f" document.getElementById('{'b' if focus == 'button' else 'f'}').focus();" if focus in ("button", "field") else "")
+        + " addEventListener('scroll', state); setInterval(state, 1000); state();</script>"
+        "<p>Expect: in Pointer Mode Keyboard, each arrow and Select is listed as a key here.</p>",
+    )
+
+
+@route("/keys/frame")
+def keys_frame(handler, query):
+    return (
+        "<!doctype html><button id=fb>Frame button</button><script>"
+        + KEYS_LOG
+        + " ['keydown', 'keyup'].forEach(function (t) { addEventListener(t, function (ev) { log(ev, 'frame'); }, true); });"
+        " document.getElementById('fb').addEventListener('click', function () {"
+        " fetch('/keys/report?event=click&where=frame&target=fb'); });</script>"
+    )
+
+
+# The page menu's Magnifier (C6): eleven small buttons in a row across the middle of the screen,
+# where the pointer starts, each 14 points wide, their middles 27 points apart (t-5 to t5, t0 under
+# the pointer). Sizes are in screen points whatever the page zoom: the page is the screen's width,
+# so a point is 100vw / 1920. Each click reports what it hit (`hit=t1`, or `page` between them) and
+# a count to /test-state "small-targets". At half speed three of Click Only's arrow steps reach t1,
+# at full speed t2.
+@route("/small-targets")
+def small_targets(handler, query):
+    def vw(points):
+        return f"{points * 100 / 1920:.4f}vw"
+
+    buttons = "".join(
+        f'<button id=t{k} aria-label="Target {k}" style="position:fixed;left:calc(50% + {vw(27 * k - 7)});'
+        f'top:calc(50% - {vw(7)});width:{vw(14)};height:{vw(14)};margin:0;padding:0;border:0;'
+        f'background:{"#1a7f37" if k == 0 else "#c33"}"></button>'
+        for k in range(-5, 6)
+    )
+    return page(
+        "Small targets",
+        buttons
+        + "<script>var n = 0;"
+        " addEventListener('click', function (ev) { n++; "
+        + pack_report("small-targets", "hit=' + (ev.target.id || 'page') + '&n=' + n + '&x=' + Math.round(ev.clientX) + '&y=' + Math.round(ev.clientY) + '")
+        + "; }); "
+        + pack_report("small-targets", "hit=none&n=0")
+        + ";</script>"
+        "<p>Expect: with the page menu's Magnifier on, the lens shows these buttons twice their size beside "
+        "the pointer, and three steps of the arrows in Click Only reach the next button.</p>",
+    )
+
+
+@route("/video-end")
+def video_end(handler, query):
+    # C60: a video played to its end in the native player. The 6-second video ends soon after Play
+    # Video; the player must close by itself and hand the end back, and the page must see its video
+    # end (an `ended` event, which a site's next-episode or replay screen waits for). The page
+    # reports its time, whether it is paused, its duration and how many `ended` events it saw every
+    # second (/test-state "video-end").
+    return page(
+        "A short video played to its end",
+        '<video id=v controls playsinline preload=auto width=960 src="/test-ad.mp4"></video>'
+        "<script>var v = document.getElementById('v'), ended = 0;"
+        " function report() { "
+        + pack_report(
+            "video-end",
+            "t=' + v.currentTime.toFixed(1) + '&paused=' + v.paused + '&d=' + (v.duration || 0).toFixed(1)"
+            " + '&ended=' + ended + '",
+        )
+        + "; }"
+        " v.addEventListener('ended', function () { ended++; report(); }); setInterval(report, 1000);</script>"
+        "<p>Expect: Play Video plays the 6 s video, then the player closes by itself, the page's video is "
+        "at its end and the page counted one <code>ended</code>.</p>",
     )
 
 
@@ -745,9 +1055,29 @@ def multi_video(handler, query):
 def lazy_video(handler, query):
     # Players that give their video a source only when asked to play. ?kind=overlay: a play
     # overlay sets the source 0.3 s after it is clicked. ?kind=preload: a preload=none video that
-    # sets its source on its own play event. Without help, Play Video finds no source in either.
+    # sets its source on its own play event. ?kind=nested: a play icon inside an icon container
+    # (JW Player's markup, docs/bugs/2026-12-18-play-video-clicks-the-icon-container.md); only the
+    # inner icon listens, and reports `clicked=inner` (/test-state "lazy-video"). Without help, Play
+    # Video finds no source in any of them.
     kind = query.get("kind", ["overlay"])[0]
-    if kind == "preload":
+    if kind == "nested":
+        body = (
+            '<div style="position:relative; width:640px; height:360px; background:#000">'
+            "<video id=v playsinline width=640 height=360></video>"
+            '<div class="player-display-icon-container" style="position:absolute; left:220px; top:120px; '
+            'width:200px; height:120px">'
+            '<div class=player-icon role=button aria-label="Play" tabindex=0 style="position:absolute; left:40px; '
+            'top:20px; width:120px; height:80px; background:#fff; font-size:40px; text-align:center">&#9654;</div>'
+            "</div></div>"
+            "<script>var v = document.getElementById('v'), icon = document.querySelector('.player-icon');"
+            "icon.addEventListener('click', function() { "
+            + pack_report("lazy-video", "clicked=inner")
+            + "; v.src = '/test.mp4?lazy=nested'; v.play(); icon.parentNode.style.display = 'none'; });"
+            "</script>"
+            "<p>Expect: Play Video clicks the inner icon and plays the video (/test-state "
+            "<code>lazy-video</code> says <code>clicked=inner</code>).</p>"
+        )
+    elif kind == "preload":
         body = (
             "<video id=v playsinline preload=none width=640 height=360 style=background:#000></video>"
             "<script>var v = document.getElementById('v');"
@@ -880,6 +1210,19 @@ def skip_controls(handler, query):
     # mentions the next episode. Pressing reports `pressed=<what>`.
     port = handler.server.server_port
     other = f"//{other_host(handler)}:{port}"
+    if query.get("framed", [""])[0] == "1":
+        # A film site whose player is embedded from another site, with Skip Intro and Next Episode
+        # in that frame (C23, 2026-12-18), its own Skip Ad (not offered: an ad's creative draws
+        # one too), and an ad's small frame from the same other site whose video fills it, with a
+        # Next Episode button that must not be offered either.
+        # Both frames sit at the top, so the whole player frame is in the viewport at any zoom.
+        return page(
+            "Skip controls in another site's player frame",
+            f'<iframe src="{other}/skip-player-frame" width=640 height=360 '
+            'style="border:0;position:absolute;left:0;top:0"></iframe>'
+            f'<iframe src="{other}/skip-ad-video-frame" width=300 height=250 '
+            'style="border:0;position:absolute;left:660px;top:0"></iframe>',
+        )
     return page(
         "Skip controls",
         "<h2>Next episode airs on Friday</h2>"
@@ -901,6 +1244,127 @@ def skip_ad_frame(handler, query):
         "<!doctype html><html><body style='margin:0;background:#fc0'>"
         f"<button style='font-size:30px;margin:40px' onclick=\"{pack_report('skip-controls', 'pressed=ad')}\">Skip Ad</button>"
         "</body></html>"
+    )
+
+
+@route("/skip-player-frame")
+def skip_player_frame(handler, query):
+    button = "position:absolute; font-size:30px"
+    return (
+        "<!doctype html><html><body style='margin:0;background:#000'>"
+        "<video src='/test.mp4' preload=metadata playsinline muted style='position:absolute;inset:0;width:100%;height:100%'>"
+        "</video>"
+        f"<button style='{button}; right:30px; bottom:30px' onclick=\"{pack_report('skip-controls', 'pressed=frame-intro')}\">"
+        "Skip Intro</button>"
+        f"<button style='{button}; left:30px; bottom:30px' onclick=\"{pack_report('skip-controls', 'pressed=frame-next')}\">"
+        "Next Episode</button>"
+        f"<button style='{button}; left:30px; top:30px' onclick=\"{pack_report('skip-controls', 'pressed=frame-ad')}\">"
+        "Skip Ad</button></body></html>"
+    )
+
+
+@route("/skip-ad-video-frame")
+def skip_ad_video_frame(handler, query):
+    return (
+        "<!doctype html><html><body style='margin:0;background:#fc0'>"
+        "<video src='/test.mp4' preload=metadata playsinline muted style='position:absolute;inset:0;width:100%;height:100%'>"
+        "</video>"
+        "<button style='position:absolute;font-size:20px;left:10px;bottom:10px' "
+        f"onclick=\"{pack_report('skip-controls', 'pressed=ad-next')}\">Next Episode</button></body></html>"
+    )
+
+
+# C14: stand-ins of three players' public APIs, each drawing its subtitles itself from the one file
+# it fetched, with its full list only in the player (JW Player's `getPlaylistItem().tracks`,
+# video.js's `textTracks()`, PlayerJS's `subtitle` setup string). English and Turkish, the Turkish
+# file at a tokenised address with no language in it, so only the player's name says what it is.
+PLAYER_STANDINS = {
+    "jw": (
+        "<div id=player></div><script>(function () {"
+        " var made = {};"
+        " window.jwplayer = function (id) {"
+        "  if (typeof id !== 'string') { return {}; }"
+        "  if (made[id]) { return made[id]; }"
+        "  var box = document.getElementById(id), api = {};"
+        "  api.setup = function (config) {"
+        "   var item = config.playlist[0], current = 0;"
+        "   box.className = 'jwplayer jw-reset';"
+        "   var media = document.createElement('div'); media.className = 'jw-media';"
+        "   var v = document.createElement('video'); v.id = 'v'; v.controls = true; v.playsInline = true; v.width = 640;"
+        "   v.src = item.file; media.appendChild(v); box.appendChild(media);"
+        "   var captions = [{id: 'off', label: 'Off'}];"
+        "   item.tracks.forEach(function (t, i) { if (t.kind === 'captions') { captions.push({id: String(i), label: t.label});"
+        "    if (t['default']) { current = captions.length - 1; } } });"
+        "   api.getPlaylistItem = function () { return item; };"
+        "   api.getCaptionsList = function () { return captions; };"
+        "   api.getCurrentCaptions = function () { return current; };"
+        "   draw(v, item.tracks[current - 1].file);"
+        "   return api; };"
+        "  made[id] = api; return api; };"
+        " })();"
+        " jwplayer('player').setup({playlist: [{file: '/test.mp4?subs=player', tracks: ["
+        "  {file: '/player-subs/en.vtt', label: 'English', kind: 'captions'},"
+        "  {file: '/player-subs/s?token=TOKEN', label: 'Türkçe', kind: 'captions', 'default': true},"
+        "  {file: '/player-subs/thumbs.vtt', kind: 'thumbnails'}]}]});"
+        "</script>"
+    ),
+    "videojs": (
+        "<div id=player class='video-js'><video id=v controls playsinline width=640 src='/test.mp4?subs=player'></video></div>"
+        "<script>(function () {"
+        " var box = document.getElementById('player'), v = document.getElementById('v');"
+        " var tracks = [{src: '/player-subs/s?token=TOKEN', kind: 'subtitles', label: 'Türkçe', language: 'tr', mode: 'showing'},"
+        "  {src: '/player-subs/en.vtt', kind: 'subtitles', label: 'English', language: 'en', mode: 'disabled'}];"
+        " function TrackList() { var self = this; tracks.forEach(function (t, i) {"
+        "  Object.defineProperty(self, i, {get: function () { return t; }}); });"
+        "  Object.defineProperty(this, 'length', {get: function () { return tracks.length; }}); }"
+        " box.player = {textTracks: function () { return new TrackList(); }};"
+        " window.videojs = function () { return box.player; };"
+        " videojs.getPlayer = function (el) { return el && el.player; };"
+        " draw(v, tracks[0].src);"
+        "})();</script>"
+    ),
+    "playerjs": (
+        "<div id=player></div><script>"
+        "function Playerjs(o) { var box = document.getElementById(o.id), v = document.createElement('video');"
+        " v.id = 'v'; v.controls = true; v.playsInline = true; v.width = 640; v.src = o.file; box.appendChild(v);"
+        " var chosen = null; o.subtitle.split(',').forEach(function (s) { var m = /\\[(.*)\\](.*)/.exec(s);"
+        "  if (m && m[1] === o.default_subtitle) { chosen = m[2]; } });"
+        " this.api = function () {}; if (chosen) { draw(v, chosen); } }"
+        "</script><script>"
+        'var player = new Playerjs({id:"player", file:"/test.mp4?subs=player",'
+        ' subtitle:"[English]/player-subs/en.vtt,[Türkçe]/player-subs/s?token=TOKEN", default_subtitle:"Türkçe"});'
+        "</script>"
+    ),
+}
+
+
+@route("/player-captions")
+def player_captions(handler, query):
+    # C14: a page player that keeps its subtitle list to itself (?player=jw|videojs|playerjs) and
+    # draws the shown language from the one file it fetched. ?framed=1 puts it in a frame from the
+    # server's other name, as a film site embeds its player. Reports go to /player-captions/report
+    # (/test-state "player-captions"), each subtitle file request to "player-subs" with its Referer.
+    port = handler.server.server_port
+    if query.get("framed", [""])[0] == "1":
+        rest = "&".join(f"{k}={quote(v[0])}" for k, v in query.items() if k != "framed")
+        return page(
+            "A page player's subtitles, in a frame",
+            f'<iframe src="//{other_host(handler)}:{port}/player-captions?{rest}" width=900 height=620'
+            ' style="border:0" allow="fullscreen"></iframe>',
+        )
+    kind = query.get("player", ["jw"])[0]
+    standin = PLAYER_STANDINS.get(kind, PLAYER_STANDINS["jw"]).replace("TOKEN", os.urandom(6).hex())
+    return page(
+        f"A page player's subtitles ({kind})",
+        "<div id=drawn style='font-size:28px;color:#fff;background:#000;min-height:40px'></div>"
+        "<script>"
+        "function report(q) { fetch('/player-captions/report?' + q); }"
+        "function draw(v, file) { fetch(file).then(function (r) { return r.text(); }).then(function (text) {"
+        " var m = /([\\d:.]+) --> ([\\d:.]+)\\n(.*)/.exec(text);"
+        " report('event=drawn&tracks=' + v.textTracks.length);"
+        " v.addEventListener('timeupdate', function () {"
+        "  document.getElementById('drawn').textContent = m ? m[3] : ''; }); }); }"
+        "</script>" + standin,
     )
 
 
@@ -1049,6 +1513,41 @@ def stream(handler, query):
         "x.send(); });</script>"
         "<p>Expect: Play Video plays /hls/master.m3u8 in the native player (the first playlist of the "
         "burst), with this page as Referer.</p>",
+    )
+
+
+# /stream-choice/<name>/: how many times each stream plays the test video's HLS segments through,
+# 30 s each time; the film has a master playlist above its one variant. The ad is a pre-roll at
+# the longest the chooser leaves out (a minute or less), long enough to reach its menu before it ends.
+STREAM_CHOICES = {"film": 180, "trailer": 4, "ad": 1}
+
+
+@route("/stream-choice")
+def stream_choice(handler, query):
+    # Video Streams (C20): like a film site whose player shows an ad before the film. The page
+    # loads the film's master playlist and its variant (an hour and a half), a trailer (two
+    # minutes) and, 4 s later, a 30-second pre-roll; then it plays a file from a blob: address, so
+    # the browser's own pick for Play Video is the newest stream, the ad. Each playlist and each
+    # segment request goes to /test-state "stream-choice" with its stream's name, so a check can
+    # tell which stream the native player played. The page reports `ready` to
+    # /stream-choice/report once it loaded all three.
+    return page(
+        "A film, a trailer and a pre-roll",
+        "<video id=v controls playsinline width=960></video><p id=s>Loading…</p>"
+        "<script>var v = document.getElementById('v'), s = document.getElementById('s'), ready = 0;"
+        "function get(url) { return fetch(url).then(function(r) { return r.text(); }); }"
+        "function report() { s.textContent = 'ready=' + ready; fetch('/stream-choice/report?ready=' + ready); }"
+        "get('/stream-choice/film/master.m3u8').then(function() {"
+        " var x = new XMLHttpRequest(); x.open('GET', '/stream-choice/film/index.m3u8'); x.send(); })"
+        ".then(function() { return get('/stream-choice/trailer/index.m3u8'); })"
+        ".then(function() { return new Promise(function(done) { setTimeout(done, 4000); }); })"
+        ".then(function() { return get('/stream-choice/ad/index.m3u8'); })"
+        ".then(function() { return fetch('/test-ad.mp4'); }).then(function(r) { return r.blob(); })"
+        ".then(function(b) { v.src = URL.createObjectURL(b); ready = 1; report(); });"
+        "setInterval(report, 1000);</script>"
+        "<p>Expect: the page menu offers Video Streams; it lists the film (1:30:00 · 720p) above the trailer "
+        "(2:00) and leaves the pre-roll out. The film picked plays in the native player, where Video Streams "
+        "in the transport bar lists the same two, the film playing now.</p>",
     )
 
 
@@ -1207,10 +1706,14 @@ def fields(handler, query):
     # input, change and click goes to /fields/report (GET /fields/state lists them, ?reset=1 empties
     # it), with the field's value or text. Before 2026-12-08 only the plain field opened the
     # browser's prompt (docs/bugs/2026-12-07-date-and-editable-fields-no-prompt.md).
+    # ?only=search is a search box as a single-page video site has one: Enter moves the page on
+    # with the History API, takes the focus off the box, keeps it in the document and plays a
+    # video (reported as ev=watch). The toolbar must then offer Play Video, not Send Enter
+    # (docs/bugs/2026-12-16-stale-field-hides-play-video.md).
     only = query.get("only", ["text"])[0]
     box = ('style="position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); width:900px;'
            ' min-height:120px; font-size:48px; border:3px solid #333; background:#fff"')
-    if only in ("date", "time", "datetime-local", "month", "week", "text"):
+    if only in ("date", "time", "datetime-local", "month", "week", "text", "search"):
         field = f'<input id=f type={only} aria-label="The {only} field" {box}>'
     elif only == "editable":
         field = f"<div id=f contenteditable {box}></div>"
@@ -1227,7 +1730,15 @@ def fields(handler, query):
         "function report(ev) { var v = f.tagName === 'INPUT' ? f.value : f.innerText;"
         f" fetch('/fields/report?only={html.escape(only)}&ev=' + ev + '&value=' + encodeURIComponent(v)); }}"
         "['input', 'change', 'click'].forEach(function (ev) { f.addEventListener(ev, function () { report(ev); }); });"
-        "</script>",
+        + (
+            "f.addEventListener('keydown', function (e) { if (e.key !== 'Enter') { return; } e.preventDefault();"
+            " history.pushState({}, '', '/fields?only=search&watch=' + encodeURIComponent(f.value)); f.blur();"
+            " var v = document.createElement('video'); v.src = '/test.mp4'; v.loop = true; v.playsInline = true;"
+            " v.width = 640; document.body.appendChild(v); v.play(); report('watch'); });"
+            if only == "search"
+            else ""
+        )
+        + "</script>",
     )
 
 
@@ -1276,7 +1787,7 @@ def popups(handler, query):
             "<script>document.addEventListener('click', function () {"
             f"var w = window.open('/popups?n={n + 1}&hijacked=1');"
             "fetch('/beacon?popups-hijack-returned=' + (w === null ? 'null' : typeof w)); });</script>"
-            "<p>Expect with Settings > Userscripts > AdGuard Popup Blocker on: a click on the text "
+            "<p>Expect with Settings > General > Userscripts > AdGuard Popup Blocker on: a click on the text "
             "opens no tab, the blocker shows its notice, and the log reads "
             "<code>popups-hijack-returned=object</code>. With it off: one new tab "
             "(<code>/popups?…&amp;hijacked=1</code>) and <code>popups-hijack-returned=null</code>.</p>",
@@ -1354,6 +1865,136 @@ def popup_guard(handler, query):
         "browser opens the link); blank and own open the link in a new tab; button opens its window; tabunder opens "
         "the link in a new tab and this tab stays; tabunder-same opens the link and this tab moves to "
         "<code>as=moved</code>.</p>",
+    )
+
+
+@route("/popup-window")
+def popup_window(handler, query):
+    # A sign-in pop-up (docs/engine.md, New windows): a big button in the middle, where the
+    # pointer starts, opens a window with window.open, as "Sign in with ..." buttons do. The window
+    # (/popup-window/child) posts "signed-in" to window.opener and then calls window.close(). This
+    # page reports to /popup-window/report what window.open returned (`opened`), the message
+    # (`message`, with whether it came from that window), the window's `closed`, and each
+    # visibility change (`visible`/`hidden`), so a test sees the window close and this tab come
+    # back. GET /popup-window/state lists the reports, ?reset=1 empties it. ?kind=blank opens a
+    # blank window and sends it to the child afterwards, as some sign-in libraries do; ?other=1
+    # puts the child on the server's other name (another origin, as a sign-in provider is);
+    # ?auto=1 opens the window at load, without a click (the pop-up rules refuse it).
+    kind = query.get("kind", [""])[0]
+    other = query.get("other", [""])[0] == "1"
+    auto = query.get("auto", [""])[0] == "1"
+    port = handler.server.server_port
+    base = f"//{other_host(handler)}:{port}" if other else ""
+    child = f"{base}/popup-window/child?target=' + encodeURIComponent(location.origin) + '"
+    if kind == "blank":
+        opening = f"w = window.open('', 'signin'); if (w) {{ w.location.href = '{child}'; }}"
+    else:
+        opening = f"w = window.open('{child}', 'signin');"
+    center = "position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); font-size:36px; padding:40px"
+    script = (
+        "<script>var w = null;"
+        "function report(q) { fetch('/popup-window/report?' + q, {keepalive: true}); }"
+        "function openWindow() {"
+        f"{opening}"
+        "report('kind=opened&returned=' + (w ? 'object' : 'null'));"
+        "if (!w) { return; }"
+        "var timer = setInterval(function () { if (w.closed) { clearInterval(timer); report('kind=closed'); } }, 200); }"
+        "window.addEventListener('message', function (e) {"
+        "report('kind=message&data=' + encodeURIComponent(String(e.data)) + '&fromWindow=' + (e.source === w)); });"
+        "document.addEventListener('visibilitychange', function () { report('kind=' + document.visibilityState); });"
+        "document.getElementById('signin').addEventListener('click', openWindow);"
+        + ("openWindow();" if auto else "")
+        + "report('kind=page');</script>"
+    )
+    return page(
+        "Pop-up window",
+        f'<button id=signin style="{center}">Sign in</button>{script}'
+        "<p>Expect: Select on Sign in opens the window in a new tab; it reads \"Answered the opener\", closes "
+        "after a second, and this tab shows again. The reports read opened returned=object, message "
+        "data=signed-in fromWindow=true, closed, visible.</p>",
+    )
+
+
+@route("/popup-window/child")
+def popup_window_child(handler, query):
+    # The window of /popup-window: reports whether it has an opener, posts "signed-in" to it (to
+    # the opener's origin, ?target=), and closes itself a second later, as a sign-in pop-up does.
+    target = query.get("target", ["*"])[0]
+    return page(
+        "Pop-up window: sign-in",
+        "<p id=state>Signing in</p><script>"
+        "var opener = window.opener;"
+        "fetch('/popup-window/report?kind=child&opener=' + (opener ? 'object' : 'null'), {keepalive: true});"
+        f"if (opener) {{ opener.postMessage('signed-in', {json.dumps(target)});"
+        " document.getElementById('state').textContent = 'Answered the opener'; }"
+        "setTimeout(function () { window.close(); }, 1000);</script>",
+    )
+
+
+@route("/popup-form")
+def popup_form(handler, query):
+    # A payment form that posts into a new window (docs/engine.md, New windows), as a payment
+    # provider's cart button does: a big Pay button in the middle, where the pointer starts,
+    # submits a POST form with ?target= (default _blank; a name such as `shop` names a window that
+    # does not exist yet) and ?rel= (opener, noopener, noreferrer, or none) to the server's other
+    # name, another origin as a payment provider is. The window's page, /popup-form/target, puts
+    # the request it got (method, body, referer) in the server log (/popup-form/state) and reports
+    # whether it has window.opener; with one it posts "posted" back. This page reports `page`,
+    # `submitted`, the `message`, and its visibility changes. GET /popup-form/state lists the
+    # reports, ?reset=1 empties it. ?auto=1 submits the form at load, without a click (the pop-up
+    # rules refuse it). Until the browser returned WebKit's view for a form's window, the window
+    # was a tab that loaded the address itself, so the POST arrived as a GET with no body.
+    target = query.get("target", ["_blank"])[0]
+    rel = query.get("rel", [""])[0]
+    auto = query.get("auto", [""])[0] == "1"
+    action = f"//{other_host(handler)}:{handler.server.server_port}/popup-form/target"
+    center = "position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); font-size:36px; padding:40px"
+    form = (
+        f'<form id=cart method=post action="{html.escape(action)}" target="{html.escape(target)}"'
+        + (f' rel="{html.escape(rel)}"' if rel else "")
+        + '><input type=hidden name=item value="remote-batteries"><input type=hidden name=qty value="2">'
+        f'<button id=pay style="{center}">Pay</button></form>'
+    )
+    script = (
+        "<script>function report(q) { fetch('/popup-form/report?' + q, {keepalive: true}); }"
+        "var cart = document.getElementById('cart');"
+        "cart.addEventListener('submit', function () { report('kind=submitted'); });"
+        "window.addEventListener('message', function (e) {"
+        "report('kind=message&data=' + encodeURIComponent(String(e.data))); });"
+        "document.addEventListener('visibilitychange', function () { report('kind=' + document.visibilityState); });"
+        + ("report('kind=submitted'); cart.submit();" if auto else "")
+        + "report('kind=page');</script>"
+    )
+    return page(
+        "Pop-up form",
+        form + script + "<p>Expect: Select on Pay opens a new tab that reads \"Received POST item=remote-batteries"
+        "&amp;qty=2\". It has window.opener only with ?rel=opener or a named ?target=. The reports read "
+        "request method=POST, child opener=null (opener=object and message data=posted with rel=opener).</p>",
+    )
+
+
+@route("/popup-form/target")
+def popup_form_target_get(handler, query):
+    return popup_form_target(handler, "GET", urlparse(handler.path).query)
+
+
+def popup_form_target(handler, method, body):
+    # The window of /popup-form: logs the request it came with, then reports its opener and, with
+    # one, posts "posted" to it.
+    entry = {
+        "kind": "request",
+        "method": method,
+        "body": body,
+        "referer": handler.headers.get("Referer") or "",
+        "at": str(round(time.time(), 2)),
+    }
+    STATE.setdefault("popup-form", []).append(entry)
+    return page(
+        "Pop-up form: payment",
+        f"<p id=state>Received {html.escape(method)} {html.escape(body)}</p><script>"
+        "var opener = window.opener;"
+        "fetch('/popup-form/report?kind=child&opener=' + (opener ? 'object' : 'null'), {keepalive: true});"
+        "if (opener) { opener.postMessage('posted', '*'); }</script>",
     )
 
 
@@ -1468,6 +2109,28 @@ def hop(handler, query):
     return page(f"Hop {name}", f"<p>Page {name}.</p>{script}")
 
 
+@route("/spa")
+def spa(handler, query):
+    # Leave This Site (C9): a single-page site adds a history entry for every view, so Back walks
+    # them one by one. Opened on `localhost`, the page is the site before it and goes on to the same
+    # page on 127.0.0.1, another site; there it pushes `views` views (at most 9), one every 0.4 s,
+    # each titled "SPA view n". /spa?views=4 from localhost leaves five entries on 127.0.0.1.
+    views = query.get("views", ["4"])[0]
+    count = int(views) if re.fullmatch(r"[1-9]", views) else 4
+    script = (
+        "<script>window.addEventListener('load', function() {"
+        "if (location.hostname === 'localhost') {"
+        "setTimeout(function() { location.href = location.protocol + '//127.0.0.1:' + location.port"
+        f" + '/spa?views={count}'; }}, 900); return; }}"
+        "document.title = 'SPA view 0'; var n = 0;"
+        "var timer = setInterval(function() { n += 1;"
+        f"history.pushState({{view: n}}, '', '/spa?views={count}&view=' + n); document.title = 'SPA view ' + n;"
+        f"if (n >= {count}) clearInterval(timer); }}, 400); }});"
+        "</script>"
+    )
+    return page("SPA start", f"<p>A single-page site.</p>{script}")
+
+
 @route("/next")
 def next_page(handler, query):
     target = query.get("to", ["/find"])[0]
@@ -1507,16 +2170,24 @@ def idle_probe(handler, query):
     # view (it loads again when shown) from one that kept it. ?audio=1 plays a looping tone from the
     # start, so the tab is left with its media playing. A link over the whole page opens
     # /idle-probe?id=<id>-opened in a new tab, so a test leaves the tab with Select wherever the
-    # pointer or the highlight is, not with Play/Pause (which pauses the tone).
+    # pointer or the highlight is, not with Play/Pause (which pauses the tone). ?window=1 makes it a
+    # button whose click calls window.open instead, so the new tab is the page's window and the
+    # probe tab its opener, which keeps its web view while the window is open.
     probe = query.get("id", [""])[0]
     if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", probe):
         probe = "none"
     audio = '<audio autoplay loop src="/test.mp4"></audio>' if query.get("audio", [""])[0] == "1" else ""
+    style = "position:fixed; inset:0; padding-top:300px; text-align:center; font-size:60px"
+    if query.get("window", [""])[0] == "1":
+        opener = (
+            f'<div role="button" onclick="window.open(\'/idle-probe?id={probe}-opened\')" style="{style}">'
+            "Open a window</div>"
+        )
+    else:
+        opener = f'<a href="/idle-probe?id={probe}-opened" target="_blank" style="{style}">Open a new tab</a>'
     return page(
         "Idle probe",
-        f'<a href="/idle-probe?id={probe}-opened" target="_blank" style="position:fixed; inset:0;'
-        ' padding-top:300px; text-align:center; font-size:60px">Open a new tab</a>'
-        f"<p>Probe {probe}.</p>{audio}"
+        f"{opener}<p>Probe {probe}.</p>{audio}"
         "<script>window.addEventListener('pageshow', function() {"
         f"fetch('/idle-probe/report?id={probe}'); }});</script>",
     )
@@ -1691,6 +2362,80 @@ def blocked_page_target(handler, query):
         "Blocked page target",
         f"<p id=landed>The blocked page loaded</p><script>{pack_report('blocked-page', 'landed=1')};</script>",
     )
+
+
+@route("/allowed-sites")
+def allowed_sites(handler, query):
+    # Allowed Websites Only (C36). This page reports `home=1` once it loads; the link in the middle
+    # opens /allowed-sites/target on the server's other name (another site), which reports
+    # `landed=1` if it ever loads (/test-state "allowed-sites"). With only 127.0.0.1 on the list,
+    # the browser's own page says the website isn't allowed.
+    port = handler.server.server_port
+    target = f"//{other_host(handler)}:{port}/allowed-sites/target"
+    center = (
+        'style="position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); font-size:36px; padding:20px"'
+    )
+    return page(
+        "Allowed sites",
+        f'<a id=go {center} href="{target}">Open a site that is not on the list</a>'
+        f"<script>{pack_report('allowed-sites', 'home=1')};</script>",
+    )
+
+
+@route("/allowed-sites/target")
+def allowed_sites_target(handler, query):
+    return page(
+        "Allowed sites target",
+        f"<p id=landed>The page outside the list loaded</p><script>{pack_report('allowed-sites', 'landed=1')};</script>",
+    )
+
+
+@route("/third-party")
+def third_party(handler, query):
+    # Third-Party Requests (C26). The page loads a picture, a script, a fetch and a stream
+    # playlist from the server's other name (another site) and reports which arrived, each `ok`
+    # or `blocked`: /test-state "third-party" `fetch=`, `img=`, `script=`, `stream=`. Fetches go
+    # with no-cors, so only a block (a TypeError) reads as blocked.
+    port = handler.server.server_port
+    other = f"//{other_host(handler)}:{port}/third-party"
+    script = (
+        "<script>var seen = {}, left = 4;"
+        "function mark(k, ok) { if (k in seen) return; seen[k] = ok ? 'ok' : 'blocked';"
+        " document.getElementById(k).textContent = k + ': ' + seen[k];"
+        " if (--left === 0) fetch('/third-party/report?' + Object.keys(seen).sort().map(function (k) {"
+        " return k + '=' + seen[k]; }).join('&')); }"
+        f"fetch('{other}/data.json', {{mode: 'no-cors'}}).then(function () {{ mark('fetch', true); }},"
+        " function () { mark('fetch', false); });"
+        f"fetch('{other}/clip.m3u8', {{mode: 'no-cors'}}).then(function () {{ mark('stream', true); }},"
+        " function () { mark('stream', false); });</script>"
+    )
+    return page(
+        "Third-party requests",
+        "<p id=fetch>fetch: …</p><p id=stream>stream: …</p><p id=img>img: …</p><p id=script>script: …</p>"
+        f'<img src="{other}/pixel.png" onload="mark(\'img\', true)" onerror="mark(\'img\', false)">'
+        + script
+        + f'<script src="{other}/script.js" onload="mark(\'script\', true)" onerror="mark(\'script\', false)"></script>',
+    )
+
+
+@route("/third-party/pixel.png")
+def third_party_pixel(handler, query):
+    return handler.send(200, png(8, (40, 120, 200), (40, 120, 200)), "image/png")
+
+
+@route("/third-party/script.js")
+def third_party_script(handler, query):
+    return handler.send(200, "window.wbThirdParty = 1;", "text/javascript")
+
+
+@route("/third-party/data.json")
+def third_party_data(handler, query):
+    return handler.send(200, "{}", "application/json")
+
+
+@route("/third-party/clip.m3u8")
+def third_party_clip(handler, query):
+    return handler.send(200, "#EXTM3U\n", "application/vnd.apple.mpegurl")
 
 
 @route("/trusted-rules")
@@ -2032,7 +2777,9 @@ def browser_names(handler, query):
     # every function that is not WebKit's own among the own properties (values, getters, setters)
     # of window, of each interface object and its prototype, and of document, navigator and its
     # media session, judged with the `Function.prototype.toString` of a frame the page makes, which
-    # a `toString` replaced in this window does not fool; and `events`, the media session events the
+    # a `toString` replaced in this window does not fool (a proxy counts: JavaScriptCore names it
+    # `ProxyObject` there); `source`, those of them whose source that `toString` gives (since
+    # 2026-12-18 the shim's read as native code); and `events`, the media session events the
     # video bridge once fired on window (`__wbMediaSession.*`), after the page sets and removes its
     # own handlers. `?video=1` puts a video under a button that covers the page and calls its
     # `webkitEnterFullscreen`; every second the page reports `kind=video`: `now`, whether
@@ -2057,7 +2804,11 @@ def browser_names(handler, query):
         # A clean toString: the one of a frame the page makes.
         " var frame = document.createElement('iframe'); frame.style.display = 'none'; document.body.appendChild(frame);"
         " var clean = frame.contentWindow.Function.prototype.toString, desc = Object.getOwnPropertyDescriptor;"
-        " function native(f) { try { return clean.call(f).indexOf('[native code]') >= 0; } catch (e) { return true; } }"
+        # WebKit's own reads as native code; so does any proxy, but under JavaScriptCore's name for one.
+        " function native(f) { try { var s = clean.call(f); return s.indexOf('[native code]') >= 0"
+        " && s.indexOf('function ProxyObject(') !== 0; } catch (e) { return true; } }"
+        " var sourceShown = [];"
+        " function shows(f) { try { return clean.call(f).indexOf('[native code]') < 0; } catch (e) { return false; } }"
         " function plain() { return own(window).filter(function (n) {"
         " var d = desc(window, n); if (/^\\d+$/.test(n) || !d) { return false; }"
         " if (!('value' in d)) { return !!((d.get && !native(d.get)) || (d.set && !native(d.set))); }"
@@ -2069,7 +2820,8 @@ def browser_names(handler, query):
         " function scan(o, label) { var keys; try { keys = own(o); } catch (e) { return; }"
         " keys.forEach(function (k) { var d; try { d = desc(o, k); } catch (e) { return; } if (!d) { return; }"
         " [['value', ''], ['get', ' (get)'], ['set', ' (set)']].forEach(function (p) { var f = d[p[0]];"
-        " if (typeof f === 'function' && !native(f) && out.indexOf(label + '.' + k + p[1]) < 0) { out.push(label + '.' + k + p[1]); } }); }); }"
+        " if (typeof f === 'function' && !native(f) && out.indexOf(label + '.' + k + p[1]) < 0) { out.push(label + '.' + k + p[1]);"
+        " if (shows(f) && sourceShown.indexOf(label + '.' + k + p[1]) < 0) { sourceShown.push(label + '.' + k + p[1]); } } }); }); }"
         " own(window).forEach(function (n) { var d = desc(window, n), c = d && d.value;"
         " if (typeof c !== 'function' || !native(c)) { return; } scan(c, n);"
         " if (c.prototype && (typeof c.prototype === 'object' || typeof c.prototype === 'function')) { scan(c.prototype, n + '.prototype'); } });"
@@ -2134,6 +2886,7 @@ def browser_names(handler, query):
         " + '&plain=' + encodeURIComponent(js(merge(first.plain, plain())))"
         " + '&replaced=' + encodeURIComponent(js(merge(first.replaced, replaced().filter(function (n) {"
         " return n !== 'WebKitNamespace.prototype.messageHandlers (get)'; }))))"
+        " + '&source=' + encodeURIComponent(js(sourceShown.sort()))"
         " + '&symbols=' + Math.max(first.symbols, Object.getOwnPropertySymbols(window).length)"
         " + '&events=' + encodeURIComponent(js(events)) + '&session=' + typeof navigator.mediaSession;"
         " document.getElementById('names-box').textContent = decodeURIComponent(q);"
@@ -2143,10 +2896,12 @@ def browser_names(handler, query):
         " })();</script>"
         "<p id=names-box style='border:4px solid #c00; padding:16px'>Not checked yet.</p>" + target
         + "<p>Expect: <code>names=[] handlers=[] listed=0 open=native caught=[] styles=0 cancelled=no"
-        " webkit=undefined plain=[] symbols=0 events=[]</code>, and in <code>replaced</code> only the video"
+        " webkit=undefined plain=[] symbols=0 events=[] source=[]</code>, and in <code>replaced</code> only the video"
         " shim's full-screen methods and getters (Document's two fullscreenEnabled getters with Full Screen Like"
         " an iPhone) and <code>MediaSession.prototype.setActionHandler</code>"
-        " (docs/bugs/2026-11-21-video-bridge-names-identify-browser.md); no tab opens by itself; with"
+        " (docs/bugs/2026-11-21-video-bridge-names-identify-browser.md), and with <code>?video=1</code> also"
+        " the subtitle hook's <code>Response</code> and <code>XMLHttpRequest</code> readers"
+        " (docs/bugs/2026-12-17-fetched-subtitle-hooks-on-every-page.md); no tab opens by itself; with"
         " <code>?click=open</code> or <code>?click=blank</code>, Select opens one. With <code>?video=1</code>,"
         " Select opens the native player: <code>now=yes</code> while it shows, <code>expando=[]</code> always."
         " Before 2026-11-21 the start script's names showed: <code>__wbInstalled</code>, <code>__wbSend</code>,"
@@ -2672,6 +3427,30 @@ def profile_data(handler, query):
         "  get.onsuccess = function() { var found = get.result || ''; tx.oncomplete = function() { done(found); }; };"
         "};"
         "</script>",
+    )
+
+
+@route("/cert-visit")
+def cert_visit(handler, query):
+    # Visit This Website Anyway (C24): opened over the self-signed HTTPS port after the user
+    # accepted its certificate. It reports its host and scheme, and a fetch of its own origin
+    # shows a request after the page's own also passes, as a device's scripts and styles must.
+    # ?next=<address>: once reported, it moves there (another host whose certificate must still
+    # fail). ?again=1: it opens itself again every two seconds with n one higher, so a test sees
+    # when the exception stops working (Clear History & Website Data).
+    target = query.get("next", [""])[0]
+    raw = query.get("n", ["0"])[0]
+    count = int(raw) if raw.isdigit() else 0
+    then = f"location.href = {json.dumps(target)};" if target.startswith("https://") else ""
+    if "again" in query:
+        then = f"location.href = '/cert-visit?again=1&n={count + 1}';"
+    return page(
+        "Certificate exception",
+        "<p id=state>Loaded.</p>"
+        "<script>fetch('/cert-visit/report?host=' + encodeURIComponent(location.host)"
+        f" + '&scheme=' + location.protocol.replace(':', '') + '&fetch=1&n={count}')"
+        ".then(function () { document.getElementById('state').textContent = 'Reported.';"
+        f" setTimeout(function () {{ {then} }}, {2000 if 'again' in query else 1000}); }});</script>",
     )
 
 
@@ -3222,7 +4001,14 @@ def links(handler, query):
     # over the top of a player's picture and a progress button in its control row; player-swap: an
     # unnamed play poster that a click replaces with a player frame from another origin, titled
     # "Film frame", whose layer has no name; player-controls: a player whose click shows its
-    # controls, Play in the middle, which reports "play".
+    # controls, Play in the middle, which reports "play". search-swap: a search button that a click
+    # hides, putting a search field far wider than the button where it was, as a video site's
+    # header does (first-time walkthrough, 2026-12-16). search-bar: a row of Explore, a wide search
+    # box and Voice; a click on the box hides the row, opens a search bar fixed at the top with
+    # its field focused and adds #searching to the address, as YouTube's mobile site does (new-user
+    # walkthrough, 2026-12-17). hash: a link that only sets #settings, a script that rewrites the
+    # fragment every 1.5 s and a button that moves the address to another path; only the path
+    # change leaves the page for the ring.
     kind = query.get("kind", ["grid"])[0]
     if kind == "late-modal":
         cards = "".join(f'<a href="#" data-id="card-{i}">Card {i}</a>' for i in range(1, 7))
@@ -3264,6 +4050,53 @@ def links(handler, query):
             '<div data-id="poster" style="width:100%;height:100%;cursor:pointer"></div></div>'
             "<script>document.querySelector('[data-id=poster]').addEventListener('click',function(){"
             f"setTimeout(function(){{document.getElementById('box').innerHTML={json.dumps(frame)}}},50)}})</script>"
+        )
+    elif kind == "search-swap":
+        body = (
+            '<p><a href="#" data-id="above">Above the search</a></p>'
+            '<div id="head" style="position:relative;height:90px;margin-top:20px">'
+            '<button data-id="search-button" aria-label="Open search" '
+            'style="position:absolute;left:40px;top:10px;width:70px;height:70px">S</button></div>'
+            '<p><a href="#" data-id="below">Below the search</a></p>'
+            "<script>document.querySelector('[data-id=search-button]').addEventListener('click',function(){"
+            "var b=this;setTimeout(function(){b.style.display='none';var i=document.createElement('input');"
+            "i.setAttribute('data-id','search-field');i.setAttribute('aria-label','Search the site');"
+            "i.style.cssText='position:absolute;left:40px;right:40px;top:10px;height:70px';"
+            "document.getElementById('head').appendChild(i)},50)})</script>"
+        )
+    elif kind == "hash":
+        # Same page or another one, by address: a link that only sets #settings, a script that
+        # writes the reading place into the address every 1.5 s (history.replaceState, as reading
+        # progress does), and a button that moves the address to another path (history.pushState).
+        body = (
+            '<p style="margin-top:160px"><a href="#settings" data-id="hash-link">Open the settings tab</a> '
+            '<button data-id="path-button" style="margin-left:80px">Show page two</button></p>'
+            "<script>var n=0;setInterval(function(){n++;history.replaceState(null,'',"
+            "location.pathname+location.search+'#place-'+n)},1500);"
+            "document.querySelector('[data-id=path-button]').addEventListener('click',function(){"
+            "history.pushState(null,'','/links/page-two')})</script>"
+        )
+    elif kind == "search-bar":
+        # YouTube's mobile home page (new-user walkthrough, 2026-12-17): a click on the search box
+        # hides its row and opens a search bar fixed at the top of the page, under a dimming layer
+        # that lets clicks through, focuses the bar's field and adds #searching to the address.
+        # Nothing lies under the old box.
+        body = (
+            "<style>#row{display:flex;gap:8px;margin-top:180px}#row div{height:40px;cursor:pointer;background:#ccd}"
+            "#bar{display:none;position:fixed;left:0;right:0;top:0;height:48px;background:#223;z-index:5}"
+            "#bar.open{display:flex;gap:10px;align-items:center}#dim{display:none;position:fixed;inset:0;"
+            "background:rgba(0,0,0,.3);pointer-events:none;z-index:4}#dim.open{display:block}</style>"
+            '<div id="dim"></div><div id="bar"><button data-id="back" aria-label="Back">&lt;</button>'
+            '<input data-id="search-field" aria-label="Search the videos" style="flex:1;height:28px">'
+            '<button data-id="go" aria-label="Search">Go</button></div>'
+            '<div id="row"><div role="button" data-id="explore" aria-label="Explore" style="width:40px"></div>'
+            '<div role="button" data-id="search-box" aria-label="Open the search" style="flex:1"></div>'
+            '<div role="button" data-id="voice" aria-label="Voice" style="width:40px"></div></div>'
+            '<p style="margin-top:200px"><a href="#" data-id="below">Below the search</a></p>'
+            "<script>document.querySelector('[data-id=search-box]').addEventListener('click',function(){"
+            "setTimeout(function(){document.getElementById('row').style.display='none';"
+            "document.getElementById('bar').classList.add('open');document.getElementById('dim').classList.add('open');"
+            "location.hash='searching';document.querySelector('[data-id=search-field]').focus()},50)})</script>"
         )
     elif kind == "player-controls":
         body = (
@@ -3702,6 +4535,65 @@ def reader_article(handler, query):
         f"<main>{article}<aside>{ads}<h3>{esc(t['related'])}</h3><ul>{related}</ul></aside></main>"
         f'<footer>{esc(t["footer"])} · <a href="/">All test pages</a></footer>{script}</body></html>'
     )
+
+
+FEED_POSTS = [
+    # (title, link, date, summary). The first links to /reader's second part, whose title ends in
+    # "(2)", so a UI test can tell that Select on the item followed it.
+    ("The oldest tower", "/reader?part=2", "Tue, 15 Dec 2026 09:30:00 +0000",
+     "<p>Built of <b>local</b> stone more than two hundred years ago &amp; still lit every night.</p>"),
+    ("Keepers and their logbooks", "/reader", "Mon, 14 Dec 2026 18:00:00 +0000",
+     "Keepers wound the clockwork, trimmed the wicks and wrote the weather down three times a day."),
+    ("A link that runs a script", "javascript:alert(1)", "Sun, 13 Dec 2026 08:00:00 +0000",
+     "Its link is not a web address, so Reader shows its title as text."),
+]
+
+
+@route("/feed-site")
+def feed_site(handler, query):
+    # A blog's front page (docs/test-pages.md): short teasers, too little text for Reader's article,
+    # and a <link rel="alternate"> to its feed, then its comments' feed, as WordPress lists them.
+    # ?kind=atom links an Atom feed instead; ?kind=other only a feed on the server's other name
+    # (another site, which the browser never fetches); ?kind=none none at all.
+    kind = query.get("kind", [""])[0]
+    port = handler.server.server_port
+    links = {
+        "atom": '<link rel="alternate" type="application/atom+xml" title="Lighthouse Notes (Atom)" href="/feed-site/atom.xml">',
+        "other": f'<link rel="alternate" type="application/rss+xml" title="Elsewhere" href="//{other_host(handler)}:{port}/feed-site/rss.xml">',
+        "none": "",
+    }.get(kind, '<link rel="alternate" type="application/rss+xml" title="Lighthouse Notes" href="/feed-site/rss.xml">'
+          '<link rel="alternate" type="application/rss+xml" title="Lighthouse Notes: comments" href="/feed-site/comments.xml">')
+    esc = html.escape
+    teasers = "".join(f'<li><a href="{esc(link)}">{esc(title)}</a></li>' for title, link, _, _ in FEED_POSTS[:2])
+    return (
+        '<!doctype html><html lang="en"><head><meta charset=utf-8><meta name="viewport" content="width=device-width">'
+        f"<title>Lighthouse Notes</title>{links}<style>{STYLE}</style></head><body>"
+        f'<h1>Lighthouse Notes</h1><ul>{teasers}</ul><p><a href="/">All test pages</a></p></body></html>'
+    )
+
+
+def feed_file(path):
+    # /feed-site's feeds: (body, content type), or None for another path.
+    esc = html.escape
+    if path in ("/feed-site/rss.xml", "/feed-site/comments.xml"):
+        posts = FEED_POSTS if path.endswith("rss.xml") else [("A comment", "/reader", FEED_POSTS[0][2], "Nice tower.")]
+        items = "".join(
+            f"<item><title>{esc(t)}</title><link>{esc(link)}</link><pubDate>{d}</pubDate>"
+            f"<description>{esc(summary)}</description></item>"
+            for t, link, d, summary in posts
+        )
+        body = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Lighthouse Notes</title>'
+                f"<link>/feed-site</link>{items}</channel></rss>")
+        return body, "application/rss+xml; charset=utf-8"
+    if path == "/feed-site/atom.xml":
+        entries = "".join(
+            f'<entry><title>{esc(t)}</title><link href="{esc(link)}"/><updated>2026-12-1{5 - i}T09:30:00Z</updated>'
+            f'<summary type="html">{esc(summary)}</summary></entry>'
+            for i, (t, link, _, summary) in enumerate(FEED_POSTS)
+        )
+        body = f'<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Lighthouse Notes (Atom)</title>{entries}</feed>'
+        return body, "application/atom+xml; charset=utf-8"
+    return None
 
 
 # ---- Demo sites for the README's screenshots (scripts/screenshots/run.mts) --------------------
@@ -4384,6 +5276,25 @@ GM_getTab(function (tab) { document.documentElement.dataset.wbAnswered = String(
 """
 
 
+# C44: a script that hears full screen (GM_addFullscreenListener, this browser's own API) on
+# /fullscreen, the page's element full screen and the browser's video player each, and reports
+# every change to /userscripts/hooks/report (kind=fullscreen). It runs among the page's scripts:
+# the grant is page-safe.
+FULLSCREEN_USERSCRIPT = """// ==UserScript==
+// @name         WB Full Screen Sample
+// @namespace    wb-test
+// @version      1.0
+// @description  Reports when the page or the browser's video player enters or leaves full screen
+// @match        http://*/fullscreen*
+// @grant        GM_addFullscreenListener
+// @noframes
+// ==/UserScript==
+var report = function (event) { fetch('/userscripts/hooks/report?kind=fullscreen&event=' + event); };
+GM_addFullscreenListener(function (e) { report(e.kind + '-' + e.fullscreen); });
+report('started');
+"""
+
+
 # The same as WB Reply Hook Sample, but from document start and in frames too, so it is in a frame
 # the page prepared before its first document (docs/bugs/2026-12-03-prepared-frame-reads-launch-names.md).
 # `privacy.md` called such a script out of the page's reach.
@@ -4724,6 +5635,8 @@ def userscripts(handler, query):
         + '<p><a href="/userscripts/sample.user.js">Install WB Sample (own world, storage, @require, '
         "GM_xmlhttpRequest)</a></p>"
         '<p><a href="/userscripts/page.user.js">Install WB Page World Sample (@grant none)</a></p>'
+        '<p><a href="/userscripts/fullscreen.user.js">Install WB Full Screen Sample (GM_addFullscreenListener; '
+        'then open /fullscreen)</a></p>'
         '<p><a href="/userscripts/bump">Publish a new version of WB Sample</a></p>'
         '<iframe src="/userscripts?frame=1" style="width:90%; height:300px"></iframe>'
         "<p>Expect after installing both and reloading: the boxes turn green; the server log shows "
@@ -5579,6 +6492,35 @@ def trusted_click(handler, query):
     )
 
 
+@route("/trusted-select")
+def trusted_select(handler, query):
+    # Does a choice in a <select> count as the user's? Like AdGuard Popup Blocker's notice, the
+    # page's change handler acts only on a trusted event. The select sits where the pointer
+    # starts; each change reports to /trusted-click/state (`kind=report`, `what=select`) with
+    # isTrusted, the value, user activation and whether the handler acted. ?open=1 also asks for
+    # a window from the handler, as the notice's "Show" does (`open=window|null`, and the window
+    # loads /trusted-click/popup).
+    open_window = "true" if query.get("open", ["0"])[0] == "1" else "false"
+    return page(
+        "Trusted select",
+        "<select id=target style='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);"
+        "font-size:40px;padding:20px'>"
+        "<option value=none disabled selected>Choose</option><option value=first>First</option>"
+        "<option value=second>Second</option></select>"
+        "<p>The change handler ignores an untrusted event, as AdGuard Popup Blocker's notice does. "
+        "Each change reports to <code>/trusted-click/state</code>.</p>"
+        "<script>var target = document.getElementById('target');"
+        "target.addEventListener('change', function (e) {"
+        "  var ua = navigator.userActivation, active = ua ? ua.isActive : 'none', opened = 'skip';"
+        f"  if (e.isTrusted && {open_window}) {{"
+        "    try { opened = window.open('/trusted-click/popup?where=select') ? 'window' : 'null'; }"
+        "    catch (err) { opened = 'threw'; } }"
+        "  fetch('/trusted-click/report?what=select&trusted=' + e.isTrusted + '&value=' + target.value +"
+        "    '&active=' + active + '&acted=' + (e.isTrusted ? 1 : 0) + '&open=' + opened);"
+        "});</script>",
+    )
+
+
 @route("/trusted-click-frame")
 def trusted_click_frame(handler, query):
     return (
@@ -6061,6 +7003,30 @@ def mirrors(handler, query):
         + "; }, 1000);</script>"
         "<p>Expect: Play Video plays the whole film: the segments the other name refuses come from this "
         "host. With bad=single, Can't Play This Video says the server answered 429.</p>",
+    )
+
+
+@route("/iframe-seek")
+def iframe_seek(handler, query):
+    # The film site's source B froze after a long seek in the native player, with the check on and
+    # off (docs/bugs/2026-12-05-film-source-stalls-after-seek.md). Its stream, rebuilt from
+    # generated media: an hour-long master with an AUDIO playlist, two video renditions of 10 s .ts
+    # segments and an I-frame playlist of byte ranges inside the first rendition's segments
+    # (make_iframe_seek). The page reports its video's time every second (/test-state
+    # "iframe-seek"); /test-state's "iframe-seek-requests" counts each segment and range asked for.
+    # ?delay=N (ms, at most 2000) answers each segment N ms late, as a distant CDN does.
+    start_iframe_seek()
+    delay = query.get("delay", ["0"])[0]
+    folder = f"slow-{int(delay)}/" if delay.isdigit() and 0 < int(delay) <= 2000 else ""
+    return page(
+        "I-frame playlist of byte ranges",
+        f'<video id=v playsinline controls preload=none width=640 src="/iframe-seek/media/{folder}master.m3u8"></video>'
+        "<script>var v = document.getElementById('v'); setInterval(function () { "
+        + pack_report("iframe-seek", "t=' + v.currentTime.toFixed(1) + '&paused=' + v.paused + '")
+        + "; }, 1000);</script>"
+        "<p>Expect: Play Video plays; seeks far ahead and back (the phone's seek to 3000 s, skips of "
+        "600 s) land and play on. The stream renders once, in the background, for about two minutes after "
+        "this page's first load.</p>",
     )
 
 
@@ -6792,6 +7758,65 @@ class Handler(BaseHTTPRequestHandler):
             if "reset" in parse_qs(url.query):
                 STATE.pop("trusted-click", None)
             return self.send(200, json.dumps(STATE.get("trusted-click", [])), "application/json")
+        if url.path.startswith("/player-subs/"):
+            STATE.setdefault("player-subs", []).append(
+                {
+                    "path": url.path,
+                    "host": self.headers.get("Host") or "",
+                    "referer": self.headers.get("Referer") or "",
+                    "at": round(time.time(), 2),
+                }
+            )
+            del STATE["player-subs"][:-100]
+            if url.path.endswith("/thumbs.vtt"):
+                return self.send(
+                    200, "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n/sprite.jpg#xywh=0,0,160,90\n", "text/vtt"
+                )
+            line = "English player line" if url.path.endswith("/en.vtt") else "Turkish player line"
+            return self.send(200, f"WEBVTT\n\n00:00:00.000 --> 00:01:00.000\n{line}\n", "text/vtt")
+        if url.path in (
+            "/wrapped-player/report",
+            "/fetched-subtitles/report",
+            "/late-subtitles/report",
+            "/player-captions/report",
+        ):
+            name = url.path.split("/")[1]
+            STATE.setdefault(name, []).append({k: v[0] for k, v in parse_qs(url.query).items()})
+            return self.send(204, "")
+        if url.path == "/stream-choice/report":
+            STATE["stream-choice-page"] = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": time.time()}
+            return self.send(204, "")
+        if url.path.startswith("/stream-choice/"):
+            return self.send_stream_choice(url)
+        if url.path.startswith("/late-subs/"):
+            STATE.setdefault("late-subs", []).append(
+                {"path": url.path, "referer": self.headers.get("Referer") or "", "at": round(time.time(), 2)}
+            )
+            del STATE["late-subs"][:-100]
+            line = "Late track line" if url.path.endswith("/tr.vtt") else "Late fetched line"
+            return self.send(200, f"WEBVTT\n\n00:00:00.000 --> 00:00:30.000\n{line}\n", "text/vtt")
+        if url.path.startswith("/fetched-subs/"):
+            STATE.setdefault("fetched-subs", []).append(
+                {
+                    "path": url.path,
+                    "host": self.headers.get("Host") or "",
+                    "referer": self.headers.get("Referer") or "",
+                    "agent": (self.headers.get("User-Agent") or "")[:50],
+                    "at": round(time.time(), 2),
+                }
+            )
+            del STATE["fetched-subs"][:-100]
+            if url.path.endswith("/thumbs.vtt"):
+                return self.send(
+                    200,
+                    "WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n/sprite.jpg#xywh=0,0,160,90\n",
+                    "text/vtt",
+                )
+            if url.path.endswith(".srt"):
+                return self.send(
+                    200, "1\r\n00:00:00,500 --> 00:00:25,000\r\nFetched SubRip line\r\n", "text/plain; charset=utf-8"
+                )
+            return self.send(200, "WEBVTT\n\n00:00:00.500 --> 00:00:25.000\nFetched line one\n", "text/vtt")
         if url.path == "/iphone-subtitles/report":
             STATE.setdefault("iphone-subtitles", []).append({k: v[0] for k, v in parse_qs(url.query).items()})
             return self.send(204, "")
@@ -6802,6 +7827,22 @@ class Handler(BaseHTTPRequestHandler):
             if "reset" in parse_qs(url.query):
                 STATE.pop("fields", None)
             return self.send(200, json.dumps(STATE.get("fields", [])), "application/json")
+        if url.path == "/popup-window/report":
+            entry = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": str(round(time.time(), 2))}
+            STATE.setdefault("popup-window", []).append(entry)
+            return self.send(204, "")
+        if url.path == "/popup-window/state":
+            if "reset" in parse_qs(url.query):
+                STATE.pop("popup-window", None)
+            return self.send(200, json.dumps(STATE.get("popup-window", [])), "application/json")
+        if url.path == "/popup-form/report":
+            entry = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": str(round(time.time(), 2))}
+            STATE.setdefault("popup-form", []).append(entry)
+            return self.send(204, "")
+        if url.path == "/popup-form/state":
+            if "reset" in parse_qs(url.query):
+                STATE.pop("popup-form", None)
+            return self.send(200, json.dumps(STATE.get("popup-form", [])), "application/json")
         if url.path == "/popup-guard/report":
             entry = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": str(round(time.time(), 2))}
             STATE.setdefault("popup-guard", []).append(entry)
@@ -6969,6 +8010,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, "")
         if url.path in (
             "/reattach/report",
+            "/cert-visit/report",
             "/click-catcher/report",
             "/visibility/report",
             "/script-cues/report",
@@ -6977,11 +8019,18 @@ class Handler(BaseHTTPRequestHandler):
             "/shadow-video/report",
             "/redirects/report",
             "/blocked-page/report",
+            "/allowed-sites/report",
+            "/third-party/report",
             "/skip-controls/report",
             "/audio/report",
             "/frame-video/report",
             "/playlist-schemes/report",
             "/mirrors/report",
+            "/iframe-seek/report",
+            "/video-end/report",
+            "/small-targets/report",
+            "/lazy-video/report",
+            "/keys/report",
             "/hostile-range/report",
             "/faults/report",
             "/wk-fullscreen/report",
@@ -6992,6 +8041,8 @@ class Handler(BaseHTTPRequestHandler):
             name = url.path.split("/")[1]
             if name == "visibility" and "event" in report:
                 STATE.setdefault("visibility-events", []).append(report)
+            elif name == "keys" and "event" in report:
+                STATE.setdefault("keys-events", []).append(report)
             else:
                 STATE[name] = report
             return self.send(204, "")
@@ -7001,6 +8052,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_schemes(url)
         if url.path.startswith("/mirrors/"):
             return self.send_mirrors(url)
+        if url.path.startswith("/iframe-seek/media/"):
+            return self.send_iframe_seek(url)
         if url.path.startswith("/faults/media/"):
             return self.send_faults(url)
         if url.path == "/hostile-range/film.mp4":
@@ -7163,6 +8216,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, HOOK_USERSCRIPT, "text/javascript; charset=utf-8")
         if url.path == "/userscripts/frames.user.js":
             return self.send(200, FRAME_HOOK_USERSCRIPT, "text/javascript; charset=utf-8")
+        if url.path == "/userscripts/fullscreen.user.js":
+            return self.send(200, FULLSCREEN_USERSCRIPT, "text/javascript; charset=utf-8")
         if url.path == "/userscripts/lib.js":
             return self.send(200, "function wbSampleLib() { return 'ok'; }\n", "text/javascript; charset=utf-8")
         if url.path == "/userscripts/data.json":
@@ -7177,6 +8232,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/icons/") and os.path.basename(url.path) in ICONS:
             size, rgb = ICONS[os.path.basename(url.path)]
             return self.send(200, png(size, rgb), "image/png")
+        if feed_file(url.path):
+            body, kind = feed_file(url.path)
+            return self.send(200, body, kind)
         if url.path == "/reader/picture.svg":
             # The picture in /reader's article: a sky, a sea and a tower.
             svg = (
@@ -7215,6 +8273,9 @@ class Handler(BaseHTTPRequestHandler):
             if kind.startswith("multipart/form-data"):
                 return self.send(200, kind.split(";")[0] + ";" + str(len(data)), "text/plain")
             return self.send(200, data, "application/octet-stream")
+        if path == "/popup-form/target":
+            # The form of /popup-form, posted into its window.
+            return self.send(200, popup_form_target(self, "POST", self.rfile.read(length).decode()))
         form = parse_qs(self.rfile.read(length).decode())
         if path == "/login":
             return self.sign_in(form.get("user", [""])[0])
@@ -7813,6 +8874,48 @@ class Handler(BaseHTTPRequestHandler):
         ]
         return self.send(200, "\n".join(lines) + "\n", hls_type)
 
+    def send_stream_choice(self, url):
+        """/stream-choice/<name>/: the playlists of /stream-choice's streams (STREAM_CHOICES), made of
+        the test video's HLS segments, and those segments, each request kept in /test-state
+        "stream-choice" with the stream's name and what was asked for."""
+        match = re.fullmatch(r"/stream-choice/(film|trailer|ad)/(master\.m3u8|index\.m3u8|seg\d{3}\.ts)", url.path)
+        if not match:
+            return self.send(404, "No such stream.", "text/plain")
+        name, file = match.groups()
+        STATE.setdefault("stream-choice", []).append(
+            {"name": name, "file": file, "session": self.headers.get("X-Playback-Session-Id") or "",
+             "at": str(round(time.time(), 2))}
+        )
+        del STATE["stream-choice"][:-300]
+        if file.endswith(".ts"):
+            return self.send_hls(file)
+        hls_type = "application/vnd.apple.mpegurl"
+        if file == "master.m3u8":
+            if name != "film":
+                return self.send(404, "Only the film has a master playlist.", "text/plain")
+            return self.send(
+                200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nindex.m3u8\n", hls_type
+            )
+        try:
+            with open(os.path.join(HLS, "index.m3u8")) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return self.send(404, "No HLS copy; run the server once with ffmpeg on PATH.", "text/plain")
+        segments = [
+            (lines[i + 1], float(line[8:].split(",")[0]))
+            for i, line in enumerate(lines)
+            if line.startswith("#EXTINF:") and i + 1 < len(lines)
+        ]
+        plays = [segments] * STREAM_CHOICES[name]
+        out = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:VOD",
+               f"#EXT-X-TARGETDURATION:{int(max(length for _, length in segments)) + 1}"]
+        for index, play in enumerate(plays):
+            if index > 0:
+                out.append("#EXT-X-DISCONTINUITY")
+            out += [entry for segment, length in play for entry in (f"#EXTINF:{length:.6f},", segment)]
+        out.append("#EXT-X-ENDLIST")
+        return self.send(200, "\n".join(out) + "\n", hls_type)
+
     def send_live(self, name):
         """A live HLS stream made of the test video's full segments played in a loop: a window of
         three segments that moves on by one every segment's length, with a discontinuity where the
@@ -7856,7 +8959,47 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as f:
             self.send(200, f.read(), kind)
 
-    def send_video(self, path=VIDEO):
+    def send_iframe_seek(self, url):
+        """/iframe-seek/media/: the playlists and segments of /iframe-seek (make_iframe_seek). The
+        master is written here; segments answer byte ranges, as the I-frame playlist asks for them.
+        Every request is kept in /test-state's "media" list with its Range and AVFoundation's
+        X-Playback-Session-Id, and counted by name and range in "iframe-seek-requests", so a check
+        sees the same range asked for again and again whether or not the browser's loader is on."""
+        name = os.path.basename(url.path)
+        asked = self.headers.get("Range") or ""
+        slow = re.fullmatch(r"/iframe-seek/media/slow-(\d+)/.*", url.path)
+        STATE.setdefault("media", []).append(
+            {"path": url.path, "range": asked, "session": self.headers.get("X-Playback-Session-Id") or "",
+             "at": round(time.time(), 2)}
+        )
+        del STATE["media"][:-300]
+        counts = STATE.setdefault("iframe-seek-requests", {})
+        counts[f"{name} {asked}".strip()] = counts.get(f"{name} {asked}".strip(), 0) + 1
+        start_iframe_seek()
+        if not os.path.exists(os.path.join(IFRAME_SEEK, "iframes-f1-v1-a2.m3u8")):
+            return self.send(503, "The I-frame test stream is still rendering, or ffmpeg is missing.", "text/plain")
+        hls_type = "application/vnd.apple.mpegurl"
+        if name == "master.m3u8":
+            text = (
+                "#EXTM3U\n"
+                '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="Original",DEFAULT=YES,AUTOSELECT=YES,'
+                'URI="index-f1-a1.m3u8"\n'
+                '#EXT-X-STREAM-INF:BANDWIDTH=220000,RESOLUTION=480x270,AUDIO="audio0"\nindex-f1-v1-a2.m3u8\n'
+                '#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=320x180,AUDIO="audio0"\nindex-f2-v1-a2.m3u8\n'
+                '#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=60000,RESOLUTION=480x270,URI="iframes-f1-v1-a2.m3u8"\n'
+            )
+            return self.send(200, text, hls_type)
+        path = os.path.join(IFRAME_SEEK, name)
+        if not re.fullmatch(r"(index|iframes)-[a-z0-9-]+\.m3u8|seg-\d+-[a-z0-9-]+\.ts", name) or not os.path.isfile(path):
+            return self.send(404, "No such file.", "text/plain")
+        if name.endswith(".m3u8"):
+            with open(path, "rb") as f:
+                return self.send(200, f.read(), hls_type)
+        if slow:
+            time.sleep(min(int(slow.group(1)), 2000) / 1000)
+        return self.send_video(path, "video/mp2t")
+
+    def send_video(self, path=VIDEO, kind="video/mp4"):
         if not os.path.exists(path):
             return self.send(404, "Run the server once with ffmpeg on PATH to render the test video.", "text/plain")
         size = os.path.getsize(path)
@@ -7876,7 +9019,7 @@ class Handler(BaseHTTPRequestHandler):
         headers = [("Accept-Ranges", "bytes")]
         if status == 206:
             headers.append(("Content-Range", f"bytes {start}-{end}/{size}"))
-        self.send(status, data, "video/mp4", headers)
+        self.send(status, data, kind, headers)
 
 
 def make_video(path=VIDEO, rate=30, seconds=30):
@@ -7987,6 +9130,126 @@ def make_hls_split():
         print(f"Rendered {HLS_SPLIT}")
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"No split HLS copy ({error}); /playlist-schemes?kind=named-* will not load.", file=sys.stderr)
+
+
+def iframe_ranges(path):
+    """The key frames of an MPEG-TS file: (offset, length, PTS in seconds) for each, the range
+    running from the TS packet that starts the key frame's PES packet to the next video PES packet,
+    as a packager's I-frame playlist has it. Reads the PAT and PMT for the video's PID; a key frame
+    is a video PES start whose adaptation field sets random_access_indicator."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pmt_pid = video_pid = None
+    starts = []
+    for offset in range(0, len(data) - 187, 188):
+        packet = data[offset:offset + 188]
+        if packet[0] != 0x47:
+            continue
+        unit_start = packet[1] & 0x40
+        pid = ((packet[1] & 0x1F) << 8) | packet[2]
+        adaptation = (packet[3] >> 4) & 2
+        payload = 4 + (1 + packet[4] if adaptation else 0)
+        if not unit_start or payload >= 188:
+            continue
+        if pid == 0 and pmt_pid is None:
+            section = packet[payload + 1 + packet[payload]:]
+            for at in range(8, 8 + ((((section[1] & 0x0F) << 8) | section[2]) - 9), 4):
+                if (section[at] << 8) | section[at + 1]:
+                    pmt_pid = ((section[at + 2] & 0x1F) << 8) | section[at + 3]
+                    break
+        elif pid == pmt_pid and video_pid is None:
+            section = packet[payload + 1 + packet[payload]:]
+            end = 3 + (((section[1] & 0x0F) << 8) | section[2]) - 4
+            at = 12 + (((section[10] & 0x0F) << 8) | section[11])
+            while at + 5 <= end:
+                if section[at] in (0x1B, 0x24):  # H.264, HEVC
+                    video_pid = ((section[at + 1] & 0x1F) << 8) | section[at + 2]
+                    break
+                at += 5 + (((section[at + 3] & 0x0F) << 8) | section[at + 4])
+        elif pid == video_pid:
+            key = adaptation and packet[4] > 0 and packet[5] & 0x40
+            pes = packet[payload:]
+            pts = None
+            if pes[:3] == b"\x00\x00\x01" and pes[7] & 0x80:
+                b = pes[9:14]
+                pts = (((b[0] >> 1) & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15 | b[3] << 7 | b[4] >> 1) / 90000
+            starts.append((offset, bool(key), pts))
+    frames = []
+    for i, (offset, key, pts) in enumerate(starts):
+        if key:
+            end = starts[i + 1][0] if i + 1 < len(starts) else len(data)
+            frames.append((offset, end - offset, pts))
+    return frames
+
+
+IFRAME_SEEK_RENDER = threading.Lock()
+IFRAME_SEEK_STARTED = False
+
+
+def start_iframe_seek():
+    """Starts make_iframe_seek in the background, once per server, on the first request for
+    /iframe-seek or its media. Rendering at every server start would cost each worktree's first
+    start, the gate's and every agent's UI tests, two minutes of ffmpeg while tests run."""
+    global IFRAME_SEEK_STARTED
+    with IFRAME_SEEK_RENDER:
+        if IFRAME_SEEK_STARTED:
+            return
+        IFRAME_SEEK_STARTED = True
+    threading.Thread(target=make_iframe_seek, daemon=True).start()
+
+
+def make_iframe_seek():
+    """The film site's source B as a test stream (/iframe-seek): an hour-long master with one AUDIO
+    playlist, two video renditions that carry a second audio track (10 s .ts segments, a key frame
+    every 5 s) and an I-frame playlist whose entries are #EXT-X-BYTERANGE ranges inside the first
+    rendition's segments, named as that packager names them. Small pictures at 10 frames a second
+    keep it about 140 MB and two minutes of ffmpeg on two threads; rendered once, in the background,
+    on the first request for it (start_iframe_seek)."""
+    done = os.path.join(IFRAME_SEEK, "iframes-f1-v1-a2.m3u8")
+    if os.path.exists(done):
+        return
+    os.makedirs(IFRAME_SEEK, exist_ok=True)
+    seconds = IFRAME_SEEK_SECONDS
+    sources = [
+        "-f", "lavfi", "-i", f"testsrc=size=480x270:rate=10:duration={seconds}",
+        "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
+    ]
+    video = ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "50", "-keyint_min", "50",
+             "-sc_threshold", "0", "-force_key_frames", "expr:gte(t,n_forced*5)"]
+    hls = ["-f", "hls", "-hls_time", "10", "-hls_playlist_type", "vod", "-start_number", "1"]
+    outputs = [
+        ("f1-v1-a2", ["-map", "0:v", "-map", "1:a", *video, "-b:v", "120k", "-c:a", "aac", "-b:a", "32k"]),
+        ("f2-v1-a2", ["-map", "0:v", "-map", "1:a", *video, "-vf", "scale=320:180", "-b:v", "60k",
+                      "-c:a", "aac", "-b:a", "32k"]),
+        ("f1-a1", ["-map", "1:a", "-c:a", "aac", "-b:a", "32k"]),
+    ]
+    try:
+        for name, codec in outputs:
+            subprocess.run(
+                ["ffmpeg", "-loglevel", "error", "-y", *sources, *codec, "-threads", "2", *hls,
+                 "-hls_segment_filename", os.path.join(IFRAME_SEEK, f"seg-%d-{name}.ts"),
+                 os.path.join(IFRAME_SEEK, f"index-{name}.m3u8")],
+                check=True,
+            )
+        lines = ["#EXTM3U", "#EXT-X-TARGETDURATION:5", "#EXT-X-ALLOW-CACHE:YES", "#EXT-X-PLAYLIST-TYPE:VOD",
+                 "#EXT-X-VERSION:4", "#EXT-X-MEDIA-SEQUENCE:1", "#EXT-X-I-FRAMES-ONLY"]
+        frames = []
+        for number in range(1, seconds // 10 + 2):
+            segment = f"seg-{number}-f1-v1-a2.ts"
+            path = os.path.join(IFRAME_SEEK, segment)
+            if os.path.exists(path):
+                frames += [(segment, *frame) for frame in iframe_ranges(path)]
+        first = frames[0][3]
+        for i, (segment, offset, length, pts) in enumerate(frames):
+            following = frames[i + 1][3] if i + 1 < len(frames) else first + seconds
+            lines += [f"#EXTINF:{following - pts:.3f},", f"#EXT-X-BYTERANGE:{length}@{offset}", segment]
+        lines.append("#EXT-X-ENDLIST")
+        with open(done + ".part", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(done + ".part", done)
+        print(f"Rendered {IFRAME_SEEK} ({len(frames)} key frames)")
+    except (OSError, subprocess.CalledProcessError, IndexError) as error:
+        print(f"No I-frame test stream ({error}); /iframe-seek will not load.", file=sys.stderr)
 
 
 def addresses(port):
@@ -8149,8 +9412,6 @@ def main():
     if https_port:
         serve_https(https_port)
     for port in args.also_port:
-        import threading
-
         extra = ThreadingHTTPServer(("0.0.0.0", port), Handler)
         threading.Thread(target=extra.serve_forever, daemon=True).start()
         print(f"Also serving at http://127.0.0.1:{port}/", flush=True)

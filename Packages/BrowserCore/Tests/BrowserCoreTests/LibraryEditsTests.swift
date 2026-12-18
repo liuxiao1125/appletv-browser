@@ -9,6 +9,7 @@ struct LibraryMark: LibraryBookmark, Equatable {
     var title: String
     var url: URL
     var isFavorite: Bool
+    var opensAsApp: Bool?
 }
 
 private func mark(_ title: String, _ host: String, favorite: Bool = false) -> LibraryMark {
@@ -86,6 +87,44 @@ private func records(_ change: BookmarkBatch.Change<LibraryMark>) -> [LibraryMar
         #expect(BookmarkBatch.editing(all, id: UUID(), title: "x", url: url) == .gone)
         // An empty title becomes the site's name, as a new bookmark's does.
         #expect(records(BookmarkBatch.editing(all, id: b.id, title: "", url: url))?[1].title == "news.example")
+    }
+
+    @Test("An edit changes only the fields it names: a phone's older copy of the list cannot undo a newer change")
+    func editKeepsWhatItDoesNotName() throws {
+        // Another phone (or the TV) renamed b and turned Open as App on after this phone read the
+        // list; this phone then changes only the address. The rename and the switch stay.
+        var newer = all
+        newer[0].opensAsApp = true
+        newer[1].title = "Renamed elsewhere"
+        let url = URL(string: "https://moved.example/")!
+        let moved = try #require(records(BookmarkBatch.editing(newer, id: b.id, url: url)))
+        #expect(moved[1].title == "Renamed elsewhere" && moved[1].url == url)
+        // Open as App alone: the name and address stay as the TV has them.
+        let app = try #require(records(BookmarkBatch.editing(newer, id: a.id, opensAsApp: false)))
+        #expect(app[0].opensAsApp == nil && app[0].title == newer[0].title && app[0].url == newer[0].url)
+        #expect(app[1] == newer[1])
+        // A title alone that is empty takes the name of the address the bookmark has.
+        #expect(records(BookmarkBatch.editing(newer, id: b.id, title: ""))?[1].title == "b.example")
+        // A new address alone is still checked against the others.
+        #expect(BookmarkBatch.editing(newer, id: b.id, url: URL(string: "http://www.a.example")!) == .exists)
+    }
+
+    @Test("Open as App rides on the phone's edit: a favourite takes it and gives it back; a plain bookmark never does")
+    func editOpenAsApp() throws {
+        let on = try #require(
+            records(BookmarkBatch.editing(all, id: a.id, title: a.title, url: a.url, opensAsApp: true)))
+        #expect(on[0].opensAsApp == true)
+        // Off is written as nothing, so a bookmark that is no app stores no field.
+        let off = try #require(
+            records(BookmarkBatch.editing(on, id: a.id, title: a.title, url: a.url, opensAsApp: false)))
+        #expect(off[0].opensAsApp == nil)
+        // An edit without the switch (an older panel, a plain bookmark's dialog) leaves it as it was.
+        let kept = try #require(records(BookmarkBatch.editing(on, id: a.id, title: "Renamed", url: a.url)))
+        #expect(kept[0].opensAsApp == true)
+        // Only a favourite opens as an app: the start page and the Top Shelf show only favourites.
+        let plain = try #require(
+            records(BookmarkBatch.editing(all, id: b.id, title: b.title, url: b.url, opensAsApp: true)))
+        #expect(plain[1].opensAsApp == nil)
     }
 
     @Test("An edit that makes the bookmarks larger is refused once they would leave their share; a shorter one is not")
@@ -200,12 +239,12 @@ private func records(_ change: BookmarkBatch.Change<LibraryMark>) -> [LibraryMar
             site: "example.com", requestAs: .desktop, dark: .on, pointer: .smartFocus, autoplay: false, popups: .block,
             javaScript: false, minimumFontSize: 14, textSize: 125, boldText: false, hideStickyBars: true, strict: true,
             referrer: .omitted, tabSwitch: .keepPlaying, fullScreen: .site, videoStart: .native, clickThrough: true,
-            redirects: .block, reader: true, likeIPhone: false)
+            redirects: .block, reader: true, likeIPhone: false, thirdParty: .video, allowedHosts: ["player.example"])
         let expected: [WebsiteSettingsIndex.Kind: String] = [
             .requestAs: "desktop", .dark: "on", .pointer: "smartFocus", .autoplay: "block", .popups: "block",
             .javaScript: "off", .minimumFontSize: "14", .textSize: "125", .boldText: "off", .hideStickyBars: "on",
             .strict: "on", .referrer: "none", .tabSwitch: "keepPlaying", .fullScreen: "site", .videoStart: "native",
-            .clickThrough: "on", .redirects: "block", .reader: "on", .likeIPhone: "off",
+            .clickThrough: "on", .redirects: "block", .reader: "on", .likeIPhone: "off", .thirdParty: "video",
         ]
         for kind in WebsiteSettingsIndex.Kind.allCases {
             #expect(kind.value(in: record) == expected[kind], "\(kind)")

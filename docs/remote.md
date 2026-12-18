@@ -14,7 +14,8 @@ encryption, the panel's files and the built loader in `Panel/`, the
 secure transport in `WebTransport/`, the certificate in
 `RemoteCertificate.swift` and `RemoteCertificates.swift`, what the phone
 may see of a screen in `RemoteScreen.swift`, the code's secret and the
-phones' credentials in `RemoteKeys.swift`), the list of paired phones in
+phones' credentials in `RemoteKeys.swift`, the browser's mark in
+`BrowserMark.swift`), the list of paired phones in
 BrowserCore's `PairedPhones.swift` and Settings' `PairedPhoneRow.swift`,
 the loader's source in
 `Packages/BrowserCore/Loader/src` (built by `scripts/remote/loader.mts`
@@ -109,10 +110,11 @@ scripts look. Neither kind reads, stores or forgets a base.
    used last. Safari's history still keeps the address as it arrived,
    fragment included (iOS 27.2 simulator, 2026-11-08,
    [`design/open-on-tv.md`](design/open-on-tv.md)); the code there is
-   used up or replaced within minutes. Safari may delete this storage after
-   seven days of Safari use without a tap on the page, which was never
-   seen here ([`2026-11-08-safari-drops-pairing.md`](bugs/2026-11-08-safari-drops-pairing.md), Possible: Safari may drop a phone's
-   pairing).
+   used up or replaced within minutes. Safari may delete this storage
+   after about 30 days of Safari use without a tap on the page (WebKit's
+   page says 7; never seen here). The phone then scans the code again and
+   the TV replaces its old entry (step 8;
+   [`2026-11-08-safari-drops-pairing.md`](bugs/2026-11-08-safari-drops-pairing.md)).
 4. From a secret both sides derive, with SHA-512 (`nacl.hash` in the
    TV's copy of the loader, `crypto.subtle` in the public one, CryptoKit
    on the TV):
@@ -146,6 +148,22 @@ scripts look. Neither kind reads, stores or forgets a base.
    paired and last seen, and the transport it last used. At most 8 phones;
    a ninth enrolment ends with 4429 and the loader says to remove one on
    the TV.
+8. **The browser's mark.** Every load of the TV's page (`GET /`) sets a
+   cookie, `tvremote_browser`: 16 random bytes, `HttpOnly`, `Path=/`,
+   `SameSite=Lax`, 400 days, host-only. A load that sends a valid one gets
+   the same value back, so a browser that uses the remote keeps it. The
+   WebSocket's handshake carries it, and the TV keeps a digest of it (the
+   first 16 bytes of SHA-256 over `tvremote/v2/mark`, a newline and the
+   value) with the phone that enrolled or last connected with it
+   (`BrowserMark`, `RemoteKeys.marks`, the record's `m`). Safari deletes
+   the loader's `localStorage` but keeps a cookie a server set, so a
+   browser that lost its pairing comes back with its mark. When an
+   enrolment carries the mark of a paired phone that is not connected, the
+   TV revokes that phone's credential, drops its entry and gives the new
+   one its name: the phone stays listed once, also with eight phones
+   paired. A connected phone is never replaced; that enrolment is another
+   tab of the same browser and adds a phone. The secure transport carries
+   no cookies, so this covers the TV's own page only.
 
 ### Paired phones
 
@@ -191,8 +209,11 @@ every credential. A removed phone that was not connected learns it the
 next time it connects: the TV answers its credential with 4401, and the
 loader forgets the pairing and asks to scan the code.
 
-A phone that lost its storage, or whose `enrolled` answer never arrived,
-enrols again and is listed twice; remove the stale row.
+A phone that lost its storage enrols again in its old row's place
+(Pairing, step 8). One whose cookie went too (Clear History and Website
+Data, another browser, Private Browsing), one on the public page, or one
+whose `enrolled` answer never arrived is listed twice; remove the stale
+row, which says when it was last seen.
 
 ### The one-time code
 
@@ -230,9 +251,12 @@ each):
   still enrol; that uses it up (4410 for it from then on) and leaves the
   code on screen as it is. After the grace it is an unknown token (4401,
   "no longer valid"), and a session still open with it that has not
-  enrolled is closed with 4401 (the server checks every 2 s). So at most
-  two codes pair at any moment. Remove, Forget All and the expiry below
-  end a grace at once.
+  enrolled is closed with 4401 (the server checks every 2 s). A session
+  opened with the code on screen is not touched when a grace or a
+  transfer secret ends; only replacing that code closes it
+  ([`2026-12-18-new-code-session-closed-by-grace-end.md`](bugs/2026-12-18-new-code-session-closed-by-grace-end.md)).
+  So at most two codes pair at any moment. Remove, Forget All and the
+  expiry below end a grace at once.
 - When the Phone Remote screen closes, the code stays valid for two more
   minutes and is then replaced (`CodeSchedule.closedGrace`); opening the
   screen again in time keeps it. The grace is for a phone that scanned the
@@ -241,7 +265,9 @@ each):
   code seen just before the screen closed stays valid up to two minutes,
   longer than a minute on screen; shortening `closedGrace` would close
   that gap.
-- The app checks the schedule with its state tick, twice a second while
+- The typed code (below) has a secret and a schedule of its own, longer
+  than the QR code's.
+- The app checks the schedules with its state tick, twice a second while
   the server runs (`PhoneRemote.checkCodeSchedule`), on the monotonic
   uptime clock.
 
@@ -250,15 +276,40 @@ means the Phone Remote screen.
 
 ### The typed code
 
-For a phone that cannot scan, the Phone Remote screen shows the same code
-as seven characters under the QR code ("Or type K7Q-4MZ8", `ShortCode`):
-digits and capitals without 0, 1, I, L and O. It is made from the QR
-code's secret (the first 8 bytes of SHA-512(`tvremote/v2/short-of` ‖
-secret), in base 31), so it rotates, expires and is used up with it: the
-two are one code. The "Not paired" page has a field, "Or type the code
-shown under it on the TV". The page turns what was typed into a secret
-(the first 32 bytes of SHA-512(`tvremote/v2/short` ‖ the seven
+For a phone that cannot scan, the Phone Remote screen shows a code of
+seven characters under the QR code ("Or type K7Q-4MZ8", `ShortCode`):
+digits and capitals without 0, 1, I, L and O. Under it a line says where
+to type it: "No camera? Open http://<host>:<port> in your phone's browser
+and type the code." The address is always the TV's own page, also with
+Shared chosen, because the public page takes a typed code only from a
+phone that paired before. The "Not paired" page has a field, "Or type the
+code shown under it on the TV". The page turns what was typed into a
+secret (the first 32 bytes of SHA-512(`tvremote/v2/short` ‖ the seven
 characters)), which gives a token and a key like any other, and connects.
+
+The seven characters come from a secret of their own (the first 8 bytes of
+SHA-512(`tvremote/v2/short-of` ‖ secret), in base 31; `RemoteKeys.typedCode`),
+not from the QR code's, so the two change on their own schedules
+(`CodeSchedule(.typed)`; C59, 2026-12-18):
+
+- **On screen it changes every 3 minutes** (`CodeSchedule.typedRotation`),
+  and the code it replaced still pairs for 2 minutes more
+  (`CodeSchedule.typedRotationGrace`). So whenever someone reads it, it
+  pairs for at least 2 minutes after; at most two typed codes pair at
+  once.
+- Like the QR code, it is one-time (its enrolment makes a new one; the QR
+  code stays), it is replaced two minutes after the screen closes and at
+  every launch, and Remove and Forget All Phones replace both codes.
+
+Why it may live longer than the QR code: a typed code never pairs on its
+own. The QR code's minute (owner, 2026-11-08) is there so a photo of an
+idle screen stops working; a photo of the typed code still needs someone
+at the TV to choose Allow. Until 2026-12-18 the typed code was made from
+the QR code's secret and changed with it, so it paired for 15 to 75 s
+after it was read. The new-user walkthrough needed a little over a minute
+from reading it to typing it on the phone, and failed
+([`2026-12-17-new-user-walkthrough.md`](research/2026-12-17-new-user-walkthrough.md),
+finding 4).
 
 A typed code does not pair at once. When the page asks to enrol, the TV
 uses the code up (a new one appears), answers `{"t":"pending","match":"47"}`
@@ -308,14 +359,16 @@ the address is refused) and against a budget for the whole TV
 (`RemoteServer.typedGuessBudget`: 20, then 20 a minute). While the TV-wide
 budget is used up, even the right typed code is refused like a wrong one,
 so guesses from many addresses cannot add up; the QR code and the phones'
-credentials do not depend on it. A code lives at most 75 s on screen (60 s
-and the 15 s grace) or two minutes after the screen closes plus its time on
-screen, so at most about 3 minutes; in that time the budget allows 20 + 60
-= 80 guesses, a chance of 80 / 2.75 × 10^10, about 3 × 10^-9, per code. A
-right guess still only asks the TV, which shows "Allow a new phone?" and
-a number on no phone of the owner's. The cost: someone failing pairings
-on purpose can keep the typed code from working (the QR code still
-works).
+credentials do not depend on it. A typed code pairs at most 5 minutes:
+3 on screen and the 2-minute grace, or less than 3 on screen and two
+minutes after the screen closes. In that time the budget allows 20 + 100
+= 120 guesses, a chance of 120 / 2.75 × 10^10, about 4.4 × 10^-9, per code
+(before C59: 80 guesses, about 3 × 10^-9). Over an hour the budget allows
+1,220 guesses whatever the codes' lives, and each can hit one of at most
+two codes, so the chance stays under 10^-7 an hour. A right guess still
+only asks the TV, which shows "Allow a new phone?" and a number on no
+phone of the owner's. The cost: someone failing pairings on purpose can
+keep the typed code from working (the QR code still works).
 
 ### Add to Home Screen
 
@@ -565,9 +618,17 @@ three directions of the
   "Private tab" over one, "Start Page" without a page), the connection's
   state when it is not open, and aA at its right for This Site (a sheet).
   A tap on the pill opens This phone: Home or Shared and what each
-  protects against, the status, pointer speed, Rename and Add to Home
-  Screen, which lives only there (owner, 2026-11-08: no chip on the main
-  screen, nothing pushes it). Under the pill, the yellow "Not protected"
+  protects against, the status, the connection, pointer speed, Rename and
+  Add to Home Screen, which lives only there (owner, 2026-11-08: no chip
+  on the main screen, nothing pushes it). The connection (C43,
+  2026-12-18) is the path and the round trip, "Home network · 7 ms" or
+  "Protected connection · 7 ms": the time from a keepalive with a probe
+  number to the TV sending the same number back, timed on the phone when
+  the socket opens, when This phone opens and every 15 s. The answer
+  comes from the server's own queue, not the TV's main thread, so it
+  measures the network and the TV's network stack, not a busy page. It
+  names no address or host: the TV's address is in the page's own URL
+  already, and a screenshot of the sheet should not carry it. Under the pill, the yellow "Not protected"
   banner on the TV's own page (a tap opens This phone) and "Name this
   phone" once after pairing.
 - **"Not protected" closes for good** with its ✕ (owner, 2026-11-08:
@@ -620,17 +681,36 @@ three directions of the
   that. While the TV shows a screen without the pointer, the screen list
   takes the trackpad's place (title, the line under it, value; the TV's
   focus as a tint, a selected choice as a check, destructive buttons last
-  and in red, dimmed rows with a dashed edge). Under both, A's round
-  Back, Menu, Home and Select, in four equal columns; a long label wraps
-  into two balanced lines and hyphenates in the page's language rather
-  than widen its column.
+  and in red, dimmed rows with a dashed edge). On a computer (the page's
+  main pointer hovers and is precise; C39, 2026-12-18) the pad follows
+  the mouse: moving over it moves the TV's pointer, a click clicks, the
+  wheel scrolls, and the hint says so. Capture Mouse, at the pad's lower
+  left, takes the mouse with Pointer Lock: the page's own pointer stops
+  and every move goes to the TV, until Esc
+  ([research](research/2026-12-18-desktop-mouse-mode.md)). Under both,
+  A's round Back, Menu, Home and Select, in four equal columns; a long
+  label wraps into two balanced lines and hyphenates in the page's
+  language rather than widen its column.
 - **Scroll:** a one-finger scroll surface, Page Up and Page Down (one
   scroll command of 500 points each, the most one carries; the protocol
   has no page step), and Zoom Out, the zoom level, Zoom In and Fit to
   Width (with its label beside the icon, owner 2026-11-08).
 - **Type:** the TV's prompt when it asks (a password field for a secure
   one; Fill and Fill and Go), an address or search with Open and Open in
-  New Tab, and the favorites.
+  New Tab, and the favorites. The TV's search screen counts as a prompt
+  ("The TV asks for a search or website"): Fill puts the text in its
+  field, where the TV's suggestions follow it, and Fill and Go searches
+  or opens it as Return on the TV would. The state marks it `search`, with
+  no title and never what the field holds. Before 2026-12-18 the screen
+  said to type on the phone while the phone showed only its own address
+  box
+  ([C61](roadmap/candidates/c61-phone-types-into-tv-search.md)).
+- **The favorites are the start page's:** the ones its shelf shows (the
+  first two rows, `StartPageShelf.shownFavorites`), in its order, each with
+  the tile's title and the tile the TV draws without an icon: the letter
+  and colour of `SiteMonogram`, black or white as on the TV, or the globe
+  for an address. The TV sends the tile, so the phone has no colours of its
+  own to drift. The whole list is in the Library's Favorites.
 - **The address field works as Safari's address bar on the iPhone**
   (owner, 2026-11-15). While it is empty it shows the site on the TV
   (`example.com`) where it would show "Address or search". A tap puts the
@@ -646,7 +726,12 @@ three directions of the
   fills nothing. The address follows the same rule as the title: no
   separate choice for it (decided 2026-11-15, when the field began to
   fill). While a profile waits for its PIN there is no `page` either.
-- **Tabs:** the TV's normal tabs (select, close), New Tab, Tab History and
+- **Tabs:** the TV's normal tabs (select, close), a page's pop-up window
+  among them as a tab of its own, each with the same tile
+  its site's favourite has: the TV sends the letter, colour and ink of
+  `SiteMonogram`, the globe for an address, and nothing for a tab on the
+  start page, which gets the house the TV's sidebar draws (the phone's own
+  eight colours went on 2026-12-17). New Tab, Tab History and
   Library, a sheet with the profile's favourites, bookmarks, history and
   website settings ([The Library on the phone](#the-library-on-the-phone)).
 - **Media:** Now Playing: the seek bar, back and forward 10 s, and
@@ -705,7 +790,7 @@ from the versions before them (2026-12-04). Licences in [`THIRD_PARTY_NOTICES.md
 
 | Request | Answer |
 | --- | --- |
-| `GET /`, `/nacl.js` | The loader and the box it needs on the TV's copy: the same for everyone, no secrets in them. `Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and for the loader the CSP above. |
+| `GET /`, `/nacl.js` | The loader and the box it needs on the TV's copy: the same for everyone, no secrets in them. `Cache-Control: no-store`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and for the loader the CSP above and the browser's mark (Pairing, step 8). |
 | `GET /ws` with `Sec-WebSocket-Protocol: tvremote.v2, tvremote.token.<token>` | The WebSocket. The token travels as a protocol name because a browser cannot add other headers to a WebSocket, and a query string would put it in the address. A token the TV knows (the code's or a phone's) opens it; any other gets the socket and a close with 4401 at once, no hello, and counts as a failed pairing, so a removed phone's loader forgets its credential instead of retrying; a used code gets 4410 the same way. No token, two tokens or a v1 protocol: 401. |
 | anything else | 404, or 405 for any method but GET. |
 
@@ -802,18 +887,18 @@ Phone to TV (`t`), over either transport:
 | `s` | `dx`, `dy` | scrolls what is under the anchor, else the page (times the Scroll Speed setting; [`engine.md`](engine.md#scrolling-what-is-under-the-pointer)) |
 | `c` | | a click under the pointer (`detail` 1) |
 | `d` | | the second click of a double click (`detail` 2) |
-| `open` | `text`, `newTab` | an address or a search, in the tab on screen or a new one |
+| `open` | `text`, `newTab` | an address or a search, in the tab on screen or a new one; the TV's sidebar and toolbar close over it, as for a page chosen on the TV |
 | `open` | `share: true`, `text`, `newTab` (default true) | a link from Open on TV: only an `http` or `https` address; answered with a notice ([Shared links](#shared-links)) |
-| `type` | `text`, `submit` | fills the TV's open text prompt; `submit` presses its Go button |
+| `type` | `text`, `submit` | fills the TV's open text prompt or search screen; `submit` presses its Go button, or Return on the search screen |
 | `tab` | `op`: `select`, `close` with `id`; `new` | tab list actions, normal tabs only |
 | `fav` | `id` | opens a favorite in the tab on screen |
 | `fav` | `op`: `add`; `rename` with `id` and `title` (1 to 200 characters once white space is collapsed); `move` with `id` and `to` (0 to 10,000, a place among the favourites); `delete` with `id` | changes the active profile's favourites ([Bookmarks on the phone](#bookmarks-on-the-phone)); the panel sends `add` and `move`, the Library's Edit and Delete replaced `rename` and `delete` |
 | `lib` | `op`: `bookmarks`; `history` with `q` (the search, may be empty), `from` (0 to 1,000,000) and `count` (1 to 500, default 50); `websites` | reads one of the Library's lists, answered to this phone only ([The Library on the phone](#the-library-on-the-phone)) |
-| `bm` | `op`: `add` with `url`, `title` (may be empty) and `fav`; `edit` with `id`, `title` and `url`; `delete` with `ids`; `favorite` with `ids` and `on`; `sort`; `deleteAll` with `scope` (`favorites` or `all`) | changes the bookmarks; `ids` holds 1 to 300 ids, applied together |
+| `bm` | `op`: `add` with `url`, `title` (may be empty) and `fav`; `edit` with `id` and one or more of `title`, `url` and, for a favourite, `app` (Open as App): only what the phone changed, as a field left out stays as the TV has it; `delete` with `ids`; `favorite` with `ids` and `on`; `sort`; `deleteAll` with `scope` (`favorites` or `all`) | changes the bookmarks; `ids` holds 1 to 300 ids, applied together |
 | `hist` | `op`: `delete` with `ids`; `site` with `id` (an entry of the site); `clear` with `range` (`hour`, `today`, `yesterday`, `all`) | deletes from the profile's history |
 | `web` | `op: reset` with `sites` (1 to 200), or with `site` and `kind` (a `WebsiteSettingsIndex.Kind` name) | resets whole sites, or one setting of one site |
 | `set` | `op`: `get`; `set` with `id` (at most 64 ASCII letters, digits, `.`, `-`, `_`) and `value` (a JSON boolean for a switch, else a string of one line) | reads the settings' description for this phone only, or changes one setting ([Settings on the phone](#settings-on-the-phone)) |
-| `engine` | `op`: `add` with `name`, `url` (with `%s`) and `keyword` (may be left out); `edit` with `id`, `keyword` and, for a custom engine, `name` and `url` together; `delete` with `id` | edits the active profile's search engines |
+| `engine` | `op`: `add` with `name`, `url` (with `%s`) and `keyword` (may be left out); `edit` with `id` and one or more of `keyword` and, for a custom engine, `name` and `url`: only what the phone changed; `delete` with `id` | edits the active profile's search engines |
 | `import` | `id` (1 to 32 letters, digits, `-`, `_`), `seq` (from 0), `data`, `last` | one part of a bookmark file; the server puts the parts together |
 | `import` | `id`, `op`: `add` or `cancel` | adds what the preview of that file listed, or forgets the file |
 | `export` | | the active profile's bookmarks as a bookmark file, for this phone only |
@@ -821,7 +906,7 @@ Phone to TV (`t`), over either transport:
 | `backup` | `op`: `make`, `id`, `sections` (1 to 16 names) | a backup file of those sections, for this phone only, in parts |
 | `restore` | `id`, `seq` (from 0), `data`, `last` | one part of a backup file to restore; the server puts the parts together |
 | `restore` | `id`, `op`: `apply` with `sections` and `mode` (`merge` or `replace`), or `cancel` | restores those sections of the previewed file, or forgets it |
-| `media` | `op`: `toggle`, `skip` with `by`, `seek` with `to` | the native player, or else the page's main video |
+| `media` | `op`: `toggle`, `skip` with `by`, `seek` with `to`; `play` with `url` | the native player, or else the page's main video; `play` opens `url` in the native player ([Play Stream Address](#play-stream-address)) |
 | `diag` | `op`: `get` with `id`; `clear` | the diagnostics log for this phone only, or Clear Log ([Diagnostics on the phone](#diagnostics-on-the-phone)) |
 | `btn` | `b`: `back`, `menu`, `home`, `select`, `history`, `menuhold` | the Siri Remote's buttons, held Back and held Play/Pause (below) |
 | `zoom` | `op`: `out`, `in`, `reset` | Smaller, Larger and the zoom level of the page menu's Zoom row |
@@ -831,11 +916,22 @@ Phone to TV (`t`), over either transport:
 | `profile` | `id` (`default`, `guest` or 8 hex digits) | switches profile ([Profiles](#profiles)) |
 | `pin` | `digit` (0–9), or `delete: true`, or `cancel: true`; exactly one | one key of the PIN pad on the TV, only while one is up |
 | `prof` | `op`: `add` with `name`, `symbol` and `color`; `edit` with `id` and one or more of `name`, `symbol`, `color`; `delete` with `id`; `preview` with `from` and `to`; `copy` with `from`, `to`, `sections` (1 to 16 names) and `mode` (`merge` or `replace`); `unlock` with `id` and `pin` (four ASCII digits, or a pattern of 4 to 6 of `U`, `D`, `L` and `R`) | manages profiles ([Profiles on the phone](#profiles-on-the-phone)) |
-| `k` | | keepalive, every 15 s |
+| `k` | `p` (a whole number, 0 to 2³⁰; may be left out) | keepalive, every 15 s; with `p`, the TV answers `{"t":"k","p":…}` with the same number to this phone at once, for the round trip in This phone |
 | `ui` | `all` | agent access only: what is on screen, as text (below) |
 | `press` | `id` or `label`, `index`, `settle` | agent access only: activates that element |
 | `key` | `key`: `playpause`, `menu`, `tap`; `settle` | agent access only: Play/Pause (the toolbar since design stage 6a), closes the panel on top, or a clickpad tap as Tap to Click takes it (the error says why one did nothing) |
 | `vision` | `level` (`accurate`, the default, or `fast`), `width` (64 to 3,840 points; the page's own width by default) | agent access only: reads the current page's text with Vision and answers, in `result`, what it cost and each line with its box in screen points ([research](research/2026-11-16-vision-smart-focus.md)); refused in a private tab, and answers `locked` while a profile waits for its PIN (the page is behind the picker) |
+
+An edit of a record the TV keeps (`bm`, `engine` and `prof` with `op:
+edit`) names only the fields the phone changed; the TV keeps every field
+it leaves out. The phone's editor starts from its copy of the record,
+which can be older than the TV's: the TV sends a list again a moment after
+it changed, and another phone or the TV may change the record while the
+editor is open. The phone shows its own edit in its copy at once, until
+the TV's list shows it (`edits.ts`; [the
+bug](bugs/2026-12-18-phone-edit-sends-stale-bookmark.md)). A site's CSS
+(`addons` with `op: css`) is one text, sent whole, and shows at once the
+same way.
 
 The iPhone's own Apple TV keyboard does not go through this server; it is
 tvOS's remote text session (see `testing.md`, Typing from the iPhone
@@ -864,6 +960,7 @@ with `warn: false`, when it finished (`cleared`, `reset`, `home-set`,
 `websites-reset`, `engine-added`, `diag-cleared`, `profile-added`,
 `profile-saved`, `profile-deleted`, `profile-copied`, and `opened` for a
 shared link).
+`k` with `p` answers a keepalive that carried one, to that phone only.
 `sent` goes to every phone that may see the active profile when the TV's
 Share menu sends a page ([Send to Phone](#send-to-phone)). To the phone that
 asked: `import` (a bookmark file's `preview`, `done` or `failed`),
@@ -887,8 +984,14 @@ queued behind a busy main thread, once summed to a push that kept the page
 scrolling ([bug](bugs/2026-11-15-edge-scroll-keeps-going.md)). The panel
 sends at most one move and one scroll per animation frame, as whole
 points, and keeps the fraction for the next frame (Nebula rounded each
-frame's sum, so slow moves were lost). A tap is under 200 ms and 10 px; a
-second tap within 300 ms sends `d`. Two fingers scroll. The playhead is
+frame's sum, so slow moves were lost). Moves and scrolls together keep
+to 100 messages a second (`RATE` in `motion.ts`): a frame that finds the
+budget spent keeps adding up and sends on a later frame, so the pointer
+gets fewer, larger moves and none is dropped by the TV's 120 a second.
+A click or a button sends what waits first, whatever the budget
+(`motion.test.mts`). A tap is under 200 ms and 10 px; a mouse press on a
+computer clicks however long it is held; a second tap within 300 ms
+sends `d`. Two fingers scroll. The playhead is
 sent only when the phone's own estimate would be off by more than a
 second (a pause, a seek, a new rate); the panel moves it on in between.
 The loader reconnects with a jittered backoff from 0.5 s to 10 s; the TV
@@ -956,7 +1059,13 @@ are refused too.
 2026-11-08: a paired phone is not the profile's owner). While the active
 profile has a PIN, every phone session starts locked, even with the TV
 itself unlocked and in use (`SessionLocks` in BrowserRemote, kept by the
-server per session):
+server per session). A PIN typed at the TV never opens a phone, so
+switching on the TV to a profile with a PIN means typing it again on each
+phone. That is the owner's choice (2026-12-17), made after one night in
+which a phone rode on the TV's unlock (`c6b49d8d`, reverted): the PIN
+typed once let another person's paired phone, out of sight, read the
+profile's tabs, history and bookmarks and save an unencrypted backup of
+them for as long as the TV stayed unlocked.
 
 - A locked session gets only `{"phoneLocked": true, "profile": …,
   "pin": {"profile": "Kids", "digits": n, "step": "current", "msg": …}}`:
@@ -1188,7 +1297,8 @@ are one list in `Library.tsx` (`PAGES`): a new row is one more entry.
 
 **Reading.** The TV answers each read to the phone that asked, never in
 the broadcast state: `{"t":"lib","op":"bookmarks","items":[{"id","title",
-"url","fav"}]}` (every bookmark, in the TV's order), `{"t":"lib","op":
+"url","fav","app"}]}` (every bookmark, in the TV's order; `app` is Open as
+App), `{"t":"lib","op":
 "saved","items":[{"id","title","url","read","at"}]}` (every page of Save for
 Later, newest saved first; `at` is when it was saved), `{"t":"lib","op":
 "history","q","from","more","items":[{"id","title","url","at"}]}` (`at`
@@ -1228,7 +1338,9 @@ Favorites, and Delete (after a question).
   among the bookmarks (`bookmark-exists`), and an edit that makes the
   bookmark larger must leave the bookmarks within their share
   (`bookmarks-full`). Another site drops the favourite's large icon; a
-  new name replaces the site's short name on its tile.
+  new name replaces the site's short name on its tile. A favourite's Edit
+  also has Open as App (C32): full screen in a tab of its own on the TV,
+  without the toolbar.
 - **Select** (both pages): Delete, after one question with the count;
   Make Favorite and Remove from Favorites. A bookmark keeps its place, so
   a new favourite takes the place among the favourites that its bookmark
@@ -1408,7 +1520,10 @@ engine without them, Block All Cookies without the cookie policy, the
 block lists while Block Ads & Trackers is off). The panel leaves hidden
 items out. The sections are the TV's Settings pages that hold such settings,
 in the TV's order (`SettingSection`, held to the pages by
-`SettingsCatalogTests`): General, Ad Blocking (the page General opens),
+`SettingsCatalogTests`): General, Ad Blocking (the page General opens:
+Block Ads & Trackers and Block Malware & Phishing Sites, the one item
+`BrowserSettings` does not store, since it reads and writes the choices of
+its three block lists),
 Search, Appearance, Reading, Read Aloud Voices (a choice per language the
 TV has voices for, `readAloudVoice.<language>`, its value a voice's
 identifier or `""` for Best Available; not in Guest), Tabs, Siri Remote,
@@ -1440,7 +1555,8 @@ the same `didSet` and the browser's observers run: Block Ads recompiles
 or drops the block lists, Block All Cookies sets the cookie policy,
 Request Websites As reloads the agents, Pointer Mode switches smart focus,
 Pointer Speed takes effect with the next move. A block list's switch goes
-through `BlocklistLibrary.setEnabled`, as Settings > General > Ad Blocking's does.
+through `BlocklistLibrary.setEnabled`, as Settings > General > Ad Blocking's does,
+and Block Malware & Phishing Sites through `BlocklistLibrary.setBlocksUnsafeSites`.
 
 **Staying in step.** The state carries `settings`, a hash of the
 description (FNV-1a over its JSON, sorted keys): any change on the TV, from
@@ -1458,6 +1574,17 @@ IMDb, Vimeo, until added). The description's `engines` is `{"list":[{"id",
 "keyword"}],"max":20,"editable"}`. The TV checks every edit
 (`SearchEngines` in BrowserCore, [`engine.md`](engine.md#search-engines-and-keywords))
 and answers a refusal with `engine-<reason>`; Add answers `engine-added`.
+
+**Behind a PIN.** Allowed Websites Only and Allowed Websites (Privacy,
+2026-12-18, [`engine.md`](engine.md#allowed-websites)) carry
+`"locked": true`. While the switch is on, a `set` that turns it off or
+changes the list needs the owner profile's PIN, or the profile's own
+while the owner has none, as on the TV; the item's note names whose. A phone without a grant for that profile
+gets `{"t":"prof","op":"pin","id"}` instead of the change, and the panel
+sends the change again once the PIN is right, the same round trip as a
+profile edit ([Profiles on the phone](#profiles-on-the-phone)); the
+change then answers `setting-saved`. The list travels as one line, the
+sites separated by commas. Turning the switch on asks nothing.
 
 **Stays on the TV** (`SettingsCatalog.leftOutRows`): the phone remote's
 switch, This Network, Ask Before Opening Shared Links and the paired
@@ -1728,6 +1855,28 @@ limit; `e2e-secure.mts` sends a UTF-8 and a Windows-1254 file to the
 simulator's player and reads the line back off its screen
 (`e2e-subtitles.mts`).
 
+## Play Stream Address
+
+C22 of the comparison. Media > Play Stream Address takes an address
+pasted on the phone, a video file or an HLS playlist, and plays it in the
+TV's native player. Its button stays off until the field holds an http
+or https address. The TV checks it again as it checks a shared link
+(`SharedLink.url`: http or https, a host, no spaces, at most 2,048
+characters); anything else never reaches the app, and the phone hears
+`stream-invalid`. The message is `{"t":"media","op":"play","url":…}`.
+
+The player asks for the address as the page on screen would ask for a
+`<video src>` with it: the page's address as the Referer (its origin
+alone for another site), its cookies only for its own site, and Check
+Video Streams' loader when that is on (`playStreamAddress`, then
+`startNativePlayback`). So a stream that needs the page's Referer plays,
+and the phone cannot make the TV send one site's cookies to another. It
+opens only with nothing covering the browser and no player open; the
+phone hears `busy` otherwise.
+
+Two designs were compared ([C22](roadmap/candidates/c22-say-why-video-site.md)):
+a card in Media, chosen, and a second button on Type's Open card.
+
 ## Send to Phone
 
 Roadmap step 11, item 6 (owner, 2026-11-10): the TV's page opened,
@@ -1839,8 +1988,8 @@ Site before), shows the page on screen: its site, Zoom Out, the zoom
 level (a tap sets it back to Default) and Zoom In, Fit to Width, Set as Home
 Page (as Settings > Search > Set Current Page as Home Page; dimmed over a private
 tab), This Site's
-choices in This Site's order (Block Ads and Trackers, Dark Pages, Request
-As; Page: Pointer Mode, Pop-ups, Autoplay; Reading: Minimum Font Size,
+choices in This Site's order (Block Ads and Trackers, Third-Party
+Requests, Dark Pages, Request As; Page: Pointer Mode, Pop-ups, Autoplay; Reading: Minimum Font Size,
 Text Size, Bolder Text, Hide Sticky Bars; Privacy & Security: Answer
 Cookie Banners, Remove Tracking Parameters, JavaScript), Clear Site Data
 and Reset This Site (owner, 2026-11-07; the reading rows since
@@ -1853,6 +2002,10 @@ Only (the wire values `smartFocus`, `pointer` and `clicksOnly`; `pointer` was
 `cursor` before 2026-11-16), the page menu's three, and its Default names
 what Settings > Siri Remote > Pointer Mode, or a parent site, gives; it applies to the page on screen at once
 (2026-11-14; Cursor and Scroll before).
+Third-Party Requests offers Block and Block, Allow Video (`block`,
+`video`), and its Default names a parent site's choice or Allow
+(2026-12-18); the site's allowed hosts are set on the TV, where the page's
+blocked hosts are listed ([`engine.md`](engine.md#third-party-requests)).
 Nothing changes until you pick a choice or press a button; the panel asks
 before Clear Site Data and Reset. There is no pinch zoom: the owner expects
 to pinch by accident while scrolling with two fingers.
@@ -2227,8 +2380,8 @@ otherwise.
 
 | Threat | Defence |
 | --- | --- |
-| Another member of the household's paired phone controls a profile with a PIN while its owner uses it on the TV | every session to a profile with a PIN starts locked and gets nothing of it until that phone types the PIN (`SessionLocks`); switching, Lock After and sleep lock again |
-| Someone guessing the typed code | 2.75 × 10^10 codes, the per-address lockout and a TV-wide budget of failed pairings: at most about 80 guesses in a code's life, and a right guess still waits for Allow on the TV ([The typed code](#the-typed-code)). |
+| Another member of the household's paired phone controls a profile with a PIN while its owner uses it on the TV | every session to a profile with a PIN starts locked and gets nothing of it until that phone types the PIN (`SessionLocks`), also while the TV has the profile open with its PIN (owner, 2026-12-17: two PINs, not one); switching, Lock After and sleep lock again |
+| Someone guessing the typed code | 2.75 × 10^10 codes, the per-address lockout and a TV-wide budget of failed pairings: at most about 120 guesses in a code's five-minute life, and a right guess still waits for Allow on the TV ([The typed code](#the-typed-code)). Since C59 (2026-12-18) a typed code lives up to five minutes, not about three, and two can pair for 2 of every 3 minutes; the budget, not the code's life, caps the guesses an hour. |
 | A recording of a typed-code pairing on the TV's own page | The code can be guessed offline from the token, but the credential went sealed to the page's X25519 key and the session closed right after. |
 | A shared link to the page | It holds no secret, or at most a used or expired transfer secret ([Add to Home Screen](#add-to-home-screen)). |
 | Someone on the network without the code or a credential | No known token, no session: a WebSocket that closes with 4401 before any message, or no secure session (4401). Five failed pairings from an address, over either transport, lock it out until they refill (5 a minute). Without the key nothing they send opens. |
@@ -2241,9 +2394,10 @@ otherwise.
 | Replay of recorded traffic | Per-connection challenge and rising counter (above). |
 | Eavesdropping on the Wi-Fi | Contents are encrypted and authenticated (secretbox on the WebSocket, TLS on the secure transport). Message sizes and timing are visible; the loader and the panel are the same for every TV anyway. |
 | Floods | 8 TCP connections, 4 WebSockets; 4 QUIC connections, 4 secure sessions; 30 requests per address (3 a second refill); 240 messages per phone (120 a second refill); 8 KB headers, 16 KB messages; 10 s to send a request or the token. |
-| A phone that should no longer have access | Remove it in Settings > Phone Remote: its credential is revoked, its sessions close with 4401, and the code is replaced, so a copy of the code it kept cannot enrol it again. The other phones stay paired. Forget All Phones revokes every credential and replaces the code. |
+| A phone that should no longer have access | Remove it in Settings > Phone Remote: its credential is revoked, its sessions close with 4401, and both codes (QR and typed) are replaced, so a copy of a code it kept cannot enrol it again. The other phones stay paired. Forget All Phones revokes every credential and replaces both codes. |
 | A lost or shared phone | Same as above. Its credential is in that origin's `localStorage`; the code's secret is not kept once the phone has enrolled. |
-| Someone who scanned or photographed the code (it was on screen) | The code enrols one phone, then a new one replaces it; a photo of a used code gets 4410. On screen the code rotates every minute and the old one pairs for 15 s more, so a photo of an idle screen works for at most 75 s. An unused code is replaced two minutes after the Phone Remote screen closes, and at every launch. A phone that did enrol is listed in Settings, where it can be removed. At most 8 phones are paired. |
+| The browser's mark, seen on the network or copied | It opens nothing: it travels in the clear on the TV's own page and no script can read it (`HttpOnly`). With it and a valid code, someone's pairing replaces that phone's entry while the phone is not connected; the code alone already pairs them. Cookies ignore the port, so the browser sends it to any server on the TV's name or address. (Pairing, step 8) |
+| Someone who scanned or photographed the code (it was on screen) | The code enrols one phone, then a new one replaces it; a photo of a used code gets 4410. On screen the QR code rotates every minute and the old one pairs for 15 s more, so a photo of an idle screen works for at most 75 s. A photo of the typed code works for up to five minutes, but only to ask "Allow a new phone?" on the TV, with Deny first (C59). An unused code is replaced two minutes after the Phone Remote screen closes, and at every launch. A phone that did enrol is listed in Settings, where it can be removed. At most 8 phones are paired. |
 | A paired phone reading what is on screen | Since round 2 the pairing reads the labels of the controls on screens without the pointer (the screen list) and can press any of them, Settings' too, as the Siri Remote can. It never gets a field's value, a private tab's title, address or site, or, while a private tab is on screen, a control without an identifier (`RemoteScreen.listing`). History and bookmarks show when those panels are open. |
 | A paired phone and profiles | It drives whichever profile is active, as the Siri Remote does, and can switch to any profile, typing the PIN on the TV's pad when one is asked for: the same pad, attempt count and waits, so it guesses no faster than someone at the TV. It never learns whether a profile has a PIN until the TV shows the pad (both kinds of switch answer the same on the wire), never sees a digit, and gets nothing of a locked profile's pages; while one is locked it can only switch or type the PIN ([Profiles](#profiles)). Every key travels inside the sealed channel, so the PIN never crosses the network readable. |
 | Agent requests (`ui`, `press`, `key`) from a paired phone | Refused: they need a launch with `-WBAgentAccess YES` and a test secret, which only a Mac that can launch the app on the TV (a paired Xcode device) can give. The next normal launch ends it. |

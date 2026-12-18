@@ -11,7 +11,8 @@ import {
 } from 'react-aria-components';
 import { Check, ChevronDown, ChevronRight, Minus, Plus } from 'lucide-react';
 import { fold, RowMenu, Search, type PageProps } from './LibraryParts';
-import { setValue, useSettings, useSettingsList, type Engine, type Engines, type SettingItem } from './settingsData';
+import { changed } from './edits';
+import { editEngine, setValue, useSettings, useSettingsList, type Engine, type Engines, type SettingItem } from './settingsData';
 import { send } from './store';
 import { t } from './strings';
 import { Confirm } from './ui';
@@ -22,7 +23,7 @@ const ENGINES = 'engines';
 function SwitchRow({ item }: { item: SettingItem }) {
   return (
     <Switch className="setting switch" isSelected={item.value === true} isDisabled={item.enabled === false}
-      data-setting={item.id} onChange={(on) => setValue(item.id, on)}>
+      data-setting={item.id} onChange={(on) => setValue(item.id, on, item.locked)}>
       <span className="grow set-title">
         <span>{item.title}</span>
         {item.about && <span className="tiny muted">{item.about}</span>}
@@ -85,7 +86,7 @@ function TextRow({ item }: { item: SettingItem }) {
   return (
     <Form className="setting set-text" data-setting={item.id} onSubmit={(event) => {
       event.preventDefault();
-      if (changed) setValue(item.id, text);
+      if (changed) setValue(item.id, text, item.locked);
     }}>
       <TextField className="lib-field grow" value={text} onChange={setText} maxLength={2048} isDisabled={item.enabled === false}>
         <Label className="small">{item.title}</Label>
@@ -145,9 +146,12 @@ function EngineDialog({ editing, onClose }: { editing: Editing | null; onClose: 
           {builtIn && <p className="small">{engine?.name}</p>}
           <Form className="lib-form" validationBehavior="aria" onSubmit={(event) => {
             event.preventDefault();
-            if (builtIn && engine) send({ t: 'engine', op: 'edit', id: engine.id, keyword: keyword.trim() });
-            else if (engine) send({ t: 'engine', op: 'edit', id: engine.id, name: name.trim(), url: url.trim(), keyword: keyword.trim() });
-            else send({ t: 'engine', op: 'add', name: name.trim(), url: url.trim(), keyword: keyword.trim() });
+            // Only what changed since the dialog opened: its fields come from the phone's copy,
+            // which can be older than the TV's (edits.ts). A built-in engine has its keyword only.
+            if (engine) {
+              const base = { keyword: engine.keyword ?? '', ...(builtIn ? {} : { name: engine.name, url: engine.url ?? '' }) };
+              editEngine(engine, changed(base, { keyword: keyword.trim(), ...(builtIn ? {} : { name: name.trim(), url: url.trim() }) }));
+            } else send({ t: 'engine', op: 'add', name: name.trim(), url: url.trim(), keyword: keyword.trim() });
             onClose();
           }}>
             {!builtIn && (

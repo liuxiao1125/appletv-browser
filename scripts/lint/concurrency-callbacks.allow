@@ -12,27 +12,31 @@ Browser/Video/NativeVideoPlayer.swift | assume-isolated | MainActor.assumeIsolat
 Browser/Video/NativeVideoPlayer.swift | assume-isolated | MainActor.assumeIsolated {
 # AVAudioSession.mediaServicesWereResetNotification observer, queue: .main.
 Browser/Video/NativeVideoPlayer.swift | assume-isolated | MainActor.assumeIsolated {
+# AVPlayerItem.didPlayToEndTimeNotification observer, queue: .main.
+Browser/Video/NativeVideoPlayer.swift | assume-isolated | MainActor.assumeIsolated { self?.playedToEnd(item) }
 # AVPlayerItem.mediaSelectionDidChangeNotification observer, queue: .main.
 Browser/Video/NativeVideoPlayer.swift | assume-isolated | MainActor.assumeIsolated { self?.keepGeneratedSubtitlesOff() }
 # systemPrefersReducedResourceUsageDidChangeNotification observer, queue: .main.
 Browser/App/SystemResources.swift | assume-isolated | MainActor.assumeIsolated { update() }
+# UIWindow.didBecomeKeyNotification, NotificationObservation (queue: .main).
+Browser/App/RemoteVisualizerWindow.swift | assume-isolated | MainActor.assumeIsolated { watch(scene?.keyWindow) }
 # Timer.scheduledTimer from main-actor code: the main run loop fires it.
 Browser/Extensions/ExtensionBackground.swift | assume-isolated | MainActor.assumeIsolated { self?.checkIdle() }
 # The extensions' inserted style sheets: an addOnsDidChange observer, queue: .main.
 Browser/Extensions/ExtensionStyles.swift | assume-isolated | MainActor.assumeIsolated { prune() }
 # Timer.scheduledTimer from viewDidLoad: the main run loop fires it (idle tabs).
 Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated { self?.freeIdleTabs() }
-# didEnterBackground observer, queue: .main.
-Browser/Browser/BrowserViewController.swift | assume-isolated | ) { [weak self] _ in MainActor.assumeIsolated { self?.applicationDidEnterBackground() } }
-# willTerminate observer, queue: .main.
+# didEnterBackground observer, a NotificationObservation on its default queue, .main.
+Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated { self?.applicationDidEnterBackground() }
+# willTerminate observer, a NotificationObservation on its default queue, .main.
 Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated {
-# didBecomeActive observer, queue: .main.
+# didBecomeActive observer, a NotificationObservation on its default queue, .main.
 Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated {
-# UserDefaults.sizeLimitExceededNotification observer, queue: .main (the system may post it
-# from any thread; the queue moves it).
-Browser/Browser/BrowserViewController.swift | assume-isolated | ) { [weak self] _ in MainActor.assumeIsolated { self?.defaultsPassedSizeLimit() } }
-# voiceOverStatusDidChangeNotification observer, queue: .main.
-Browser/Browser/BrowserViewController.swift | assume-isolated | ) { [weak self] _ in MainActor.assumeIsolated { self?.applySmartFocus() } }
+# UserDefaults.sizeLimitExceededNotification observer, a NotificationObservation on its default
+# queue, .main (the system may post it from any thread; the queue moves it).
+Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated { self?.defaultsPassedSizeLimit() }
+# voiceOverStatusDidChangeNotification observer, a NotificationObservation on its default queue, .main.
+Browser/Browser/BrowserViewController.swift | assume-isolated | MainActor.assumeIsolated { self?.applySmartFocus() }
 # KVO of WKWebView's title, URL, progress and history flags: WebKit changes them on the main
 # thread only (its API is main-thread only).
 Browser/Engine/BrowserWebView.swift | assume-isolated | MainActor.assumeIsolated {
@@ -59,6 +63,7 @@ Browser/Remote/PhoneScreen.swift | assume-isolated | ) { _ in MainActor.assumeIs
 Browser/Engine/ContentBlocker.swift | unchecked-sendable | private struct MainThreadValue<Value>: @unchecked Sendable {
 Browser/Extensions/ExtensionRules.swift | unchecked-sendable | private struct OnMain<Value>: @unchecked Sendable {
 Browser/Engine/PDFViewerEngine.swift | unchecked-sendable | private struct OnMain<Value>: @unchecked Sendable {
+Browser/Engine/ThirdPartyBlocker.swift | unchecked-sendable | private struct OnMain<Value>: @unchecked Sendable {
 # AVFoundation's loading requests are not marked Sendable. The native player's loader touches each
 # one only on its serial queue: the delegate's queue, where its streams deliver and its answers go.
 Browser/Video/PlaybackLoader.swift | unchecked-sendable | nonisolated struct PendingLoad: @unchecked Sendable {

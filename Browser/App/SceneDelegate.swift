@@ -23,8 +23,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Theme.applyAppearance(to: window)
         // A link that came with the launch waits for the profile (`ProfileSwitch.pendingTarget`).
         if let url = connectionOptions.urlContexts.first?.url {
-            ProfileSwitch.pendingTarget = ShelfLink.target(of: url)
+            ProfileSwitch.pendingTarget = ShelfLink.target(of: url, engine: BrowserSettings.shared.searchEngine)
             ProfileSwitch.pendingResume = ShelfLink.resumes(url)
+            ProfileSwitch.pendingAsApp = ShelfLink.opensAsApp(url)
         }
         // The iCloud copy's observers, before the first profile opens and takes iCloud's changes.
         ICloudService.shared.start()
@@ -38,6 +39,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         PressLog.start(in: window)
         TapToClickInput.start(in: window)
+        RemoteVisualizerWindow.start(in: window)
         // The update check, once the window shows: its notice waits for the browser.
         UpdateChecker.shared.start()
         // Siri's list of favourite names, after an install or update that changed none of them.
@@ -70,6 +72,20 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 _ = LibraryStore.shared.addBookmark(title: "Bookmark \(index)", url: url)
             }
         }
+        // `-WBTestWebApp <address>`: a favourite marked Open as App, first; with
+        // `-WBTestLaunchWebApp YES` On Launch opens it from the next launch on.
+        if let url = TestMode.webApp, browser != nil {
+            let library = LibraryStore.shared
+            if !library.favorites.contains(where: { $0.url.normalizedForComparison == url.normalizedForComparison }) {
+                _ = library.addFavorite(title: "Test App", url: url)
+            }
+            if let favorite = library.favorites.first(where: {
+                $0.url.normalizedForComparison == url.normalizedForComparison
+            }) {
+                library.setOpensAsApp(true, for: favorite.id)
+                if TestMode.launchWebApp { BrowserSettings.shared.onLaunch = .app(favorite.id) }
+            }
+        }
         // `-WBTestHistory YES`: a visit in each History group, the oldest first, since the visit
         // recorded last is the newest whatever its date.
         if TestMode.history, browser != nil {
@@ -87,7 +103,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             guard self?.browser != nil, !ProfileContext.current.isGuest,
                 let count = await UserscriptLibrary.shared.checkForUpdatesIfDue(), count > 0
             else { return }
-            self?.browser?.toast.show(String(localized: "Userscript updates: \(count). See Settings > Userscripts."))
+            self?.browser?.toast.show(
+                String(localized: "Userscript updates: \(count). See Settings > General > Userscripts."))
         }
     }
 
@@ -101,7 +118,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// Top Shelf favourites open as `appletvbrowser://open?url=…`.
+    /// Top Shelf favourites open as `appletvbrowser://open?url=…`; launchers and other apps also
+    /// send `appletvbrowser://search?q=…` (`ShelfLink`).
     func scene(_ scene: UIScene, openURLContexts urlContexts: Set<UIOpenURLContext>) {
         open(urlContexts)
     }
@@ -205,15 +223,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     /// Opens in the active profile; with the picker up (at launch, or locked), it waits for the
-    /// profile chosen next, and never opens a profile with a PIN without it.
+    /// profile chosen next, and never opens a profile with a PIN without it. A search uses the search
+    /// engine of the profile in front when the link comes, as Siri's does.
     private func open(_ contexts: Set<UIOpenURLContext>) {
-        guard let url = contexts.first?.url, let target = ShelfLink.target(of: url) else { return }
+        guard let url = contexts.first?.url,
+            let target = ShelfLink.target(of: url, engine: BrowserSettings.shared.searchEngine)
+        else { return }
         guard let browser = window?.rootViewController as? BrowserViewController, !ProfileLockState.isLocked
         else {
             ProfileSwitch.pendingTarget = target
             ProfileSwitch.pendingResume = ShelfLink.resumes(url)
+            ProfileSwitch.pendingAsApp = ShelfLink.opensAsApp(url)
             return
         }
-        browser.open(target, resume: ShelfLink.resumes(url))
+        browser.open(target, resume: ShelfLink.resumes(url), asApp: ShelfLink.opensAsApp(url))
     }
 }

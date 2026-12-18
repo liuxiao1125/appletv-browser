@@ -373,12 +373,25 @@ try {
 const videoPage = `<!doctype html><html><head><meta charset="utf-8"><title>video</title></head>
 <body style="margin:0;background:#000"><video src="/clip.mp4" muted playsinline preload="auto"
 style="width:100vw;height:100vh"></video></body></html>`;
+// The same clip inside a web component's shadow root, open or closed, as players built as web
+// components hold their video (docs/bugs/2026-12-18-now-playing-misses-shadow-root-videos.md).
+const shadowVideoPage = (mode: 'open' | 'closed') => `<!doctype html><html><head><meta charset="utf-8">
+<title>shadow ${mode}</title></head><body style="margin:0;background:#000"><x-clip></x-clip><script>
+customElements.define('x-clip', class extends HTMLElement { constructor() { super();
+this.attachShadow({mode: '${mode}'}).innerHTML = '<video src="/clip.mp4" muted playsinline preload="auto"'
++ ' style="width:100vw;height:100vh"></video>'; } });</script></body></html>`;
 // A page for a private tab: its title must never reach a paired phone.
 const secretTitle = 'Secret ' + randomBytes(4).toString('hex');
 const secretPage = `<!doctype html><html><head><meta charset="utf-8"><title>${secretTitle}</title></head><body></body></html>`;
+// The Referer of each request for the clip that Play Stream Address sent (`?from=phone`).
+const phoneStreamReferers: string[] = [];
+/** Every path the page server was asked for, so a check can say a page never left the TV. */
+const pageHits: string[] = [];
 const pageServer = createServer((req, res) => {
   const url = req.url ?? '/';
-  if (url === '/clip.mp4' && video) {
+  pageHits.push(url);
+  if (url === '/clip.mp4?from=phone') phoneStreamReferers.push(String(req.headers.referer ?? ''));
+  if (url.split('?')[0] === '/clip.mp4' && video) {
     const match = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
     const start = match ? Number(match[1]) : 0;
     const end = match && match[2] ? Number(match[2]) : video.length - 1;
@@ -389,6 +402,8 @@ const pageServer = createServer((req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'text/html' });
   if (url.startsWith('/secret')) { res.end(secretPage); return; }
+  const shadow = /^\/video-shadow\?mode=(open|closed)$/.exec(url);
+  if (shadow) { res.end(shadowVideoPage(shadow[1] as 'open' | 'closed')); return; }
   res.end(url.startsWith('/video') ? videoPage : page);
 });
 await new Promise<void>((resolve) => pageServer.listen(0, '0.0.0.0', resolve));
@@ -529,6 +544,9 @@ phone.send({ t: 'open', text: pageURL + '?second', newTab: true });
 state = await phone.until((s) => s.tabs.length === before + 1 && s.page?.url.endsWith('?second'));
 check('Open in New Tab adds a tab and shows it', !!state, `${phone.state?.tabs.length} tabs`);
 const added = phone.state!.tabs.find((tab) => tab.active);
+// The phone drew tab tiles from its own colours after the favourites took the TV's (2026-12-17).
+check('a tab carries the TV\'s tile: the test server\'s address gets the globe on the neutral colour, as a favourite does',
+  added?.letter === undefined && added?.color === '#48484A' && added?.darkInk === false, JSON.stringify(added));
 phone.send({ t: 'tab', op: 'close', id: added!.id });
 state = await phone.until((s) => s.tabs.length === before && !s.tabs.some((tab) => tab.id === added!.id));
 check('a tab closes by its id', !!state, `${phone.state?.tabs.length} tabs`);
@@ -572,6 +590,37 @@ if (video) {
   phone.send({ t: 'media', op: 'toggle' });
   state = await phone.until((s) => s.media?.playing === false);
   check('pause from the phone pauses it', !!state, JSON.stringify(phone.state?.media));
+  // Play Stream Address (C22): an address that is no web address is refused before the app; a
+  // video's address opens in the TV's player, asked for as the page on screen (`/video`) would ask: with its
+  // address as the Referer (the same origin), through the loader of Check Video Streams.
+  const refused = phone.next((m) => m.t === 'notice' && m.code === 'stream-invalid' && m.warn === true);
+  phone.send({ t: 'media', op: 'play', url: 'javascript:alert(1)' });
+  check('Play Stream Address refuses what is not a web address with stream-invalid', !!(await refused));
+  const videoPageURL = pageURL.replace('/test', '/video');
+  phone.send({ t: 'media', op: 'play', url: new URL('/clip.mp4?from=phone', pageURL).href });
+  state = await phone.until((s) => s.media?.native === true, 15000);
+  check('Play Stream Address opens the address in the TV\'s player', !!state, JSON.stringify(phone.state?.media));
+  check('the TV\'s player asks for it with the page on screen as the Referer',
+    phoneStreamReferers.length > 0 && phoneStreamReferers.every((referer) => referer === videoPageURL),
+    JSON.stringify(phoneStreamReferers.slice(0, 3)));
+  phone.send({ t: 'btn', b: 'back' });
+  state = await phone.until((s) => !s.media?.native, 8000);
+  check('Back closes the player Play Stream Address opened', !!state, JSON.stringify(phone.state?.media));
+  // A video in a web component's shadow root: the phone finds it as the native player does
+  // (PageFunctions.deepVideos, closed roots where the bridge's world reads them). Until
+  // 2026-12-18 the phone asked the document only and had no video here.
+  for (const mode of ['open', 'closed'] as const) {
+    phone.send({ t: 'open', text: pageURL.replace('/test', `/video-shadow?mode=${mode}`), newTab: false });
+    // The media's own title, not the page's: the page's comes first, with the last page's media.
+    state = await phone.until((s) => s.media?.title === `shadow ${mode}`, 15000);
+    check(`a video in a ${mode} shadow root appears in Now Playing`, !!state, JSON.stringify(phone.state?.media));
+    phone.send({ t: 'media', op: 'toggle' });
+    state = await phone.until((s) => s.media?.title === `shadow ${mode}` && s.media?.playing === true);
+    check(`play from the phone plays the ${mode} shadow root's video`, !!state, JSON.stringify(phone.state?.media));
+    phone.send({ t: 'media', op: 'toggle' });
+    state = await phone.until((s) => s.media?.title === `shadow ${mode}` && s.media?.playing === false);
+    check(`pause from the phone pauses the ${mode} shadow root's video`, !!state, JSON.stringify(phone.state?.media));
+  }
 } else {
   check('Now Playing (needs ffmpeg for the test clip)', false, 'skipped: no ffmpeg');
 }
@@ -584,7 +633,7 @@ const setting = (key: string) => site()?.settings.find((entry) => entry.key === 
 phone.send({ t: 'open', text: pageURL, newTab: false });
 state = await phone.until((s) => s.page?.url === pageURL && s.site && s.page.title === 'ready', 15000);
 check('the Page tab names the page\'s site, with its zoom and This Site\'s choices',
-  !!state && state.site!.name === macAddress && state.site!.settings.length === 13 && state.site!.zoom > 0,
+  !!state && state.site!.name === macAddress && state.site!.settings.length === 14 && state.site!.zoom > 0,
   JSON.stringify(phone.state?.site)?.slice(0, 160));
 // Pages open at Default Page Zoom, 175% since design stage 1; this page fits the screen, so the
 // automatic fit leaves it there. Zoom In goes one level up, and Default puts it back.
@@ -631,6 +680,51 @@ phone.send({ t: 'site', op: 'reset' });
 state = await phone.until(() => !setting('dark')?.value && !setting('requestAs')?.value && !setting('textSize')?.value && !setting('minimumFontSize')?.value);
 check('Reset This Site puts every choice back to Default', !!state && !!(await resetNotice),
   JSON.stringify([setting('dark'), setting('requestAs'), setting('textSize')]));
+
+timing.section('allowed websites');
+// Allowed Websites Only (C36): with only this server's address on the list, the phone's Open of a
+// listed page loads and one of another site (localhost, the same server under another name) gets
+// the TV's blocked screen and never reaches the server. A simulator only: on the owner's TV the
+// switch is theirs, and turning it off again may need their PIN.
+if (sim) {
+  const port = (pageServer.address() as AddressInfo).port;
+  // The setting's value as the Settings page reads it, asked again until it shows `value`.
+  const saved = async (id: string, value: unknown): Promise<boolean> => {
+    for (const start = Date.now(); Date.now() - start < 8000; await sleep(250)) {
+      const answer = phone.next((m) => m.t === 'set' && m.op === 'get', 3000);
+      phone.send({ t: 'set', op: 'get' });
+      const sections = ((await answer)?.sections ?? []) as { items: { id: string; value: unknown }[] }[];
+      const item = sections.flatMap((section) => section.items).find((entry) => entry.id === id);
+      if (item && JSON.stringify(item.value) === JSON.stringify(value)) return true;
+    }
+    return false;
+  };
+  phone.send({ t: 'set', op: 'set', id: 'allowedSites', value: '127.0.0.1' });
+  phone.send({ t: 'set', op: 'set', id: 'allowedSitesOnly', value: true });
+  const on = await saved('allowedSitesOnly', true);
+  check('the phone turns on Allowed Websites Only with a list', !!on && !!(await saved('allowedSites', '127.0.0.1')));
+  const listed = pageURL + '?listed';
+  phone.send({ t: 'open', text: listed, newTab: false });
+  state = await phone.until((s) => s.page?.url === listed && s.page.title === 'ready', 15000);
+  check('a listed site opens from the phone', !!state, JSON.stringify(phone.state?.page));
+  const refusedMark = logMark();
+  const outside = `http://localhost:${port}/notallowed`;
+  phone.send({ t: 'open', text: outside, newTab: false });
+  // The barrier: a listed page opened after it. Once it has loaded, the refused one would have.
+  const after = pageURL + '?after-refused';
+  phone.send({ t: 'open', text: after, newTab: false });
+  state = await phone.until((s) => s.page?.url === after && s.page.title === 'ready', 15000);
+  const refused = linesSince(appLog(), refusedMark, 'Allowed Websites Only: refused').length > 0;
+  check('the phone\'s Open of a site not on the list never reaches it', !!state
+    && !pageHits.some((path) => path.startsWith('/notallowed')) && refused,
+    `${pageHits.filter((path) => path.startsWith('/notallowed')).length} requests; ${refused ? 'the TV logged the refusal' : 'no refusal in the TV\'s log'}`);
+  phone.send({ t: 'set', op: 'set', id: 'allowedSitesOnly', value: false });
+  phone.send({ t: 'set', op: 'set', id: 'allowedSites', value: '' });
+  const off = await saved('allowedSitesOnly', false);
+  check('the phone turns it off again (no PIN on the test profile)', !!off && !!(await saved('allowedSites', '')));
+} else {
+  console.log('NOTE  Allowed Websites Only: checked in a simulator only (the switch on a TV is the owner\'s)');
+}
 
 timing.section('buttons');
 // Not in the quick tier: these wait on the app's own screen updates (about 15 s).
@@ -907,7 +1001,12 @@ check('the toolbar has no More since the old menu went (stage 6d)', !reply.text.
 reply = await act({ t: 'key', key: 'playpause' }, inSidebar);
 check('key playpause again opens the sidebar beside the toolbar', inSidebar(reply.text),
   reply.error || reply.text.split('\n')[0]);
-reply = await act({ t: 'key', key: 'playpause' }, onPage);
+// A page the phone opens is what the viewer looks at next: the sidebar and the toolbar close over
+// it. The sidebar stayed open over the new page (first-time walkthrough, 2026-12-16).
+agent.send({ t: 'open', text: `${pageURL}#phone`, newTab: false });
+reply = await act({ t: 'ui' }, (text) => onPage(text) && !inSidebar(text) && !inToolbar(text));
+check('a page the phone opens closes the sidebar and the toolbar over it',
+  onPage(reply.text) && !inSidebar(reply.text) && !inToolbar(reply.text), reply.error || reply.text.split('\n')[0]);
 reply = await openAllTabs();
 check('press by identifier opens All Tabs', !!reply.result && inTabs(reply.text),
   reply.error || reply.text.split('\n')[0]);
@@ -915,6 +1014,43 @@ reply = await act({ t: 'press', label: 'no such button' });
 check('press on something not on screen says so', /^nothing on screen/.test(reply.error || ''), reply.error);
 reply = await act({ t: 'key', key: 'menu' }, onPage);
 check('key menu closes the panel', onPage(reply.text), reply.text.split('\n')[0]);
+
+timing.section('search screen');
+// The TV's search screen takes the phone's text as a page's field does (C61; new-user walkthrough,
+// 2026-12-17, finding 7). It said "Type on your phone" while the phone had no prompt and its text
+// reached the field only through Open, which closed the screen. Now the state calls it a search
+// prompt, Fill puts the text in its field, and Fill and Go opens it as Return on the TV would.
+const inSearch = (text: string) => text.includes('AddressSearchController');
+await raiseToolbar();
+reply = await act({ t: 'press', id: 'toolbar.address' }, inSearch);
+state = await agent.until((s) => !!s.prompt?.search, 5000);
+check('the search screen reaches the phone as a search prompt, with no title',
+  inSearch(reply.text) && !!state && !state.prompt?.title && !state.prompt?.secure,
+  `${reply.error || reply.text.split('\n')[0]}; ${JSON.stringify(agent.state?.prompt)}`);
+const searched = `${pageURL}#searched`;
+agent.send({ t: 'type', text: searched, submit: false });
+reply = await act({ t: 'ui', all: true }, (text) => text.includes(searched));
+check('Fill from the phone puts its text in the search field, and the screen stays open',
+  inSearch(reply.text) && reply.text.includes(searched), reply.error || reply.text.split('\n')[0]);
+agent.send({ t: 'type', text: searched, submit: true });
+state = await agent.until((s) => s.page?.url === searched && !s.prompt, 10000);
+reply = await act({ t: 'ui' }, onPage);
+check('Fill and Go from the phone opens it and closes the search screen', !!state && onPage(reply.text),
+  `${agent.state?.page?.url}; ${reply.text.split('\n')[0]}`);
+// Address completion (C35) follows the field's text however it got there: a part of a visited
+// page's address filled from the phone shows the completion row, as typing it on the TV does. Fill
+// and Go then acts on the phone's text, as Return does, not on the completion the field cannot show.
+const partial = `${new URL(pageURL).host}/te`;
+await raiseToolbar();
+reply = await act({ t: 'press', id: 'toolbar.address' }, inSearch);
+state = await agent.until((s) => !!s.prompt?.search, 5000);
+agent.send({ t: 'type', text: partial, submit: false });
+reply = await act({ t: 'ui', all: true }, (text) => text.includes('search.completion'));
+check('a visited page\'s address filled in part from the phone shows its completion row',
+  inSearch(reply.text) && reply.text.includes('search.completion'), reply.error || reply.text.split('\n')[0]);
+agent.send({ t: 'type', text: partial, submit: true });
+state = await agent.until((s) => !!s.page?.url?.endsWith(`${partial}`) && !s.prompt, 10000);
+check('Fill and Go opens the phone\'s text, not the completion', !!state, agent.state?.page?.url);
 
 timing.section('held menu');
 // All Tabs closes a tab through a held Select's menu, which a phone cannot do: it lists each card's
@@ -1210,7 +1346,7 @@ if (sim && !quick) {
   // docs/bugs/2026-11-15-tv-pin-unlocks-asking-phone.md): this phone asks for the switch and sends four
   // wrong digits, then the right PIN comes from the TV's own pad (agent access presses its keys, as
   // the Siri Remote does). The switch happens, and this phone's session is locked in the new
-  // profile until it types the PIN.
+  // profile until it types the PIN: two PINs, not one (owner, 2026-12-17, reverting c6b49d8d).
   p.send({ t: 'profile', id: 'default' });
   await p.until((x) => x.profile?.id === 'default' && !x.pin, 15000);
   p.send({ t: 'profile', id: testProfile });

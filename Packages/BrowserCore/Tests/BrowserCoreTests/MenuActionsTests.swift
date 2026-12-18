@@ -21,8 +21,9 @@ import Testing
         let closes: [BrowserAction] = [
             .home, .back, .forward, .bookmarks, .history, .tabHistory, .newTab, .newPrivateTab, .settings,
             .siteSettings, .tabs, .closeTab, .search, .phoneRemote, .sendToPhone, .showQRCode, .pageMenu, .hideItems,
-            .showHiddenItems, .sitePointerMode(.smartFocus), .siteDarkPages(.automatic), .siteDarkPages(nil), .find,
-            .scrollToTop, .readAloud, .readerTheme(.sepia), .readerTheme(.automatic),
+            .showHiddenItems, .sitePointerMode(.smartFocus), .magnifier, .siteDarkPages(.automatic),
+            .siteDarkPages(nil), .find,
+            .scrollToTop, .readAloud, .readerTheme(.sepia), .readerTheme(.automatic), .readerFont(.serif),
         ]
         for action in closes {
             #expect(!action.menuBehavior.keepsMenuOpen, "\(action) goes somewhere; the menu must close")
@@ -52,7 +53,10 @@ import Testing
         #expect(BrowserAction.siteDarkPages(nil).identifier == "siteDarkPages.default")
         #expect(BrowserAction.siteDarkPages(.automatic).identifier == "siteDarkPages.automatic")
         #expect(BrowserAction.readAloud.identifier == "readAloud")
+        #expect(BrowserAction.magnifier.identifier == "magnifier")
         #expect(BrowserAction.readerTheme(.sepia).identifier == "readerTheme.sepia")
+        #expect(BrowserAction.readerFont(.serif).identifier == "readerFont.serif")
+        #expect(PageMenu.row(of: .readerFont(.system)) == .readerTheme, "a typeface is chosen in Theme's choices")
     }
 
     @Test("The page menu reopens on the last adjustment, in the same tab and page, for a while")

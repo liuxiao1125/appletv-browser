@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button, Form, Input, Label, TextField } from 'react-aria-components';
-import { ArrowDown, ArrowUp, ChevronsUpDown, History, Lock, Minus, Pause, Play, Plus, RotateCcw, RotateCw, LibraryBig, Scan, Tv, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, Globe, History, House, Lock, Minus, Pause, Play, Plus, RotateCcw, RotateCw, LibraryBig, Scan, Tv, X } from 'lucide-react';
 import { queue } from './motion';
 import { send, toast, useStore } from './store';
 import { t } from './strings';
 import { SubtitlesCard } from './Subtitles';
+import type { Favorite, Tab } from './types';
 import { formatTime, HoldButton, host } from './ui';
 
 /** The page zoom row: Zoom Out, the level (a tap is 100%), Zoom In, and optionally Fit to Width. */
@@ -124,7 +125,7 @@ function PromptCard() {
   const prompt = state?.prompt;
   const [text, setText] = useState('');
   const field = useRef<HTMLInputElement>(null);
-  const promptKey = prompt ? `${prompt.title ?? ''}|${prompt.secure}` : null;
+  const promptKey = prompt ? `${prompt.title ?? ''}|${prompt.secure}|${!!prompt.search}` : null;
   // A new prompt starts empty and takes the keyboard.
   useEffect(() => {
     setText('');
@@ -139,8 +140,10 @@ function PromptCard() {
   };
   return (
     <Form className="card glass asking" id="prompt" validationBehavior="aria" onSubmit={(event) => { event.preventDefault(); fill(true); }}>
-      <div className="row"><Tv aria-hidden /><span className="grow">{t('tvAsks')} <b>{prompt.title || t('text')}</b></span></div>
-      <TextField aria-label={prompt.title || t('text')} value={text} onChange={setText}
+      <div className="row"><Tv aria-hidden /><span className="grow">
+        {prompt.search ? t('tvAsksSearch') : <>{t('tvAsks')} <b>{prompt.title || t('text')}</b></>}
+      </span></div>
+      <TextField aria-label={prompt.search ? t('tvAsksSearch') : prompt.title || t('text')} value={text} onChange={setText}
         type={prompt.secure ? 'password' : 'text'}>
         <Input ref={field} id="promptText" className="field" autoComplete={prompt.secure ? 'current-password' : 'off'}
           autoCapitalize="off" autoCorrect="off" spellCheck={false} />
@@ -220,12 +223,19 @@ function OpenCard() {
   );
 }
 
-/** A coloured tile with the first letter of the site, the same colour for the same host. */
-function Tile({ name, big }: { name: string; big?: boolean }) {
-  const colours = ['#ff6b5a', '#ff9f0a', '#30b85a', '#14a5c8', '#5e6bff', '#b35cff', '#ff4f8b', '#6c7a89'];
-  const sum = [...name].reduce((total, c) => total + c.charCodeAt(0), 0);
-  return <span className={big ? 'tile big' : 'tile'} aria-hidden="true" style={{ background: colours[sum % colours.length] }}>
-    {(name.replace(/^www\./, '')[0] || '?').toUpperCase()}</span>;
+/** A tab's tile as the TV draws its site, the same tile its favourite has: the TV sends the letter,
+ *  colour and ink. A tab on the start page has none and gets the TV's house. */
+function TabTile({ tab }: { tab: Tab }) {
+  if (!tab.color) return <span className="tile home" aria-hidden="true"><House /></span>;
+  return <span className={tab.darkInk ? 'tile dark-ink' : 'tile'} aria-hidden="true" style={{ background: tab.color }}>
+    {tab.letter ?? <Globe />}</span>;
+}
+
+/** A favourite's tile as the TV's start page draws it without an icon: the TV sends the letter, colour
+ *  and ink, so a site looks the same on both. */
+function FavoriteTile({ favorite }: { favorite: Favorite }) {
+  return <span className={favorite.darkInk ? 'tile big dark-ink' : 'tile big'} aria-hidden="true" style={{ background: favorite.color }}>
+    {favorite.letter ?? <Globe />}</span>;
 }
 
 function Favorites() {
@@ -236,7 +246,7 @@ function Favorites() {
     <div className="favs" id="favList">
       {favorites.map((favorite) => (
         <Button key={favorite.id} className="fav" onPress={() => { if (send({ t: 'fav', id: favorite.id })) toast(t('opened')); }}>
-          <Tile name={host(favorite.url) || favorite.title} big />
+          <FavoriteTile favorite={favorite} />
           <span className="ellipsis">{favorite.title}</span>
         </Button>
       ))}
@@ -269,7 +279,7 @@ export function TabsMode({ onHistory, onLibrary }: { onHistory: () => void; onLi
           const title = tab.title || host(tab.url) || t('newTab');
           return (
             <li key={tab.id} className={`item glass${tab.active ? ' active' : ''}`}>
-              <Tile name={host(tab.url) || title} />
+              <TabTile tab={tab} />
               <Button className="main" aria-current={tab.active ? 'page' : undefined}
                 onPress={() => { if (!tab.active) send({ t: 'tab', op: 'select', id: tab.id }); }}>
                 <span className="ellipsis">{title}</span>
@@ -324,7 +334,12 @@ export function MediaMode() {
     setSeeking(null);
   };
   if (!media || playhead == null) {
-    return <div className="card glass center-card" id="media"><Play aria-hidden /><span className="muted">{t('nothingPlaying')}</span></div>;
+    return (
+      <div className="media-wrap">
+        <div className="card glass center-card" id="media"><Play aria-hidden /><span className="muted">{t('nothingPlaying')}</span></div>
+        <StreamCard />
+      </div>
+    );
   }
   const live = media.duration == null;
   const shown = seeking ?? playhead;
@@ -365,6 +380,35 @@ export function MediaMode() {
         <p className="tiny muted centered">{t('holdMenuHint')}</p>
       </div>
       <SubtitlesCard />
+      <StreamCard />
     </div>
+  );
+}
+
+/** Play Stream Address (C22): an address pasted here plays in the TV's player, with the Referer
+ *  and cookies the page on the TV would send for it. The TV checks it again; this only keeps the
+ *  button off until the field holds a web address. */
+function StreamCard() {
+  const [text, setText] = useState('');
+  const address = text.trim();
+  const valid = /^https?:\/\/[^\s/]+\S*$/i.test(address);
+  const play = () => {
+    if (!valid) return;
+    if (send({ t: 'media', op: 'play', url: address })) {
+      setText('');
+      toast(t('streamSent'));
+    }
+  };
+  return (
+    // Not type="url" for the same reason as Open's field: the URL keyboard comes from inputMode.
+    <Form className="card glass stack" id="stream" validationBehavior="aria" onSubmit={(event) => { event.preventDefault(); play(); }}>
+      <b>{t('streamTitle')}</b>
+      <TextField aria-label={t('streamField')} value={text} onChange={setText}>
+        <Input id="streamText" className="field" placeholder="https://" inputMode="url"
+          autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+      </TextField>
+      <Button className="btn primary" id="streamPlay" type="submit" isDisabled={!valid}>{t('streamPlay')}</Button>
+      <p className="tiny muted">{t('streamHint')}</p>
+    </Form>
   );
 }

@@ -68,9 +68,12 @@ final class PhoneLibrary {
             reply(
                 [
                     "t": "lib", "op": "bookmarks",
+                    // `app`: Open as App, the switch in the phone's editor (C32).
                     "items": library.bookmarks.map {
-                        ["id": $0.id.uuidString, "title": $0.title, "url": $0.url.absoluteString, "fav": $0.isFavorite]
-                            as [String: any Sendable]
+                        [
+                            "id": $0.id.uuidString, "title": $0.title, "url": $0.url.absoluteString,
+                            "fav": $0.isFavorite, "app": $0.isWebApp,
+                        ] as [String: any Sendable]
                     },
                 ], client)
         case .history(let query, let from, let count):
@@ -115,14 +118,22 @@ final class PhoneLibrary {
             if case .done = edit(library, BookmarkBatch.adding(new, to: library.bookmarks), client: client) {
                 notice(favorite ? BookmarkNotice.added : Notice.bookmarkAdded, to: client)
             }
-        case .editBookmark(let id, let title, let address):
-            guard let url = BookmarkBatch.address(address) else { return notice(Notice.bookmarkInvalid, to: client) }
-            var change = BookmarkBatch.editing(library.bookmarks, id: id, title: title, url: url)
+        case .editBookmark(let id, let title, let address, let opensAsApp):
+            // Only what the phone changed: a field it left out stays as the TV has it.
+            var url: URL?
+            if let address {
+                guard let typed = BookmarkBatch.address(address) else {
+                    return notice(Notice.bookmarkInvalid, to: client)
+                }
+                url = typed
+            }
+            var change = BookmarkBatch.editing(
+                library.bookmarks, id: id, title: title, url: url, opensAsApp: opensAsApp)
             if case .done(var records) = change, let index = records.firstIndex(where: { $0.id == id }),
                 let old = library.bookmarks.first(where: { $0.id == id })
             {
                 // The large icon is the old site's; a new title replaces the short name it showed.
-                if !FavoriteIcon.applies(to: url, page: old.url) {
+                if !FavoriteIcon.applies(to: records[index].url, page: old.url) {
                     records[index].icon = nil
                 } else if records[index].title != old.title {
                     records[index].icon?.name = nil

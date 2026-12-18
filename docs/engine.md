@@ -200,9 +200,10 @@ relaunch or a crash, gets its Back and Forward list and session storage
 back (`WKWebView.interactionState`, `fetchDataOfTypes:` and `restoreData:`,
 each an optional bridge part; [`storage.md`](storage.md#tab-history)). A tab past the limit that is still loading keeps its web
 view for now but stays in the order, and is suspended on the next tab
-switch or when its page finishes loading. Three kinds of tab keep their
+switch or when its page finishes loading. Four kinds of tab keep their
 web view past the four, up to six web views: the native player's tab,
-media left playing and typed text ([Idle tabs](#idle-tabs)). Idle tabs
+media left playing, typed text and the opener of an open window
+([Idle tabs](#idle-tabs)). Idle tabs
 give theirs up sooner.
 
 ### User agent
@@ -390,8 +391,24 @@ What keeps its web view however long it waits:
   reload would empty the field. The app writes every typed text into
   pages itself (`PageFill`), so it knows without asking WebKit; text a
   page script put there, or a choice in a `<select>`, does not count.
+- A tab whose page opened a window with `window.open` while that window
+  is open (`TabOpeners.hasOpenWindow`, kind `window`): a sign-in or
+  payment page in the window finishes, and the page that opened it is
+  still there, with its state, when Back on the window's first page
+  closes it. A form's window counts too (New windows, below). A
+  `target=_blank` link does not: other browsers open those without an
+  opener (`noopener`), and a tab the user
+  opened from the link menu is theirs, not the page's. TV Bro spares such
+  a tab for the same reason (`fac7dd5`, idea only).
 
-The four-engine cap keeps the last three too, within a ceiling
+  Since 2026-12-17 the window is a real one, with `window.opener`
+  ([Page scripts](#page-scripts), New windows): a sign-in page in it
+  answers by `postMessage` and closes itself, and the opener, kept here,
+  is the page that hears it. Before, the window was a tab that loaded the
+  address itself, `window.open` returned null and many pop-up sign-in
+  libraries took that for a blocked pop-up.
+
+The four-engine cap keeps the last four too, within a ceiling
 (`IdleTabs.capKeep`, `LiveEngines.trim`, `TabManager.suspendSurplusEngines`).
 Until 2026-12-08 the cap took them: after four other tabs, a page whose
 video played in Picture in Picture could not take its time back
@@ -411,7 +428,8 @@ Why two: the TV warned of memory with two to four tabs open (its log of
 506 MB in the simulators. Without a ceiling, a viewer who watched one video
 after another kept an engine for each until a memory warning took them
 all, the player's tab with them. Two covers the usual cases (a video left
-playing, a form left half-filled) and stops the growth. The numbers are
+playing, a form left half-filled, a page waiting for its sign-in window)
+and stops the growth. The numbers are
 estimates, not measured on the TV; the app's own footprint stays small (9
 to 127 MB in that log), and under pressure the system ends page processes
 first. A background tab whose process ended loads its page again when
@@ -444,7 +462,8 @@ which reads closed shadow roots, where WebKit can make it, else the
 default client world), from document start, so before any listener of the
 page's, and stops it there; it posts to its `__wbVideo` handler, which only
 that world has and which takes messages from subframes too. The media
-session events go to `mediaState` in the client world the same way. The
+session events go to `mediaState`, which runs beside the bridge in its
+world (`BrowserWebView.BaseScripts.videoClient`), the same way. The
 other scripts every page gets run in WebKit's default client world, which
 shares the page's DOM but none of its JavaScript (`BrowserTab.baseScripts`).
 Until 2026-12-01 the whole video bridge ran in the page's world
@@ -468,9 +487,58 @@ frame ([bug](bugs/2026-12-03-prepared-frame-reads-launch-names.md)).
 
 - **New windows are WebKit's own.** `window.open`, `target=_blank` links
   and forms reach the UI delegate
-  (`webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:`),
-  which opens an http(s) address as a tab and gives WebKit no web view, so
-  `window.open` returns null. `javaScriptCanOpenWindowsAutomatically` is
+  (`webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:`)
+  at an http(s) address or a blank one, and the pop-up rules below decide.
+  What they let through opens as `PageWindow` (BrowserCore) says:
+  - A `window.open` after a click is a real window. The tab's web view is
+    made from the configuration WebKit passed, which links it to its opener
+    (`BrowserWebView.init(window:…)`), and goes to WebKit before the tab
+    loads anything: WebKit loads the window's page into it. `window.open`
+    returns the window and its page has `window.opener`, so a sign-in or
+    payment page answers its opener by `postMessage`
+    ([research](research/2026-12-17-popup-windows.md)). The tab opens
+    after its opener and shows at once, with opener kind `window`
+    ([Idle tabs](#idle-tabs)). A blank window (`window.open('')`) works
+    too: the opener writes into it or sends it on.
+  - WebKit requires that configuration as it is: the opener's process pool
+    and data store (a private tab's window is private, a profile's stays
+    in the profile) and its URL scheme handlers, which cannot be set
+    twice. It shares the opener's user content controller, so the window
+    gets a new one, with the base scripts, handlers, block lists and
+    add-ons any tab gets; the opener's scripts and handlers stay the
+    opener's. The preferences object stays shared; what the browser sets
+    on it is app-wide.
+  - `window.close()` in the window (`webViewDidClose:`) closes its tab on
+    the next turn: on screen, its opener shows again, as after Back on the
+    window's first page; behind another tab it just closes. Only a tab
+    whose web view WebKit asked for closes: WebKit also asks for a page
+    with one entry in its history, and a page in a tab the user opened
+    must not close it. A window's tab whose web view an idle tab or a
+    memory warning freed loads its page again in a view of its own,
+    without the opener.
+  - A form whose target is a new window (`target=_blank`, or the name of a
+    window that does not exist yet) is a real window too, since
+    2026-12-17 (`PageWindow.Source.form`, from WebKit's navigation type):
+    WebKit posts the form, body included, into the view, and gives or
+    withholds `window.opener` by the form's `rel` as the HTML standard says
+    (`_blank` implies `noopener` unless `rel=opener`; `noreferrer` also
+    drops the `Referer`). A payment provider's legacy cart button posts
+    into a named window this way
+    ([research](research/2026-12-17-form-popup-windows.md)); before, its
+    POST arrived as a GET with no body. Its tab has opener kind `window`
+    whether WebKit gave it an opener or not: the browser cannot tell.
+  - A `target=_blank` link still opens as a tab that loads the address
+    itself, without an opener, as other browsers open those (`noopener`).
+    A window This Site > Pop-ups > Allow lets through without a click
+    stays such a tab in the background, which loads when shown, so a page
+    that opens itself again cannot fill the memory. With Settings > Open
+    Pop-ups in New Tabs off, the address loads in the tab itself, and a
+    blank window opens nothing. In both, a form's POST arrives as a GET
+    with no body. Before 2026-12-17 every window was such a tab, and
+    `window.open` returned null.
+  - The phone remote lists a window's tab as any other tab.
+
+  `javaScriptCanOpenWindowsAutomatically` is
   on (`WebKitPopupPreference`), so WebKit asks for every window, with a
   user gesture or without one, and the browser decides. A WebKit without
   it drops a window no gesture opened before the browser hears of it;
@@ -490,7 +558,8 @@ frame ([bug](bugs/2026-12-03-prepared-frame-reads-launch-names.md)).
   for every window, a subframe's window without a click gets the toast
   too; before 2026-11-21 WebKit dropped it unseen.
 - Tabs have no limit, and none closes by itself. New Tab and an honoured
-  window open a new tab; an `appletvbrowser://open` link does too, unless
+  window open a new tab; an `appletvbrowser://open` or `search` link does
+  too ([README](../README.md#links-into-the-app)), unless
   the current normal tab shows the start page, which then loads it. Close
   All in the Tabs screen clears them. At most four tabs keep a live engine
   (`LiveEngines`); a memory warning suspends the others and drops their
@@ -559,8 +628,11 @@ the client world, as the click always has), so the page sees neither the
 lookup nor its answer and cannot move the link between the two. The window
 request reaches the browser during the second run, after the link is
 known. With Trusted Clicks the lookup is the same, but WebKit sends the
-click, so the browser cannot read whether the page cancelled it, and does
-not open a cancelled link itself.
+click. On a link the lookup also adds a capture listener for `click` to
+the link's window in the browser's world, which keeps the event; once
+WebKit's click is done, `PageScripts.clickCancelled` reads
+that event's `defaultPrevented`. When the listener saw nothing, the
+browser cannot tell and does not open a cancelled link itself.
 
 Known limits:
 
@@ -1098,7 +1170,11 @@ toast says it. While VoiceOver runs, every page is in smart focus.
   under VoiceOver each move also posts it as an announcement. It follows
   its element when the page reports a change (`PageScripts.pageChanges`),
   goes when the element does, and hides when the element is
-  scrolled off screen.
+  scrolled off screen. A new address takes it away with the page, but
+  only a new path or query counts: a new fragment is the same page
+  (`samePage`, after `PopupGuard.sameAddress`). A page that writes its
+  reading place into the fragment every few seconds lost the ring each
+  time until 2026-12-17.
 - **Select** acts only on a ring the viewer can see. With no ring on
   screen, or when the ring's element has scrolled off screen since, it only
   shows the ring on the element nearest the hidden pointer. An arrow with
@@ -1121,7 +1197,22 @@ toast says it. While VoiceOver runs, every page is in smart focus.
   three; when the element now holds targets it did not hold when the ring
   came (`LinkNavigation.added`: a player that showed its controls), the
   ring moves onto the new one nearest the hidden pointer, which sat on the
-  element's middle, its play button.
+  element's middle, its play button. When the element went away and
+  neither applies, the ring moves onto the target the page focused
+  (`LinkNavigation.focusTaken`, the scan's `fo`): YouTube's mobile site
+  turns a click on its search box into a search bar at the top of the
+  page and focuses its field, far from the box (new-user walkthrough,
+  2026-12-17, finding 2). That click also adds `#searching` to the
+  address; a new fragment does not end the look. With nothing focused,
+  it moves onto the smallest
+  target that now lies under that middle (`LinkNavigation.successor`): a
+  search button the site turned into its search bar. Before 2026-12-17 the
+  ring was simply gone, and the next Select only brought it back
+  (first-time walkthrough, finding 6). A target beside the spot does not
+  count. A ring moved in any
+  of these ways takes Select only once it has shown for 0.5 s
+  (`LinkNavigation.movedRingSettle`): a Select that comes sooner, perhaps
+  pressed before the move could be seen, leaves it where it is.
   Whether a site's player then starts on the browser's click is the
   site's: a player that ignores untrusted clicks needs Trusted Clicks.
 - **Hover on Select** (owner's rule A,
@@ -1224,7 +1315,7 @@ WebKit's own mouse move, so its events are trusted.
 
 ### Trusted clicks
 
-Settings > Siri Remote > Trusted Clicks (per profile, off by default) has
+Settings > Siri Remote > Trusted Clicks (per profile, on by default) has
 WebKit click at the pointer as the user would. The click script runs
 without dispatching (`PageScripts.click(…, dispatch: false)`); when it
 found a button, a link, a checkbox or a frame from another origin
@@ -1236,6 +1327,13 @@ enters frames from other origins itself and sends `pointerdown`,
 `mousedown`, `mouseup` and `click` with `isTrusted` true.
 
 - Fields, sign-in forms and `<select>` keep the browser's prompt, as before.
+  The option chosen there still reaches the page as the script's untrusted
+  `change`: WebKit's select-menu-item interaction can name the `<select>`
+  (a text extraction gives its node identifier), but tvOS 27.2's WebKit
+  only sets the value by `value` attribute and sends no `input` or `change`
+  event. WebKit made it choose by label and send trusted events on
+  2026-12-03 (`328554@main`); a tvOS whose WebKit has that can take it
+  ([bug](bugs/2026-12-17-popup-blocker-notice-ignores-remote.md)).
 - The second click of a double click is the script's: WebKit's click has
   `detail` 1 and sends no `dblclick`.
 - A WebKit without the three classes (`WebKitWebViewInteraction`,
@@ -1245,8 +1343,12 @@ enters frames from other origins itself and sends `pointerdown`,
 - In the simulator, 20 of 20 clicks on `/trusted-click` were trusted, half
   of them in a frame from another origin, on a scrolled page and at 150%
   page zoom too. The touch routes other browsers tried crash the app on
-  tvOS 27.2 ([research](research/2026-11-09-trusted-click.md)). Not yet
-  tried on an Apple TV.
+  tvOS 27.2 ([research](research/2026-11-09-trusted-click.md)). On the
+  Apple TV (tvOS 27.2.1) it closed AdGuard Popup Blocker's notice, which
+  ignores the script's click.
+- Off by default until 2026-12-17, when the owner turned it on for every
+  profile after that first run on the TV. Only the registered default
+  changed: a profile that turned it off keeps it off.
 
 ### Hover
 
@@ -1598,6 +1700,24 @@ opened from the address or the start page's field, in the order DESIGN.md gives
   which marks nothing; the count runs 300 ms after typing stops). The engine
   echoing the typed words is dropped. The person's own sites come before the
   engine's guesses.
+- **An address in spoken form** (C8): dictation, on the TV's keyboard or
+  the phone's, writes an address as it heard it. Go to and Return take the
+  address it means (`SearchSuggestions.submission`,
+  `SpokenInput.typedAddress`, the rules Siri's addresses use): "example dot
+  com" and "example nokta com" are `example.com`, "w w w example dot com" is
+  `www.example.com`, a full stop after an address goes, "İnstagram" lowers
+  to `instagram`. The field itself is never rewritten. Only text that came in
+  as dictation, or that reads as spoken (a spoken dot that makes an address,
+  a spelled-out "w w w", Voice Control's tokens such as `w\letter` and
+  `\dot`, a full stop after an address), is changed, and
+  only when the result is an address; a search stays a search. Dictation is
+  a change that puts in two characters or more at once
+  (`SpokenInput.isDictatedChange`): keys add one at a time, and the field
+  turns autocorrection off, the phone's keyboard too. Then capitals go, and
+  up to three words before the first dot run together ("Hacker news.com" is
+  `hackernews.com`) when nothing after the dot has a space. A keyword
+  search keeps its text. What tvOS 27 dictation writes into the field is a
+  device check ([`device-checklist.md`](device-checklist.md)).
 - **Find on This Page** closes the screen and opens the Find bar with the words
   already in it and searched (`FindBarView(initialText:)`). It is not offered
   on the start page, on the error screen, or when editing an address that
@@ -1692,6 +1812,21 @@ BrowserCore, tested there; `ToolbarView` draws them, every control named
   answered sat under that host's name and lock
   (docs/bugs/2026-12-07-toolbar-names-pending-load.md;
   `PageIsolationTests/testThePageOnScreenKeepsItsNameWhileItsOwnLoadWaits`).
+- **The page's offer** is `MenuContext.pick` in BrowserCore, from what
+  `ActiveField.offer` finds: Send Enter for a text field with the page's
+  focus; Play Video for a video; Send Enter for a field the user filled
+  through the prompt that has lost the focus, unless a video plays. The
+  click script remembers the field with the page's address
+  (`ActiveField.remember`), and the record counts only while the field is in
+  the document and the page is on that address: a single-page site that
+  searched with the History API kept its search box, and before 2026-12-17
+  the box held the offer on Send Enter while the video played, with no way
+  into the native player
+  (docs/bugs/2026-12-16-stale-field-hides-play-video.md;
+  `PageFieldTests/testSearchThatPlaysAVideoOffersPlayVideo`). It is not
+  cleared on `blur`: WebKit blurs the focused element whenever the web
+  view loses focus, which it does each time the prompt comes up, and the
+  fill needs the record.
 - **When it shows** is `ToolbarMachine` in BrowserCore (`ToolbarState.swift`):
   hidden, the pill, expanded, expanded with the sidebar; the remote's inputs
   and the page's changes are its events, each giving the next state and
@@ -1744,9 +1879,10 @@ BrowserCore, tested there; `ToolbarView` draws them, every control named
   update so the window lets go of it (`releaseFocusFromSurface`;
   [`2026-11-15-toolbar-focus-held-on-surface.md`](bugs/2026-11-15-toolbar-focus-held-on-surface.md)).
 - **Held Select:** Back and Forward, Tab History; New Tab, New Private Tab and
-  Reopen Closed Tab; All Tabs, Close This Tab, Close Other Tabs and New
-  Private Tab. Each is also an accessibility action, so VoiceOver lists it and
-  the phone presses it.
+  Reopen Closed Tab; All Tabs, New Private Tab, Close This Tab and Close
+  Other Tabs (a menu opens on its first row, so the safe one comes first;
+  it opened on the red Close This Tab until 2026-12-17). Each is also an
+  accessibility action, so VoiceOver lists it and the phone presses it.
 - **Glass.** Tinted as the page menu that hangs from it (`chrome-tint`, the
   private grey in a private tab) over a page; `surface-raised-2` over the
   start page, where the dark tint on the dark backdrop left it no visible
@@ -1781,6 +1917,24 @@ count) or page full screen, and never over the start page or the error
 screen. It takes the site's colour as the capsule did, with white or black
 text by that colour (`PillInk`), and keeps its plain glass where neither
 reads over a white and a black page.
+
+**Still loading** (owner, 2026-12-17). A load that stops moving looks like
+one still working: the line sits where it was. After 15 s with no change in
+the shown tab's progress (`StalledLoad` in BrowserCore, tested there) the
+pill adds "Still loading. Press Play/Pause for Stop." after the host, and
+VoiceOver hears it in place of "Loading". Play/Pause raises the toolbar,
+whose Reload is Stop while the page loads. The note goes as soon as the
+progress changes, the load ends, or another tab is shown, whose own load
+counts from its start. Not while the page's media plays
+(`BrowserTab.isPlayingMedia`): a stream can hold a load open as long as it
+plays. The browser looks again when the 15 s are up, so the note comes
+even when nothing else changes. The log says `Still loading: no progress
+for 15 s`, without the address. The idea is sofa-tv-browser's (`3641a4b`,
+GPL-3.0, idea only), which says it of a full-screen video; the native
+player has AVKit's spinner and its own stall watchdog and recovery
+(`PlaybackRecovery`), so it is said of the page here. In the simulator,
+`/hang?s=30` on the test server holds its answer for 30 s
+(`StalledLoadTests`).
 
 ### The old menu and where its buttons went
 
@@ -1817,7 +1971,11 @@ with it. `MenuFocusMemory` is the page menu's alone.
 The site's colour (`SiteColor`) tinted the menu's header; the status capsule
 and the pill still take it.
 
-A new profile no longer opens on the Remote Controls Guide: the first web
+A new profile no longer opens on the Remote Controls Guide. The install's
+first launch opens a short guide over the start page instead, once per
+install (`FirstLaunchGuide`, the device's `remoteGuide.shown`; C58): four
+of the guide's rows, drawn by the same code. Test launches skip it with
+`-WBTestNoRemoteGuide YES`. In each profile, the first web
 page that finishes loading shows "Press Play/Pause for the toolbar" once,
 as a 6 s toast (`TeachingHint.playPauseForToolbar`, `FirstPageHint` in
 BrowserCore; not in Guest, not behind the profile lock, not under a screen,
@@ -1980,6 +2138,22 @@ follows WebKit's list, and Back and Forward follow the tree (owner,
     match visited most recently. While a search is on, every arrow goes to
     the nearest match in that direction. Menu clears the search first, then
     closes Tab History.
+  - **Leave This Site** (C9, 2026-12-18) sits beside the search field on a
+    site that pushed pages of its own. A single-page site adds an entry
+    for every view (`history.pushState`), so Back walks its views one by
+    one. The button goes to the first page up the current page's line of
+    parents on another site, the page Back would reach last, in one press
+    (`NavigationTree.siteExit`, tested). A site is a registrable domain
+    (`MediaRequest.site(of:)`), so `www.` and `m.` count as one. It shows
+    only where one Back would not already leave the site and the tab has a
+    page from before the site; it names no site, so over a private tab the
+    phone's screen list learns nothing from it. The first Back in a
+    profile that walks a site's pages with three or more Backs left to
+    leave it shows the hint "To leave this site at once, hold Select on
+    Back in the toolbar, then Leave This Site" (`LeaveSiteHint`), once.
+    Firefox for Fire TV had the same need on YouTube and solved it with a
+    Back handler for that one site; this works for any site and leaves Back
+    as it is.
   - The map is one focusable button that takes the move commands
     (`onMoveCommand`), so focus moves as `TabHistoryMap` says rather than
     as the focus engine guesses; its accessibility label and value name the
@@ -2040,7 +2214,10 @@ the compiled block lists with their rule counts, compile times and
 warnings (`BlockingInternals`), My Filters, and each installed
 userscript's and extension's SHA-256 and id (`AddOnInternals`). Ad
 Blocking, Website Settings, Userscripts and Extensions are rows of
-General that push their own pages.
+General that push their own pages. They open General, with Answer Cookie
+Banners among them, above the two languages and the page and video rows:
+Ad Blocking was row 17 of 21 until 2026-12-17, 16 Downs in (first-time
+walkthrough, finding 12).
 
 Each page draws the panel's header (`panelPage` in `Components.swift`):
 Title 2 on the safe area's top leading corner, the list in the 1160 pt
@@ -2302,11 +2479,12 @@ survives a relaunch (`FocusTransitions`).
 ### The page menu
 
 The page menu (design stage 5; DESIGN.md, The page menu) holds what can
-be changed about the page on screen and its site, in eleven rows: Zoom
+be changed about the page on screen and its site, in twelve rows: Zoom
 (smaller, the level, larger), Show or Hide Reader ([Reader](#reader)), Dark, Hide Distracting
 Items (Show Hidden Items once the site has some), Clear Overlays, Find on
 Page, Top and Bottom, Block Ads on This Site (with the page's blocked
-count), Request Desktop Website, Pointer Mode and Website Settings
+count), Request Desktop Website, Pointer Mode, Magnifier
+([`remote-controls.md`](remote-controls.md#magnifier)) and Website Settings
 ([This Site](#this-site)). The rows and their order are `PageMenuRow`
 in BrowserCore; `PageMenuView` draws them. It hangs from the toolbar: the
 page menu control at the address field's leading end opens it
@@ -2442,16 +2620,43 @@ value the note, which is how the phone's screen list shows it.
   Saltar anuncio, 下一集 and the rest of `PageWords/<lang>.json`
   ([localization.md](localization.md#words-matched-on-pages)). A bare
   "Skip" names no kind and is in no list. Only the site's own controls count: the main frame
-  and its same-origin frames, and frames of the page's own site; another
-  site's frame is an ad's creative and is never asked, and a link to
-  another site is an ad's click-through. Pressing the row scans again and
-  clicks the control's middle as Select would, counted as the user's click
-  (pop-ups, redirects, the native player). A cross-site player frame's own
-  Skip Intro is therefore not offered. In the simulator (`/skip-controls`):
-  Skip Intro, Sonraki Bölüm 5 sn and German Rückblick überspringen (in the
-  English app, 2026-12-04) were offered, the other site's frame's Skip Ad,
-  the link to another site and the heading were not, and the row pressed
-  Skip Intro (`testPageMenuPressesTheSitesSkipIntro`).
+  and its same-origin frames, and frames of the page's own site, every
+  kind; a link to another site is an ad's click-through. Pressing the row
+  scans again and clicks the control's middle as Select would, counted as
+  the user's click (pop-ups, redirects, the native player). In the
+  simulator (`/skip-controls`): Skip Intro, Sonraki Bölüm 5 sn and German
+  Rückblick überspringen (in the English app, 2026-12-04) were offered, the
+  other site's frame's Skip Ad, the link to another site and the heading
+  were not, and the row pressed Skip Intro
+  (`testPageMenuPressesTheSitesSkipIntro`).
+- **A player in another site's frame** (C23, 2026-12-18). A film site
+  embeds its player from another site, so its Skip Intro and Next Episode
+  sit in a frame from another site, which until then was never asked: an
+  ad's creative runs in such a frame too, with its own "Skip" that opens
+  the ad. Now another site's frame counts when it holds the page's player
+  (`PageControl.access`): a video with a source covering at least 40% of
+  the frame's viewport that no ad name marks (`PageControlScan.holdsPlayer`,
+  `looksLikeAdVideo`), in a frame at least 400 by 225 CSS pixels on the
+  page, since a creative fills its own 300 by 250 frame with its video
+  too. From such a frame only Skip Intro, Skip Recap and Next Episode are
+  taken, never Skip Ad, and a link only to the page's site or the frame's.
+  The scan follows frames inside frames, up to the six it asks
+  (`linkFramesAsked`). A frame checks "on screen" in its own viewport
+  only, so a control from any frame must also lie in the main frame's
+  viewport (`PageControlScan.shows`): the first test page ran the player
+  frame below the screen, and the press clicked nothing. The press is the same click at the control's middle:
+  the click script finds a frame from another origin there, so with
+  Trusted Clicks on (the default) WebKit enters the frame and clicks as the
+  user, and with it off the click script runs in the frame
+  ([Clicks](#clicks), [Trusted clicks](#trusted-clicks)); both count as the
+  user's click as before. Looked at and not taken: asking the frame that
+  reported media to the tab (`mediaFrames`), which counts a video ad's
+  frame the same, and a player's own API (JW Player's `skipAd`, `next`),
+  which only some players have and which a press on the page's button
+  already reaches. In the simulator (`/skip-controls?framed=1`): the
+  player frame's Skip Intro and Next Episode were offered, its Skip Ad and
+  the small ad frame's Next Episode were not, and the row pressed Skip
+  Intro (`testPageMenuPressesSkipIntroInAnotherSitesPlayerFrame`).
 - **What stays open.** Zoom, Reader, Block Ads and Request Desktop
   Website keep the menu open with focus on the button; the rest close it
   (`BrowserAction.menuBehavior`, tested over every row). A change that
@@ -3070,7 +3275,7 @@ from the default lists the owner chose:
 | `ads` | uBlock filters (with its 10 `!#include` files), uBlock quick fixes, EasyList, AdGuard Turkish, AdGuard Mobile Ads, AdGuard Base, uBlock Unbreak | 117,654 | 16.2 MB | 22,740 (2.7 MB) |
 | `privacy` | EasyPrivacy, uBlock privacy, Peter Lowe's list, uBlock Unbreak | 62,355 | 6.6 MB | 785 |
 | `privacy-2` | AdGuard Tracking Protection, uBlock Unbreak | 114,558 | 12.2 MB | 966 |
-| `badware` | uBlock badware risks, uBlock Unbreak | 6,209 | 0.8 MB | 453 |
+| `badware` | uBlock badware risks, malware-filter's URLhaus (online hosts) and phishing lists, uBlock Unbreak | 72,566 | 9.1 MB | 439 |
 | `annoyances` | AdGuard Social Media, EasyList Cookie List, uBlock Unbreak | 19,400 | 3.5 MB | 3,970 (0.4 MB) |
 | `hosts` | AdGuard DNS filter without the hosts the other groups block, uBlock Unbreak | 33,940 | 3.5 MB | 414 |
 
@@ -3084,7 +3289,10 @@ List hides cookie notices that have nothing to reject, such as NTV's
 accepts nothing. AdGuard's Cookie Notices filter was not used: 2,781 of its
 rules are scriptlets that click banner buttons or write consent cookies.
 
-Measured 2026-11-07 with SafariConverterLib v4.3.1 for Safari 26. The
+Measured 2026-11-07 with SafariConverterLib v4.3.1 for Safari 26, the
+`badware` row on 2026-12-17 with v4.3.3, when malware-filter's two lists
+joined it behind Block Malware & Phishing Sites
+([Choosing lists](#choosing-lists)). The
 converter is vendored in `Vendor/SafariConverterLib` and linked into both
 the builder and the app (`SafariListConverter` in BrowserBlocking), so a
 group converted on the TV equals the bundled one for the same text. What
@@ -3297,7 +3505,7 @@ their rule counts and this TV's compile times, and a switch for every list
 (all three the active profile's: see
 [Block lists and profiles](#block-lists-and-profiles))
 in uBlock Origin's `assets.json` and AdGuard's Safari `filters.json`,
-grouped by kind (`BlocklistCatalog`). The owner's fifteen lists are on by
+grouped by kind (`BlocklistCatalog`). The owner's seventeen lists are on by
 default and exist even without a catalog. A list both catalogs name appears
 once: uBlock's copy of an AdGuard list gives way to AdGuard's Safari build,
 and the same address in both catalogs keeps uBlock's entry. The app bundles
@@ -3318,12 +3526,42 @@ advanced rules in 2.3 s; turning it back on went back to the bundled group
 (compiled again in 6.6 s, since the swap had removed it from the store). A
 group whose lists are all off goes at once.
 
+#### Block Malware & Phishing Sites
+
+Under Block Ads & Trackers, one switch turns three lists on or off
+together: uBlock filters – Badware risks, malware-filter's Online
+Malicious URL Blocklist and its Phishing URL Blocklist (`UnsafeSites`;
+the comparison of lists is in
+[`2026-12-17-malware-phishing-lists.md`](research/2026-12-17-malware-phishing-lists.md)).
+All three are defaults, so it starts on. It stores nothing of its own:
+it shows on when every one of its lists is on, and pressing it sets each
+list's choice (`BlocklistChoices.setBlocksUnsafeSites`), one change and one
+compile, as one list's switch does. A list turned off by hand below shows
+the switch off; pressing it then turns all three on. No other list
+changes, CERT Polska's and the other Malware and Scams lists included.
+The phone remote shows the switch in its Ad Blocking section
+(`SettingID.blockUnsafeSites`, the one id `BrowserSettings` does not store).
+
+The two malware-filter lists keep uBlock's ids (`urlhaus-1`,
+`curben-phishing`), so a profile that had turned either on keeps that
+choice, but come from fixed addresses, as EasyList's does. uBlock's
+catalog points URLhaus at a 25 MB build of full addresses, past the 10 MB
+cap, so turning it on only ever logged a failed fetch; ours is the build
+of the 2,162 hosts that are malicious whole. uBlock's phishing build writes bare host
+names, which the converter turns into text matched anywhere in an address;
+ours is the AdGuard build, `||host^$all`, anchored on the host.
+
 ### Refreshing
 
 At launch and whenever the app comes back to the front, `BlocklistLibrary`
 fetches what is past its interval: a list's own `! Expires:` line (kept
 between 1 hour and 14 days), else the catalog's interval, else 4 days;
-7 days for the catalogs. A list never fetched on the TV counts from the
+7 days for the catalogs. A list of Block Malware & Phishing Sites with no
+`Expires` line is fetched daily (`UnsafeSites.refreshInterval`, as its
+`updateInterval`), since phishing sites come and go within days; the
+three say 5 days, 12 hours and 12 hours today, so their own lines
+decide. The phishing list's 12 hours make the `badware` group convert
+and compile again up to twice a day. A list never fetched on the TV counts from the
 build that bundled it. After a failed fetch the next try waits an hour.
 Requests go over the app's ephemeral session with `If-None-Match` and
 `If-Modified-Since` when a cached copy exists, and refuse bodies over
@@ -3491,7 +3729,7 @@ back first):
 - scriptlets in the page world at document start, since they patch the
   page's own `JSON.parse`, `fetch` and globals. Each call is composed from
   AdGuard's scriptlet library (`ScriptletLibrary`, from
-  `scriptlets.corelibs.json`, 2.6.0) as its own `invoke` writes it, each in
+  `scriptlets.corelibs.json`, 3.0.1) as its own `invoke` writes it, each in
   its own `try`;
 - Extended CSS 2.3.0 in WebKit's client world, only for a page with an
   extended rule. The page shares the DOM, so it sees the inline styles the
@@ -3562,8 +3800,8 @@ pages that need a rule no list has for the test server
 ([`test-pages.md`](test-pages.md), `/scriptlet-escapes`).
 
 Raw JavaScript rules (`#%#` followed by code) are never run, only counted;
-`google-ima3-dai` is left out, being the one scriptlet that contacts hosts
-of its own. About 900 of the 11,348 scriptlet calls name a uBlock Origin
+`google-ima3-dai` and `cxense` are left out, the scriptlets that contact
+hosts of their own (`ScriptletNetworkTests` catches the next one). About 900 of the 11,348 scriptlet calls name a uBlock Origin
 scriptlet AdGuard's library has no alias for (`ubo-rpnt`,
 `ubo-trusted-replace-argument`, `ubo-trusted-set-cookie` and others), and
 are skipped. The global switch and Blocking on This Site remove the scripts
@@ -3764,6 +4002,156 @@ page of 500 images loaded in a median 647 to 654 ms that way, 662 to
 666 ms with no list attached and 648 to 667 ms with the list in use
 (30,000 rules, six loads each, in two rounds; the local test server's own
 time dominates, so the differences are noise).
+
+### Third-party requests
+
+This Site > Third-Party Requests (C26) stops what a site's pages load
+from other sites. It is off by default and set per site: Default,
+**Block**, or **Block, Allow Video**. A site is the host without `www.`
+and its subdomains, as for every This Site choice, and a subdomain's own
+choice wins. "Other sites" means another registrable domain than the
+page's (`cdn.example.com` is the page's own site on `example.com`).
+
+**What it blocks.** Every request WebKit lets a content rule list judge
+when its registrable domain differs from the page's: pictures, style
+sheets, scripts, fonts, fetch and XHR (`raw`), media, frames (a frame of
+another site is a third-party `document`), pings, web sockets and SVG
+documents. Not pop-ups: a new window is a page of its own, judged by its
+own site's choice. The page's own document is never third party, and
+the navigation itself goes through as before.
+
+**The way back.** A blocked player or picture needs a host let through:
+
+- Under the row, **Hosts** unfolds the hosts the page's list blocked on
+  this page, most blocked first, each with a switch, and the hosts the
+  site already allows. One press on a switch allows that host for the
+  site (`allowedHosts`, key `ah`), or takes it back off; the page reloads
+  when the panel closes.
+- **Allow a Host** adds one by name (`cdn.example.com`, or an address
+  whose host it takes).
+- An allowed host lets everything through from that host and its
+  subdomains, and everything a frame from it loads (`if-frame-url`), so
+  a player in a frame works with its own CDN.
+
+**Block, Allow Video.** For a video site: media requests from any host
+go through, and so do stream files by their ending (`.m3u8`, `.mpd`,
+`.m4s`, `.ts`, `.mp4`, `.m4v`, `.m4a`, `.webm`, `.vtt`, `.aac`), so
+the player's segments and subtitles load from a CDN nobody named.
+Choosing the preset over a page also allows the hosts the page's player
+used, by registrable domain (`VideoHostInference` in BrowserCore):
+
+- the hosts of the streams the page has played (`StreamCapture`'s
+  entries) and of the frames they came from;
+- the frames on the page that cover at least a fifth of the window,
+  since a player in a frame is usually the largest thing on its page
+  (read by one script when the preset is chosen);
+- the stream files the page's list blocked (its addresses, kept for the
+  last 50 blocks).
+
+The page's own site is never added. What the inference misses shows under
+Hosts after the reload, where one press allows it. A site can also be
+set from the phone's Page tab (Block or Block, Allow Video); its hosts
+stay on the TV.
+
+**How it is built.** One small WebKit content rule list per choice
+(`ThirdPartyRules` in BrowserCore, `ThirdPartyBlocker` in the app): a
+`block` rule for `.*` with `load-type: third-party` and the resource
+types above, then an `ignore-previous-rules` rule per allowed host (its
+host pattern, and `.*` with `if-frame-url` for its frames), then for the
+preset the `media` rule and the stream file patterns. A list is named
+`wb-thirdparty-` and 16 hex digits of a SHA-256 over its JSON, so sites
+with the same choice share one list, and a new choice is a new name. The
+lists compile into a store of their own (`Caches/ThirdPartyRuleLists`),
+deleted at launch, so no list outlives the run that made it. A profile's
+saved choices compile when its first web view is made; a private tab's
+choice compiles when it is made, and its list leaves memory and the
+store with the last private tab (`PrivateSession.end`).
+
+Every web view attaches every compiled list. Each main-frame navigation
+then turns on the page's own list and no other one
+(`_setContentRuleListsEnabled:exceptions:`, the same call as Block Ads on
+This Site, see [Blocking on This Site](#blocking-on-this-site);
+`ThirdPartyRules.pageLists`): with blocking on, the exceptions are the
+extensions' lists and the page's own third-party list; with blocking
+off for the site, the same two are the only lists that run. Third-Party
+Requests does not depend on Block Ads & Trackers. A WebKit without the
+private call attaches only the loading page's list, as block lists were
+attached before 2026-12-04.
+
+A navigation to a site with a choice whose list has not compiled waits
+for it, at most 2 s (`ThirdPartyBlocker.navigationWait`). WebKit compiles
+one list at a time per process ([Compiling once](#compiling-once)), so
+during a first launch's block list compiles the wait can run out; the page
+then loads without the list, the log says "Third-party list not ready",
+and the list applies from the next load. A list WebKit refuses is logged
+and not tried again in that run.
+
+**Compared before building** (C26's candidate file has the numbers):
+
+- *A decision in the navigation path* (`decidePolicyFor`): sees only
+  main frames and frames, never a picture, script, fetch or media
+  request, so it cannot do the job. It is where Allowed Websites decides
+  instead ([below](#allowed-websites)).
+- *One list for every site*, a `block` rule with `if-domain` per site and
+  host exceptions with the same `if-domain`: one more list, but every
+  change recompiles all of it while the old one stays in force, the file
+  holds every site's name, and a private tab's choice would be written
+  into the same list.
+- *One small list per choice*, enabled per page: chosen. A change
+  compiles a few rules in milliseconds, only the page's list runs, and
+  sites with the same choice share one.
+
+`-WBThirdPartyProbe YES` compiles the three shapes into a scratch store
+at launch and logs each time ([`testing.md`](testing.md#launch-flags-in-release-builds)).
+
+### Allowed websites
+
+Settings > Privacy > Allowed Websites Only (C36), a profile's setting:
+while it is on, the profile's tabs open only the websites on its list,
+private tabs included. Off by default.
+
+**What is checked.** Every main-frame navigation, in
+`BrowserTab.webView(_:shouldStartLoad:…)` before anything else decides
+(`NavigationRules.admission` in BrowserCore): a typed address, a link, a
+redirect, a form, the phone's Open, a bookmark, Back and Forward, and a
+new window, judged in its own tab. An `http` or `https` address opens
+when its host is on the list or a subdomain of one; `data:` and `file:`
+never open; `about:`, `blob:` and the app's own schemes go through, as
+they load no website. Frames and subresources are not checked, so a
+listed site's player, pictures and scripts from a CDN still load. A page
+already open is checked at its next load.
+
+**The list** (`settings.allowedSites`) holds sites as typed: `example.com`
+(any scheme, any port, and its subdomains), `https://example.com` (only
+its secure pages), `example.com:8080` (that port only). `www.` is
+dropped. A line with a path keeps only the host; one with a user name or
+another scheme is refused (`AllowedSites.entry`).
+
+**A refused page** shows the error screen with a raised hand, "This
+Website Isn't Allowed", "This profile opens only the websites on its
+list. Search is off unless its engine is on the list.", the address, Go
+Back and Edit Address. Nothing reaches the network. There is no Allow
+This Website: allowing goes through the list and its lock.
+
+**Search.** A search goes to the engine's address, so it opens only when
+the engine's host is on the list; search suggestions are off while it is
+not (`BrowserSettings.allowsSearch`).
+
+**The lock.** Turning the switch on asks nothing. While it is on,
+turning it off and opening the list ask for the owner profile's PIN
+whenever the owner has one, so a child who knows their own profile's PIN
+cannot take the fence down. Only while the owner has no PIN do they ask
+for the profile's own (`AllowedSitesGate`). Both go through the profile
+PIN pad ("Change Allowed Websites"), and the setting's footer names the
+profile whose PIN it asks for. Without either PIN nothing is asked: the
+lock is only as strong as the PINs. The phone asks for the
+same PIN through the profiles' round trip
+([`remote.md`](remote.md#settings-on-the-phone)).
+
+Not covered: Guest has its own settings and no PIN, and the picker always
+offers it, so anyone who can open the picker can browse outside the list
+in Guest. Closing that gap needs a way to turn Guest off, which the app
+does not have.
 
 ### My Filters
 
@@ -3998,7 +4386,8 @@ the list inside it (`PageBlocker.named`):
 
 | Group | The sentence |
 | --- | --- |
-| One list that blocks (badware, hosts, a list added by address) | "Blocked by the list uBlock filters – Badware risks." |
+| One list that blocks (hosts, a list added by address) | "Blocked by the list AdGuard DNS filter." |
+| The malware lists (badware) | "This website is on a list of sites that spread malware, steal passwords or cheat people." and then, as for several lists, "Blocked by one of the Malware and Scams lists: uBlock filters – Badware risks, Online Malicious URL Blocklist, or Phishing URL Blocklist." |
 | Several lists (ads, privacy) | "Blocked by one of the Privacy lists: EasyPrivacy, uBlock filters – Privacy, or Peter Lowe’s Ad and tracking server list." |
 | My Filters | "Blocked by your rule “/landing/*$document” in My Filters." |
 | An extension's network rules | "Blocked by the extension WB Extras. Its own settings decide what it blocks." |
@@ -4070,6 +4459,7 @@ names its world and is never moved to another:
 
 | What | World | Handler |
 | --- | --- | --- |
+| Answer Cookie Banners (`CookieBanners.script`), where it answers | WebKit's default client world, every frame | `__wbConsent`, set up with the base scripts |
 | Advanced rules: scriptlets | page | none |
 | Advanced rules: extended CSS | WebKit's default client world | none |
 | Reading: Text Size, Bolder Text, Hide Sticky Bars (and Minimum Font Size where WebKit cannot draw it) | WebKit's default client world, main frame | none |
@@ -4225,7 +4615,27 @@ language), `@namespace`, `@version`, `@match`, `@include`, `@exclude`,
   `GM_unregisterMenuCommand` (below); `GM_getResourceText` and
   `GM_getResourceURL` (a `blob:` address, or `data:` when the second
   argument is false); `GM_openInTab`; `GM_notification`; `GM_getTab`,
-  `GM_saveTab`, `GM_getTabs`; `GM_cookie` and `GM.cookie`; `window.onurlchange`.
+  `GM_saveTab`, `GM_getTabs`; `GM_cookie` and `GM.cookie`; `window.onurlchange`;
+  `GM_addFullscreenListener` and `GM_removeFullscreenListener` (below).
+  - `GM_addFullscreenListener(fn)` (C44, this browser's own: Tampermonkey,
+    Violentmonkey, Greasemonkey, ScriptCat and Userscripts for Safari have
+    no full-screen API) calls `fn({ fullscreen, kind })` on each change:
+    `kind` is `page` when the page enters or leaves element full screen
+    (the document's `fullscreenchange` and `webkitfullscreenchange`, one
+    call for both) and `player` when the browser's video player opens full
+    screen over the page, closes, goes to Picture in Picture or comes back
+    from it. It returns an id for `GM_removeFullscreenListener`; the promise
+    forms are `GM.addFullscreenListener` and `GM.removeFullscreenListener`.
+    The app tells the player's changes to every script that grants it, in
+    the main frame and in the video's frame, through the script's hook; the
+    page gets no event for them. A page's `fullscreenchange` could not carry
+    the player: the player is no element of the page, and an event on the
+    document reaches the page's own listeners too, which would then read a
+    `fullscreenElement` of null. A `@run-at`-like key was the third option:
+    it would run the whole script again on each change and tell nothing on
+    leaving. The grant is page-safe: it tells nothing the page cannot see
+    for itself. The document listener is a bound function, so a page that
+    replaced `addEventListener` before the script reads native code for it.
   - `GM_openInTab(url, options)` opens a tab after the current one
     (`insert: false` puts it at the end), in the foreground unless
     `active: false` or `loadInBackground`, private when the script runs in a
@@ -4417,7 +4827,11 @@ language), `@namespace`, `@version`, `@match`, `@include`, `@exclude`,
   (click hijacking), which the gate lets through because they follow a
   click. Checked in the simulator with `/popups?hijack=1`: its notice showed
   and `window.open` returned its stand-in window; `/popups` still opened
-  one tab per click. AdGuard Extra is listed and installed from AdGuard's
+  one tab per click. Its notice's buttons and Options menu answer only
+  trusted events: the buttons work with Trusted Clicks (on by default), the
+  Options menu with no setting, since a `<select>` choice reaches the page
+  as an untrusted `change`
+  ([bug](bugs/2026-12-17-popup-blocker-notice-ignores-remote.md)). AdGuard Extra is listed and installed from AdGuard's
   server (see [`SOURCES.md`](SOURCES.md)).
 
 How well real scripts run, measured with 30 from Greasy Fork:
@@ -4564,7 +4978,7 @@ the same extension installs over it, and it has no Check for Updates.
   the TV's own (no phone may answer it, as with "Allow Trusted Rules?"),
   and the compatibility round saw one extension ask (Consent-O-Matic's
   options page); a switch per permission in Settings is Safari's other
-  way, Settings > Extensions > the extension's websites.
+  way, Settings > General > Extensions > the extension's websites.
 - **Host access.** Where the extension may reach a page (`executeScript`
   and the other injections, the background's `fetch`, registered content
   scripts) is the hosts it holds: required ones and optional ones turned on.
@@ -5141,7 +5555,8 @@ own AVPlayerViewController
   otherwise. With the browser's double click, a player that goes full
   screen on `dblclick` opens the native player too. A request whose video
   the player cannot open (a `blob:` source, none yet) leaves the page full
-  screen with its own player, with no toast and no in-page enlarging. On the TV (`/fullscreen`), player 1's button
+  screen with its own player and no in-page enlarging; one toast says why
+  (`VideoReason`, C22): protected, only inside the page, or no source. On the TV (`/fullscreen`), player 1's button
   and a double click on it, and a double click on player 2 whose handler
   asks for the container of both players, each opened the player's own
   video. Each video gets an id in a WeakMap
@@ -5198,8 +5613,9 @@ own AVPlayerViewController
   request sends) and hands it to the same player path with the trigger
   `pagePlay`, which plays. A `blob:` video plays the captured stream when
   there is one (`StreamCapture.source`, as Play Video does); with no
-  source the player can open, the video stays in the page with no toast,
-  and the click is kept for the `playing` that follows, by when the
+  source the player can open, the video stays in the page, with a toast
+  saying why only while the page is full screen (as is a clip under a
+  minute, C22), and the click is kept for the `playing` that follows, by when the
   player's stream may have been captured. The click is used up once the
   player opens, so a page that starts the video again after the hand-back
   (its own resume, the live stream's ladder) does not open the player
@@ -5346,9 +5762,11 @@ own AVPlayerViewController
   the document tree's frames), a component whose root appears after the
   click's 3 s look and starts with no click in between, a page that stops
   `pointerdown` at the window before the bridge sees it (the load sweeps
-  still ran), and Now Playing's media report and the phone remote's video
-  (`mediaState`, `PhoneMediaScript`), which still listen on and ask the
-  document only. In the simulator (tvOS 27.2, `/shadow-video`):
+  still ran). Now Playing's media report and the phone remote's video
+  (`mediaState`, `PhoneMediaScript`) asked the document only until
+  2026-12-18; they now take the bridge's roots and finder
+  ([bug](bugs/2026-12-18-now-playing-misses-shadow-root-videos.md)). In
+  the simulator (tvOS 27.2, `/shadow-video`):
   `PlaybackHardening` `testPlayVideoReachesAVideoInAnOpenShadowRoot`,
   `…InAClosedShadowRoot`, `…InANestedWebComponent`,
   `testPlayVideoReachesAShadowRootVideoInASameOriginFrame`, and
@@ -5363,7 +5781,11 @@ own AVPlayerViewController
   play, watch or resume in its id, class, label or title, or a player's
   whole label for Play in another language, "Wiedergabe" or "再生"; not
   close or pause, in any language), else what is under the pointer, gets the browser's click, with up
-  to 1.5 s for a source. These clicks do not count as the user's for
+  to 1.5 s for a source. Of two controls one inside the other, the inner
+  one gets it: a click bubbles out to the container, never in to a
+  listener on the icon, and JW Player listens on the icon
+  ([bug](bugs/2026-12-18-play-video-clicks-the-icon-container.md),
+  `/lazy-video?kind=nested`). These clicks do not count as the user's for
   pop-ups or full-screen requests. On the TV, `/lazy-video?kind=overlay`
   played after the overlay click and `?kind=preload` after the priming.
 - The browser pauses the page video, suspends the page's media so the page
@@ -5430,7 +5852,13 @@ own AVPlayerViewController
   (`PageVideo.startingSubtitles`). It ranks after a track the page already
   showed and the page's own captions button, and after the viewer's
   remembered choice (Off stays off), and before the system's caption
-  language. A text track WebKit built from the media itself (an HLS
+  language. The owner chose this on 2026-12-17: when the viewer picked
+  Off, subtitles stay off until they turn them on. For one night before
+  that (`cf83ec94`, reverted) a track shown on begin won over a remembered
+  Off, because a film site shows its track on begin only while its own
+  subtitle switch is on, and an Off picked on some other video left that
+  site's Turkish lines off on the play-button path while Play Video after
+  the hand-back showed them. A text track WebKit built from the media itself (an HLS
   subtitle rendition: no `<track>` owns it, and it has WebKit's numeric
   `id`) is no page track and takes no part in this
   (`PageTextTrack.isFromMedia`): the player gets that rendition from
@@ -5486,11 +5914,190 @@ own AVPlayerViewController
   Site > Full Screen Like an iPhone > Off. With the setting off, pages see
   element full screen as WebKit has it and get neither event.
   Tests: `PlaybackHardening.testIPhoneOnlySubtitlesShowWithoutTheMenu`,
-  `testWithoutIPhoneFullScreenThePageDrawsItsSubtitles`,
+  `testWithoutIPhoneFullScreenTheFetchedFileStillShows`,
   `testHLSSubtitleRenditionWithIPhoneFullScreen` (WebKit loaded the
   rendition first), `testHLSSubtitleRenditionBeforeWebKitLoadsIt` (it did
   not), and
   `IPhoneFullScreenTests.swift`.
+- **A wrapper around another site's player frame** (2026-12-16). A film
+  site's page embeds a player from another site in a frame and asks
+  full screen for its own wrapper around that frame. The page's document
+  holds no video there, so `PageFunctions.fullscreenVideo` fell back to the
+  document's first video (a muted preview, or none) and the site's player
+  went full screen in WebKit. Now, when the requested element holds no
+  video, the bridge names the frames inside it, the largest first
+  (`PageFunctions.fullscreenFrames`, at most 8, paths as in
+  `PageFunctions.framePath`), and posts them instead
+  (`{via: 'element', frames: [...]}`). The tab asks those frames, and the
+  frames inside them, for their main video as Play Video does, a playing
+  one first (`BrowserTab.pickFramedVideo(inside:)`, frames as they
+  reported their path), and opens the native player for it with that
+  frame's tracks, Referer and full-screen events. The click rule is the
+  same as for any page request. TV Bro has the same case (`e0a6bcc`): it
+  asks the frames by `postMessage`; ours sends the page nothing and
+  reuses the frames the browser already knows. Tests:
+  `FramedFullScreenTests.swift`,
+  `PlaybackHardening.testWrapperOfAPlayerFrameOpensTheFramesVideo`,
+  `testWrapperOfANestedPlayerFrameOpensItsVideo` (test page
+  `/wrapped-player`).
+- **Subtitle files the page fetched** (2026-12-16). A player that fetches
+  its subtitle file by script and draws the lines itself gives its video
+  no track, so the native player had none
+  ([`2026-12-13-script-drawn-subtitles-not-in-native-player.md`](bugs/2026-12-13-script-drawn-subtitles-not-in-native-player.md),
+  the first option). A page-world hook in the video shim
+  (`FetchedSubtitles.hook`) looks at what the page's script reads:
+  `Response.text()` and `arrayBuffer()`, and an `XMLHttpRequest`'s
+  `responseText` and `response` once it is done. The first 2,048
+  characters decide, not the content type or the address: a body that
+  starts with `WEBVTT` (a byte order mark allowed) or with a SubRip cue is
+  noted with the response's address; seek-preview sprites (`#xywh=`) and
+  HLS subtitle segments (`X-TIMESTAMP-MAP`) are not. The hook wraps the
+  readers, not `fetch` or `open`, so it reads no body the page did not
+  read and returns the page's own promise; its replacements are proxies
+  that read as native code, like the shim's (`PageFunctions.replaceBuiltIn`).
+  It goes in only once the
+  frame has a video: the bridge sees a video's `loadstart`, or finds a
+  video at `DOMContentLoaded`, at `load` or after a click
+  (`FetchedSubtitles.whenVideo`), and tells the shim with an event of the
+  channel. A page without a video finds all four readers WebKit's own; a
+  frame with one finds them replaced from then on, beside the shim's
+  functions, and a file read before its video came is not seen
+  ([`2026-12-17-fetched-subtitle-hooks-on-every-page.md`](bugs/2026-12-17-fetched-subtitle-hooks-on-every-page.md)).
+  It tells the bridge by an
+  event with a random name at the window, which the bridge stops. Each
+  frame keeps its last 8 files, the newest last (`FetchedSubtitles.keep`),
+  and sends them with its video (`PageVideo.fetchedFiles`). The player
+  offers them only when the video has no subtitle track of its own, so a
+  page that also adds a `<track>` (with Full Screen Like an iPhone) shows
+  each subtitle once. They are fetched again as a `<track>` file is, with
+  the video's frame as Referer, and read as SubRip or WebVTT
+  (`SubtitleFile.read`). The name is the language an address names
+  (`lang=tr`, `film_tr.vtt`, `subs-eng.srt`), else Subtitles, numbered when
+  two share one. The newest file starts on, after a track the page shows
+  on begin and after the viewer's remembered choice (Off stays off), since
+  the page drew that one last. Nothing of it is stored: a private tab's
+  files live in the page and the player only, and the log counts them
+  without addresses (`Native player: the page fetched N subtitle file(s);
+  M offered beside K track(s) of its own`). Only files read before the
+  player opens are seen. Looked at and not taken: wrapping `fetch` (a
+  well-known fingerprint, and the body would have to be copied), and TV
+  Bro's resource timing by extension (`.vtt`, `.srt`), which misses
+  tokenised addresses with no extension; WebKit gives no content type
+  for an entry. Tests: `FetchedSubtitlesTests.swift`,
+  `PlaybackHardening.testSubtitlesThePageFetchedShowInTheNativePlayer`,
+  `testSubRipAFrameFetchedShowsWithTheFramesReferer`,
+  `testFetchedFileWithAPageTrackIsOfferedOnce`,
+  `testWithoutIPhoneFullScreenTheFetchedFileStillShows` (test page
+  `/fetched-subtitles`, and `/iphone-subtitles` with the setting off).
+  On the Apple TV (2026-12-17, tvOS 27.2), with the film site's embedded
+  player and Full Screen Like an iPhone on: after the site's own play
+  button and Play Video, the log said `the page fetched 1 subtitle
+  file(s); 0 offered beside 1 track(s) of its own`, so the hook saw the
+  player's file in a frame from another site and the menu kept one
+  Turkish entry. The Turkish lines showed after four long skips forward
+  and two back. The first opening, by When You Start a Video 43 ms after
+  the play button, had none; the cause turned out to be a remembered Off
+  (the next item's Apple TV note). The local test pages were not tried on the
+  TV: the Mac's test server got no request over the network that day.
+- **Subtitles that come after the player opened** (2026-12-17). When You
+  Start a Video opens the player as the page's video starts, and a film
+  site's player fetches its file or adds its track only then: on the Apple
+  TV the player opened 43 ms after the site's play button, with no
+  subtitles. Now, while the native player shows a video, its bridge
+  watches it (`LateSubtitles.watch`): a text track added to the video, a
+  `<track>` in it that loads, or a subtitle file its frame's script reads
+  posts the video again, 300 ms after the last change
+  (`{via: 'subtitles', video: {...}}`, only for a video in the bridge's
+  `native` set). The player adds what it lacks, named by address, else by
+  kind, label and language (`LateSubtitles.plan`). A new track turns on
+  only while nothing shows, the viewer has picked nothing in this player
+  (Off included, in the menu or from the phone) and the remembered choice
+  is not Off, not even for a track the page shows (owner, 2026-12-17);
+  which one: the remembered language, else one the page shows, else the
+  newest fetched file, else the first. A choice the player made
+  this way is not remembered as the viewer's. The page's own track after
+  the player took the fetched copy of its file replaces that copy, so the
+  menu lists it once. The same covers a track a page adds in or after
+  `webkitbeginfullscreen` (Full Screen Like an iPhone): the player read the
+  video before it told the page, so even a track added within the begin
+  event comes this way. What came between the app reading the video and
+  the pause (a file the player fetched as its video started, the first
+  thing the Apple TV run found missing) is posted once as the player opens,
+  and what the player already has changes nothing. The log
+  says `Native player: N subtitle track(s) arrived after it opened (K
+  fetched)`, with `the fetched copies gone` and `turned on` or `left off`.
+  On the Apple TV the film site's play button opened the player with no
+  subtitles (2026-12-17), and nothing arrived late. Nothing had to: in the
+  simulator the same film and an episode of a series, in a normal and a
+  private tab, on main with and without this item, had the site's track
+  in the video as the player opened (hidden, shown on begin), and the
+  player started on it and drew its cues. Seeded with a remembered Off,
+  the same opening started without subtitles, as on the TV: a remembered
+  Off beats a track shown on begin (8686e6e4; the owner kept it so on
+  2026-12-17, Full Screen Like an iPhone, above). Play Video after the
+  hand-back showed them because the track was then already showing, which
+  ranks above the remembered choice. The log names the rule that decided:
+  `Native player: N page subtitle track(s), starts on one: shown on
+  begin`, or `starts off: remembered Off`, with `, over a remembered Off`
+  when a track the page already shows starts on despite one
+  (`PageVideo.SubtitleStartRule`;
+  `PlaybackHardening.testRememberedOffKeepsTheBeginTrackOff`,
+  `testRememberedOffKeepsTracksThePageDoesNotShowOff`).
+  Tests: `LateSubtitlesTests.swift`,
+  `PlaybackHardening.testFetchedFileAfterTheStartReachesTheOpenPlayer`,
+  `testTrackAddedAfterTheStartReachesTheOpenPlayer`,
+  `testTrackAddedAfterTheBeginEventReachesTheOpenPlayer`,
+  `testOwnTrackAfterTheFetchedFileTakesItsPlace` (test page
+  `/late-subtitles`).
+- **Caption lists of page players** (C14, 2026-12-18). JW Player and
+  video.js with its own text tracks draw the language shown from the one
+  file they fetched and give the video no `<track>` for the rest of their
+  list; PlayerJS keeps its list in its setup string. The native player
+  had at most the fetched file, with no name (the item above). Now each
+  frame's bridge asks the shim, in the page's world, for the list of the
+  player around a video when the video loads, plays or is read
+  (`PlayerCaptions.reader`, an event of the channel at the video, answered
+  later at the window): JW Player's `jwplayer(id).getPlaylistItem().tracks`
+  (`file`, `label`, `kind`, `default`) and the one `getCaptionsList()` and
+  `getCurrentCaptions()` say is shown, and video.js's
+  `videojs.getPlayer(element).textTracks()`, the ones with a `src`. The
+  bridge reads a PlayerJS list itself, from the frame's inline scripts
+  that name `Playerjs`: the `subtitle` string ("[English]address,[Türkçe]
+  address") and `default_subtitle` (`PlayerCaptions.playerJSConfig`), so
+  the page's world sees nothing of it. The video sends the list
+  (`PageVideo.playerTracks`); the player adds each file after the video's
+  own tracks, with the player's name, the language from the player or the
+  address, read as WebVTT or SubRip and fetched with the frame's Referer as
+  any `<track>` file; one whose file or name a track of the video's
+  already has is left out, and the fetched files then are too, since the
+  list names them. The one the player shows starts, after the remembered
+  choice and a track the page shows on begin
+  (`SubtitleStartRule.playerShows`). A list that comes after the player
+  opened arrives through the late path above. The shim calls each of the
+  page's functions from a promise job, bound, so it finds no frame of
+  the browser's script in its stack and `caller` null (a getter video.js
+  defines on a track, `label` or `mode`, does run from the shim's frame),
+  and it replaces nothing; what a page can see is that its player's
+  methods were called. For video.js it takes the tracks' `src`, else
+  `remoteTextTrackEls()`; the documented API names `src` only as an
+  option.
+  The log says `Native player: the page's player (jw) lists N subtitle
+  file(s); M offered beside K other track(s)`. Plyr is not read: it
+  gives the video a `<track>` per language, which the player reads
+  already. Not read: a JW Player or video.js inside a closed shadow root
+  whose host is outside the player's element, a PlayerJS list in a file
+  its script loads or in the video's address, and players with other
+  APIs. Full Screen Like an iPhone already brought the film site's shown
+  language as a `<track>` (the item on it); the list adds the languages
+  not shown. The comparison of ways is in
+  [c14-subtitles-page-players.md](roadmap/candidates/c14-subtitles-page-players.md).
+  Tests: `PlayerCaptionsTests.swift` (the reader against stand-ins of both
+  APIs, in JavaScriptCore, with the stack and `caller` check; the PlayerJS
+  setup; the merge),
+  `PlaybackHardening.testCaptionsOfAFramedJWLikePlayerReachTheNativePlayer`,
+  `testCaptionsOfAFramedVideoJSLikePlayerReachTheNativePlayer`,
+  `testCaptionsOfAFramedPlayerJSSetupReachTheNativePlayer` (test page
+  `/player-captions`).
 - A video opened again from its start (the page at less than 5 s) starts
   where the player last stopped in it, if that was saved (see
   [`storage.md`](storage.md#the-churn-suite)). The position is saved
@@ -5646,7 +6253,8 @@ own AVPlayerViewController
   then the same language, so `en-US` finds `en`), the audio option of that
   language once the item is ready (`AVPlayerItem.select(_:in:)`), the speed
   when the menu offers it. A track the page itself shows wins over a
-  remembered subtitle choice; a track WebKit built from the stream's own
+  remembered subtitle choice; one it shows on begin with Full Screen Like
+  an iPhone does not (owner, 2026-12-17: a remembered Off stays off); a track WebKit built from the stream's own
   rendition does not count as the page's, so the remembered choice picks
   the stream's option. Forced subtitle options are never chosen. A
   private tab applies what was kept and keeps nothing (owner: private tabs
@@ -5688,7 +6296,17 @@ own AVPlayerViewController
   `<track>` whose file is in (its `readyState` 2), are sent with the video.
   Only a `<track>` without loaded cues (a disabled one) has its http(s)
   file fetched, from an ephemeral session, and parsed by `WebVTT` in
-  BrowserCore. Before 2026-11-09 every `<track>` file was fetched, so one
+  BrowserCore. Cue text loses its tags and keeps its lines: `<br>`, which
+  WebVTT lacks but files converted from SubRip carry, is a line break,
+  and a conversion's override blocks (`{\an8}`) go, for a fetched file
+  and for the cues WebKit had alike (`WebVTT.plainText`). So are the
+  capital letters `BR` where no word has them, alone or glued to the
+  words around them (`Fine. BR -Is it?`, `Fine.BRIs it?`, `wordBRword`):
+  a film site's file had lost its tags' brackets, and its own player drew
+  "BR" as well
+  ([`2026-12-17-subtitles-show-bare-br.md`](bugs/2026-12-17-subtitles-show-bare-br.md)).
+  A word in capitals (`COBRA`, `BRB`), a name (`SITE.COM.BR`) and a road
+  number (`BR-116`) stay (`CueText.bareLineBreaks`, in every format). Before 2026-11-09 every `<track>` file was fetched, so one
   the page made itself (a `blob:` address, which exists only inside the
   page) was not offered while WebKit held its cues
   ([`2026-11-09-blob-subtitles-missing.md`](bugs/2026-11-09-blob-subtitles-missing.md))
@@ -5804,8 +6422,10 @@ own AVPlayerViewController
     a fraction after a comma or a full stop with one to three digits,
     hours past 99, SubRip's `X1:… Y1:…` positions after the end time.
     `<i>`, `<b>`, `<u>`, `<s>` and `<font …>` and override blocks
-    (`{\an8}`) go, `\N` is a line break, any other `<` or `{` stays as
-    text. Overlapping cues both show, one per line. A cue that ends before
+    (`{\an8}`) go, `\N` and `<br>` (any case, `<br/>`, `<br />`) are line
+    breaks, character references (`&amp;`, `&nbsp;`, `&rsquo;`) are
+    decoded, any other `<` or `{` stays as text. Overlapping cues both
+    show, one per line. A cue that ends before
     it starts, or has no text, is left out. SubStation (`.ass`, `.ssa`)
     reads the `[Events]` section's `Dialogue:` lines by its `Format:`
     line, with override blocks removed; a cue in drawing mode (`\p1`) is
@@ -5857,7 +6477,13 @@ own AVPlayerViewController
   of the user's caption languages (`MACaptionAppearanceCopySelectedLanguages`,
   matched on the language alone), else the page's `<track default>`, else
   the first (`PageVideo.startingSubtitleIndex`). A track the page shows
-  always wins. AVKit's `appliesMediaSelectionCriteriaAutomatically` covers
+  always wins. With the setting off, the page's `<track default>` starts,
+  as HTML shows a default track, unless Remember Subtitle Language holds
+  Off (the viewer's last choice in the player, for every site). WebKit on
+  a fresh tvOS left such a track disabled, so before 2026-12-17 the player
+  started with Off on `/video`, whose test page expects "First subtitle
+  line" (first-time walkthrough, finding 3).
+  AVKit's `appliesMediaSelectionCriteriaAutomatically` covers
   only a stream's own text tracks, not the page's WebVTT drawn here.
 - Requests (`MediaRequest`): the video and subtitle requests carry what
   the browser's own request would have. The Referer follows
@@ -6231,7 +6857,49 @@ own AVPlayerViewController
   every same-origin frame on the way enlarged too. Back puts it all back,
   scroll position included, and pauses the video (see the next point). A
   `blob:` video in a frame from another origin, with no captured stream,
-  gets a toast. A video with no source gets a toast that says so.
+  gets a toast. A video with no source gets a toast that says so. The
+  enlarged video's toast says why first, on a line of its own: protected,
+  or only inside the page.
+- **Why a video stays with the site** (C22, `VideoReason` in BrowserCore).
+  One set of reasons for both ends: Can't Play This Video's format and
+  network messages, and the line shown when the native player never
+  opens. `VideoReason.staying` reads it from what the browser found
+  (`StreamCapture.source`): a protected video (EME) is `protected`, with a
+  captured stream too, since that stream is protected as well; a `blob:`
+  video with nothing captured is `pageOnly`; no source is `noSource`. Of
+  the starts that stay in the page (`NativeOnPlay.skip`), only a clip
+  under a minute gets a line. The line shows in the page's full screen,
+  where the viewer asked for a full-screen video and sees the site's
+  player, and in the toast of Play Video's enlarged video; a video that
+  plays in the page with the page around it gets none, as before. The
+  words live once in the app (`VideoReason+Text.swift`).
+- **Play Stream Address** (C22) from the phone's Media tab: the address
+  plays as if the page on screen had `<video src>` with it
+  (`startNativePlayback` with a chosen stream), so the Referer, the cookies
+  and Check Video Streams' loader follow the same rules as a captured
+  stream from the main frame. It opens only with nothing covering the
+  browser and no player open ([remote.md](remote.md#play-stream-address)).
+- **Video Streams** (C20, `StreamChooser` in BrowserCore): the streams
+  the page loaded, to pick the film when the browser's own pick (the
+  newest stream) is a pre-roll or a trailer. The page menu offers it
+  above Zoom while the page has two streams AVPlayer can open (DASH
+  never), and the native player's transport bar has it while the page
+  has one besides the stream playing. Both open one system sheet. Before
+  it opens, the browser reads each stream once more through Check Video
+  Streams' loader, with the player's Referer, cookies and agent
+  (`StreamProbe`, at most 12 streams, 4 s in all): its length, and its
+  largest picture from a master playlist's variants or a file's track.
+  Rows go live first, then longest first, then those that did not answer
+  in time. A stream of a minute or less is left out, by When You Start a
+  Video's length for a pre-roll (`NativeOnPlay.shortClip`), unless it
+  plays now. Streams from one host whose lengths differ by under a second
+  are one film (a master and its variants and audio) and get one row,
+  the one the page loaded first. A row reads "1:30:00 · 720p · host" and
+  never shows the address's path or query. A pick from the page plays
+  like Play Video with that stream; a pick in the player closes it
+  without handing the time back to the page and opens the next player,
+  which starts the stream where it stopped before or at its start, not at
+  the page video's time. The log gets the counts only.
 - While a page's video plays, the Apple TV sends the Siri Remote's
   Play/Pause to that video, not to the browser: no press reaches the app
   (`pressesBegan` sees nothing, the hold gesture never begins), and the
@@ -6532,7 +7200,28 @@ mode) runs DuckDuckGo's autoconsent
 sender bound to the `__wbConsent` handler followed by autoconsent's own
 `autoconsent.playwright.js` bundle. It runs at document start in every
 frame, in WebKit's client world, so the page can neither see it nor post to
-its handler. The app plays the part of autoconsent's background worker:
+its handler.
+
+It goes only into pages it can answer on. The script is a page add-on
+([When add-on scripts go in](#when-add-on-scripts-go-in)): each main-frame
+load gets it only when `CookieBanners.answers` holds for its address, that
+is, the setting is not Off and the site is not switched off (in a private
+tab, This Site's choice there comes first). A site's switch can only turn
+it off, so with the setting Off no page gets it. Its handler is set up with
+the base scripts, once per web view, since a web view's handlers cannot
+change with each load; a handler that no script posts to does nothing. A
+change reaches a page with its next load: This Site reloads the page when
+it closes (the phone's switch at once); a change in Settings waits for the
+next load. Until then a page keeps the script it got, its `init` gets no
+answer, and autoconsent does nothing. Before 2026-12-17 every frame of
+every page got the script, 205,797 characters, about 3 ms a frame and
+18 ms in the main frame in the simulator, Off or not
+([measurement](research/2026-12-17-injected-script-size.md)). A WebKit
+that cannot remove user scripts (`removeAllUserScripts`) gets no add-ons,
+and so no answers; tvOS has it. The frame probe's `dom` report says whether
+a frame got the script (`consent=yes`, `-WBFrameProbe`).
+
+The app plays the part of autoconsent's background worker:
 
 - `init`: the app answers with its settings and the rules for that frame,
   picked from `compact-rules.json` as autoconsent's `filterCompactRules`
@@ -6540,8 +7229,8 @@ its handler. The app plays the part of autoconsent's background worker:
   generic rule plus the site rules whose pattern matches its address, a
   subframe the frame rules that match. The 600 KB set is read and its
   about 870 patterns compiled once, off the main thread, at launch. With
-  the setting or the site off there is no answer, and autoconsent does
-  nothing.
+  the setting or the site off there is no answer (only a page loaded
+  before the change still has the script), and autoconsent does nothing.
 - The settings opt out on their own (`autoAction: optOut`), hide what
   cannot be answered (cosmetic rules), and run the heuristic for pop-ups no
   rule knows in "reject" mode: it clicks a button only when it reads as a
@@ -6689,6 +7378,17 @@ The rule is `RedirectGuard` in BrowserCore, one per tab, asked from
   signed-in provider returns the user with no click. A load the page
   started passes nothing on: its server's next hop is judged on its own,
   so a page cannot step onto its own site and have the server send it on.
+- **Search engines' bounce pages.** A result on Bing or Brave Search goes
+  through the engine's own page (Bing's `/ck/a`, Brave Search's `/go/`),
+  whose script sends the tab on once the page is up, after the click's
+  activation ended with the results page. Such a page may send the tab
+  on when a load the user started brought it there
+  (`RedirectGuard.isSearchBounce`, reason `searchBounce`); a results
+  page's own timer that steps onto its bounce page gets no pass.
+  DuckDuckGo's `/l/` counts too, though link cleaning usually unwraps it
+  on the click, as it does Google's `/url`. The idea and the paths come
+  from wBlock's redirect guard (GPL-3.0, idea only), which lets those
+  pages through whoever opened them.
 - **What the viewer sees.** The page stays where it is, a toast says
   "Stopped a redirect to ads.example. The page menu can open it.", and the
   page menu offers two rows above Zoom: Open ads.example (loaded as the
@@ -6804,6 +7504,9 @@ optional bridge method; `HTTPSignIn` in BrowserCore decides):
   and logs only `HTTP sign-in asked by <host>` (no host for a private tab).
   There is no Keychain save: nothing in the app's storage rules needs one
   yet.
+- **A certificate the user accepted** with Visit This Website Anyway
+  (below) passes for its host and port: the handler answers the server
+  trust challenge with that trust (`URLCredential(trust:)`).
 - **Everything else**, the certificate check (server trust) first, gets
   WebKit's own handling.
 
@@ -6812,12 +7515,77 @@ A certificate WebKit refuses ends the load with an error
 valid, a client certificate asked for, or a failed handshake). Unless the
 https-first fallback above applies (a bare typed host, or HTTPS-Only), the
 tab goes back to what it showed (the start page for a new tab) and "This
-Connection Is Not Secure" names the host and what failed, with Go Back
-only; a tab in the background, or under a screen, gets a toast. There is
-no way to open the page anyway: the app had no policy for a certificate
-override, and the comparison's candidate (C24) puts one behind a second
-confirmation, never in private tabs or under HTTPS-Only; that is a design
-decision for the owner, not part of this fix.
+Connection Is Not Secure" names the host and what failed, with Go Back;
+a tab in the background, or under a screen, gets a toast.
+
+### Visit This Website Anyway
+
+For a NAS, router or printer on the home network that serves https with
+a certificate it made itself (C24, 2026-12-18;
+[`roadmap/candidates/c24-http-auth-prompts-certificate.md`](roadmap/candidates/c24-http-auth-prompts-certificate.md)
+compares the other browsers). The screen above then also offers Show
+Details. Go Back keeps the focus, so a stray Select opens nothing. Show
+Details opens "Visit This Website Anyway?": the certificate's subject,
+the warning that someone posing as the host could read and change what
+is sent and shown, and how far the exception reaches, with Go Back
+focused and Visit This Website Anyway. That button records the exception
+and loads the address again.
+
+Show Details appears only when all of these hold
+(`CertificateExceptions.refusal` in BrowserCore; the log names the
+reason when one fails, never the host):
+
+- **A normal tab.** A private tab gets Go Back only, and the handler
+  never applies an exception in a private tab, even one granted in a
+  normal tab.
+- **HTTPS-Only is off.** Turning it on also stops exceptions granted
+  before.
+- **The certificate is the problem**: untrusted, an unknown authority,
+  expired or not yet valid. A client certificate or a failed handshake
+  has no certificate to accept.
+- **WebKit's error names the certificate**
+  (`NSURLErrorFailingURLPeerTrustErrorKey`, or the older
+  `NSErrorPeerCertificateChainKey`). The exception holds for that
+  certificate's SHA-256, so a certificate that changes asks again.
+- **The host is not known to use HSTS** (`CertificateSession.knownHSTS`).
+  WebKit has no public call for it, so two checks run, and either one
+  missing from a tvOS release refuses: CFNetwork's private
+  `_CFNetworkIsKnownHSTSHostWithSession` with no session, which answers
+  from the preload list (true for `.dev` and `.app` names, github.com
+  and paypal.com on macOS 27.2; false for example.com, IP addresses and
+  `.local` names), and the profile store's HSTS records
+  (`_WKWebsiteDataTypeHSTSCache`), which hold the hosts that sent
+  Strict-Transport-Security. WebKit lists those by site, so a site any
+  of whose hosts sent the header counts for all of them.
+- **WebKit can end its network process** (the private
+  `-[WKWebsiteDataStore _terminateNetworkProcess]`, below).
+
+The exception (`CertificateSession`, memory only) covers one host and
+port with that one certificate. Nothing is written to disk. It ends when
+the app quits, at a profile switch (`ProfileContext.activate`), and with
+Clear Cookies & Website Data and Clear History & Website Data
+(`DataCleaner`). While a page's host and port have one, the toolbar, the
+pointer's pill and the autofill prompt show it as not secure, whatever
+the scheme. The log writes `Certificate exception for <host>:<port>`.
+
+The delegate is asked about a certificate only when a connection opens.
+Removing the exception alone left the connection it had opened in
+WebKit's network process, and the page went on loading over it: in the
+simulator the test server, which keeps connections alive, served four
+more loads in the eight seconds after Clear History & Website Data. So
+when exceptions end and there was one, the app also ends the network
+process. WebKit starts a new one for the next load, whose connection asks
+again. One network process serves every store, so private tabs lose
+their sign-ins at that moment too. That happens only in a run that used
+Visit This Website Anyway.
+
+In the simulator (tvOS 27.2, Debug, 2026-12-18), against the test
+server's `/cert-visit` on its self-signed port, `PlayerAndSignIn`'s C24
+tests: Show Details and Visit This Website Anyway opened the page, its
+own fetch passed and the toolbar read Not Secure; the same page under
+`localhost` failed and asked again; a private tab offered Go Back only;
+after a relaunch the address failed again; after Clear History & Website
+Data a page that opened itself every two seconds stopped.
 
 In the simulator (tvOS 27.2, Release, 2026-11-08), against the test
 server's `/auth/basic`, `/auth/digest` and its self-signed HTTPS port:
@@ -6844,11 +7612,14 @@ bottom at once, and the sides only from the next page a web view loads.
 ## Page media
 
 `PageScripts.mediaState` runs at document start in every frame, in the
-client world, and posts each `<audio>` and `<video>` element's `play`,
-`playing`, `pause`, `ended`, `seeked`, `ratechange`, `volumechange`,
-`durationchange` and `emptied` events (caught on the document, since media
-events do not bubble), and `unload` when the document goes, to the
-`__wbMedia` handler. The tab keeps the latest report per element in memory
+video bridge's world after the bridge, and posts each `<audio>` and
+`<video>` element's `play`, `playing`, `pause`, `ended`, `seeked`,
+`ratechange`, `volumechange`, `durationchange` and `emptied` events, and
+`unload` when the document goes, to the `__wbMedia` handler. Media events
+neither bubble nor leave a shadow root, so it listens on the document and
+on each shadow root the bridge's sweeps find (`PageFunctions.mediaEvents`,
+`__wbVideo.watchRoots`): a film in a web component reports like any other
+([bug](bugs/2026-12-18-now-playing-misses-shadow-root-videos.md)). The tab keeps the latest report per element in memory
 (`PageMediaSession` in BrowserCore) and forgets them with each new
 document. `PageMediaCenter` turns that into:
 
@@ -7400,8 +8171,8 @@ root the script does not enter: Reader has a text size of its own
 ## Reader
 
 Reader shows the page's article as a clean page: its title, byline, text
-and pictures, in the app's type, in a column about 70 letters wide, centred
-(owner, 2026-11-15; C49). The article comes from Mozilla's Readability
+and pictures, in the app's type or a serif one, in a column about 70
+letters wide, centred (owner, 2026-11-15; C49). The article comes from Mozilla's Readability
 0.6.0 ([`Browser/Resources/Readability`](../Browser/Resources/Readability/README.md),
 Apache-2.0), run as a page script in WebKit's default client world, where
 the page can neither see it nor forge its answers.
@@ -7448,8 +8219,9 @@ the page can neither see it nor forge its answers.
   tab, as Safari keeps, would have meant moving smart focus, scrolling and
   the pointer between two views.
 - **Its look.** Settings keeps Reader's look (`settings.readerTheme`:
-  Automatic, Light, Sepia, Gray, Dark) and text size
-  (`settings.readerTextSize`, 70% to 200%) for the profile; private tabs
+  Automatic, Light, Sepia, Gray, Dark), typeface (`settings.readerFont`:
+  System or Serif) and text size (`settings.readerTextSize`, 70% to 200%)
+  for the profile; private tabs
   keep theirs in memory (`PrivateSession.readerAppearance`). Automatic is
   Dark where Dark Pages would darken the page or the app is drawn Dark, else
   Light (`ReaderTheme.resolved`), and follows a change of either at once.
@@ -7463,19 +8235,43 @@ the page can neither see it nor forge its answers.
   since a page is drawn larger than its pixels by the site's zoom and by its
   own viewport: Wikipedia lays out at 1,120 pixels over 1,920 points, and
   its article came out 1.7 times too large while Reader divided by the zoom
-  alone (`ReaderTests`).
+  alone (`ReaderTests`). Serif is a font stack (`ReaderFont.cssFamily`):
+  `ui-serif`, the system's serif face, then New York and Georgia, ending in
+  the generic `serif`, so any WebKit draws serifs. Code stays monospaced.
 - **The page menu in Reader.** Zoom steps Reader's text size (the level
   reads "Reader"), Read Aloud joins under Reader, Theme takes Dark's place
-  with Automatic (naming what it gives), Light, Sepia, Gray and Dark, and
-  Hide Distracting Items, Clear Overlays and Find are dimmed: they act on
-  the page under the article (`PageMenu.rows(inReader:)`). Identifiers:
-  `page.readAloud`, `page.readerTheme`, `page.readerTheme.<theme>`.
+  with Automatic (naming what it gives), Light, Sepia, Gray and Dark, then
+  the typefaces, System and Serif, each drawn in its own letters, as Safari
+  puts its fonts beside its themes. Hide Distracting Items, Clear Overlays
+  and Find are dimmed: they act on the page under the article
+  (`PageMenu.rows(inReader:)`). Identifiers: `page.readAloud`,
+  `page.readerTheme`, `page.readerTheme.<theme>`, `page.readerFont.<font>`.
 - **Use Reader Automatically** (Website Settings > Reading; Default Off, as
   in Safari): the site's articles open in Reader once they load, and the
   article on screen opens when the choice is turned on. After Hide Reader
   the page stays out of Reader until another page loads
   (`ReaderOffer.opensAutomatically`). The choice is `rd` in the site's
   record; the phone's Websites list names it.
+- **Latest from This Site** (C49, 2026-12-18): a page that advertises an
+  RSS or Atom feed (`<link rel="alternate">`) on its own site gets this row
+  with what the page offers, above Zoom, with the feed's title under it.
+  It shows the feed's items in Reader, in Reader's view, look and links:
+  each item's title as a link, its date and about three lines of its
+  summary. Nothing is subscribed to or kept. The page is read when the menu
+  opens (`FeedDiscovery.script`, in the client world); the first RSS, Atom
+  or RSS 1.0 link wins, as blog engines list the site's feed before the
+  comments'. A feed on another site is never offered, and plain http only
+  with HTTPS-Only off (`FeedDiscovery.pick`). The app fetches it, not the
+  page: an ephemeral session with no cookies or cache, 2 MB at most, every
+  redirect on the same site (`CappedFetch`, `FeedDiscovery.mayFetch`).
+  `XMLParser` reads it (`FeedParser`): no external entities, and a document
+  that declares entities at all is refused. At most 50 items; links other
+  than http and https are dropped; every text is escaped into the article
+  (`FeedPage`). Back or Hide Reader leaves the list as it leaves an
+  article. Over an article in Reader, the feed takes its place. The
+  choice of this scope over subscriptions is in
+  [`c49-reader-knobs.md`](roadmap/candidates/c49-reader-knobs.md).
+  Identifier: `page.offer.showFeed`.
 
 ### Read Aloud
 
@@ -7644,6 +8440,19 @@ answers with the first bytes instead, for the playlist sniff, whose server
 may ignore `Range` and send the whole video. A redirect rule (a task
 delegate's `willPerformHTTPRedirection`) is passed through. `timeoutIntervalForResource`
 bounds the whole request, redirects and body.
+
+A rule on where a fetch may go holds for every redirect, not only for the
+address asked for. Until 2026-12-17 the block lists (their `!#include`
+files too) and a userscript's `@require` and `@resource` files checked
+their https rule on the first address, and URLSession then followed a
+redirect to plain http
+([`bugs/2026-12-17-https-rule-first-address-only.md`](bugs/2026-12-17-https-rule-first-address-only.md)).
+Now a caller with no redirect rule of its own gets one that refuses a hop
+from https to plain http, and `CappedFetch.data(onlyTo:)` applies the
+caller's rule to the first address and to each hop (`BlocklistRefresh.allows`,
+`UserscriptDependency.allows`). Either throws `CappedFetch.Failure.refused`
+with the address refused. The native player's requests pass their own rule
+(`MediaRedirects`), which treats a hop to plain http as another host.
 
 | Request | Cap | Whole request |
 | --- | --- | --- |

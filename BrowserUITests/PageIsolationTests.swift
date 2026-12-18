@@ -38,9 +38,10 @@
 //    reports every change to its DOM, its selection and its custom highlights
 //    (`/find-watch/state`).
 //  - The browser itself: no page may find a name, handler or replaced function of the browser's
-//    scripts that says which browser it runs in, beyond the video shim's few functions, nor a mark
-//    on its video while the native player shows it, and its windows still open tabs only after a
-//    click (docs/bugs/2026-11-21-bootstrap-names-identify-browser.md,
+//    scripts that says which browser it runs in, beyond the video shim's few functions (and, in a
+//    frame with a video, the subtitle hook's four readers), nor a mark on its video while the
+//    native player shows it, and its windows still open tabs only after a click
+//    (docs/bugs/2026-11-21-bootstrap-names-identify-browser.md,
 //    docs/bugs/2026-11-21-video-bridge-names-identify-browser.md). `/browser-names` reports what it
 //    found (`/browser-names/state`). `?prepared=1` does it in a frame it prepared before the
 //    frame's first document came, where the video shim takes the page's built-ins: what it reads
@@ -424,6 +425,42 @@ nonisolated final class PageIsolationTests: XCTestCase {
         }
     }
 
+    /// C44: a userscript among the page's scripts hears full screen through
+    /// `GM_addFullscreenListener`, the page's element full screen from the document's own events
+    /// and the browser's video player from the app, which the page's `fullscreenchange` never
+    /// tells. WB Full Screen Sample reports each change from `/fullscreen?anyclick=1`, where a
+    /// click asks for player 1's full screen: the native player opens over the full-screen page,
+    /// and Back closes both.
+    @MainActor
+    func testAUserscriptHearsThePlayerAndThePageGoFullScreen() throws {
+        XCTAssertNotNil(reports("userscripts/hooks", reset: true), "No test server answers at \(server)")
+        let profile = ["-WBProfile", "5a5a0044"]
+        installUserscript("/userscripts/fullscreen.user.js", extra: profile)
+
+        // The pointer, which starts in the middle of the page, clicks; smart focus would not.
+        let app = launch(page: "/fullscreen?anyclick=1", extra: profile + ["-settings.pointerMode", "pointer"])
+        func events() -> [String] {
+            (reports("userscripts/hooks") ?? []).filter { $0["kind"] == "fullscreen" }.compactMap { $0["event"] }
+        }
+        func heard(_ event: String) -> Bool {
+            waitForReport("userscripts/hooks", timeout: 15) { $0["kind"] == "fullscreen" && $0["event"] == event }
+                != nil
+        }
+        XCTAssertTrue(heard("started"), "the script did not run on the page")
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(heard("player-true"), "the script did not hear the native player open: \(events())")
+        XCTAssertTrue(heard("page-true"), "the script did not hear the page go full screen: \(events())")
+        Thread.sleep(forTimeInterval: 2)
+        XCUIRemote.shared.press(.menu)
+        XCTAssertTrue(heard("player-false"), "the script did not hear the native player close: \(events())")
+        XCTAssertTrue(heard("page-false"), "the script did not hear the page leave full screen: \(events())")
+        let events = events()
+        // Each change once: WebKit's standard and prefixed events make one page change.
+        XCTAssertEqual(events.filter { $0 == "page-true" }.count, 1, "\(events)")
+        XCTAssertEqual(events.filter { $0 == "player-true" }.count, 1, "\(events)")
+        app.terminate()
+    }
+
     /// A page can prepare a frame's window before the frame's first document comes: until a
     /// same-origin `src` answers, the frame holds WebKit's first empty document, which gets no user
     /// scripts, and WebKit keeps its window for the document that comes. A userscript among the
@@ -545,7 +582,15 @@ nonisolated final class PageIsolationTests: XCTestCase {
         XCTAssertEqual(found["symbols"], "0", "a script of the browser's left a symbol on window: \(found)")
         XCTAssertEqual(found["session"], "object", "the page has no media session to try: \(found)")
         XCTAssertEqual(found["events"], "[]", "the page heard the media session chain's events: \(found)")
-        return try JSONDecoder().decode([String].self, from: Data((found["replaced"] ?? "").utf8))
+        let replaced = try JSONDecoder().decode([String].self, from: Data((found["replaced"] ?? "").utf8))
+        XCTAssertEqual(
+            Set(replaced).intersection(Self.fetchedSubtitleReaders), [],
+            "a page with no video found the fetched-subtitle hook's readers replaced")
+        XCTAssertNotNil(found["source"], "the page did not report what source it read: \(found)")
+        XCTAssertEqual(
+            Set(try Self.strings(found["source"])).subtracting(Self.listScriptlets), [],
+            "the page read the source of a script of the browser's: \(found)")
+        return replaced
     }
 
     /// What the block lists' generic scriptlets replace on every page (the privacy list's
@@ -558,7 +603,8 @@ nonisolated final class PageIsolationTests: XCTestCase {
     /// The functions of WebKit's the video shim replaces in the page's world, and must: a page's own
     /// full-screen calls only reach the browser there, and a Play/Pause press only reaches the app
     /// through the page's own media session handler. Their names, lengths and `new` answer as
-    /// WebKit's do; their source and a stack through them do not
+    /// WebKit's do, and `toString` gives native code, but JavaScriptCore's text for a proxy, so a
+    /// page can still tell them from WebKit's; it reads no source of the browser's (`source`)
     /// (docs/bugs/2026-11-21-video-bridge-names-identify-browser.md, What is left). The two
     /// `…FullscreenEnabled` getters are Full Screen Like an iPhone's, on by default: they answer
     /// false, as an iPhone does, so a player adds its subtitles as a track.
@@ -572,17 +618,36 @@ nonisolated final class PageIsolationTests: XCTestCase {
         "MediaSession.prototype.setActionHandler",
     ]
 
+    /// What the fetched-subtitle hook replaces (`FetchedSubtitles.hook`), and only in a frame that
+    /// has a video (`FetchedSubtitles.whenVideo`): a page without one must find all four WebKit's
+    /// own. From 2026-12-16 (c6b68a9b) the shim replaced them in every frame of every page, and
+    /// the two `browserNames` cases failed (docs/bugs/2026-12-17-fetched-subtitle-hooks-on-every-page.md).
+    private static let fetchedSubtitleReaders: Set<String> = [
+        "Response.prototype.text", "Response.prototype.arrayBuffer", "XMLHttpRequest.prototype.responseText (get)",
+        "XMLHttpRequest.prototype.response (get)",
+    ]
+
     /// A page's video in the native player leaves no trace on it either. `?video=1`'s button calls
     /// the video's own `webkitEnterFullscreen`, which opens the native player: the request reached the
     /// browser's world. While the player shows, the page's `webkitDisplayingFullscreen` is true, and
     /// false again once Menu closed it: the shim asked that world. The video never has a property of
     /// its own (the bridge marked it `__wbNative` until 2026-12-01), and WebKit offers the page no
     /// Picture in Picture (`allowsPictureInPictureMediaPlayback` off, where the shim answered
-    /// before).
+    /// before). A page with a video does find the fetched-subtitle hook's four readers replaced,
+    /// beside the shim's functions, and nothing else: what such a page can still tell.
     @MainActor
     func testTheNativePlayerLeavesNoTraceOnThePagesVideo() throws {
         XCTAssertNotNil(reports("browser-names", reset: true), "No test server answers at \(server)")
         launch(page: "/browser-names?video=1", extra: [])
+        let names = try XCTUnwrap(
+            waitForReport("browser-names") { $0["kind"] == "names" }, "no report: \(reports("browser-names") ?? [])")
+        let replaced = Set(try Self.strings(names["replaced"])).subtracting(Self.listScriptlets)
+        XCTAssertEqual(
+            replaced, Self.videoShim.union(Self.fetchedSubtitleReaders),
+            "a page with a video found other functions than the shim's and the subtitle hook's")
+        XCTAssertEqual(
+            Set(try Self.strings(names["source"])).subtracting(Self.listScriptlets), [],
+            "the page read the source of the shim or the subtitle hook: \(names)")
         XCTAssertNotNil(
             waitForReport("browser-names") { $0["kind"] == "video" },
             "the page does not report its video: \(reports("browser-names") ?? [])")
@@ -931,7 +996,9 @@ nonisolated final class PageIsolationTests: XCTestCase {
         let app = XCUIApplication()
         let profile = extra.contains("-WBProfile") ? [] : ["-WBProfile", "default"]
         app.launchArguments =
-            TestLaunch.arguments + ["-settings.showHints", "NO", "-settings.restoreTabs", "NO", "-WBOpenURL", server + page] + profile
+            TestLaunch.arguments + [
+                "-settings.showHints", "NO", "-settings.restoreTabs", "NO", "-WBOpenURL", server + page,
+            ] + profile
             + extra
         app.launchEnvironment = Monkey.appEnvironment()
         app.launch()

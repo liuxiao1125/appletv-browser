@@ -31,7 +31,7 @@ import Testing
         var rows = Set<String>()
         for file in [
             "UI/SettingsView.swift", "UI/AdBlockingView.swift", "Profiles/ProfilesSection.swift",
-            "UI/ICloudSection.swift",
+            "UI/ICloudSection.swift", "UI/AllowedSitesView.swift",
         ] {
             rows.formUnion(try source(file).matches(of: row).compactMap { $0.output[1].substring.map(String.init) })
         }
@@ -42,7 +42,7 @@ import Testing
     func everyStoredKey() throws {
         let stored = try Self.storedKeys()
         #expect(stored.count > 30, "the keys were not found in BrowserSettings.swift")
-        let listed = Set(SettingID.allCases.map(\.key))
+        let listed = Set(SettingID.allCases.filter(\.isStored).map(\.key))
         let unaccounted = stored.subtracting(listed).subtracting(SettingsCatalog.leftOutKeys.keys).sorted()
         #expect(unaccounted.isEmpty, "add these to SettingID or SettingsCatalog.leftOutKeys: \(unaccounted)")
         #expect(listed.isSubset(of: stored), "listed but not stored: \(listed.subtracting(stored).sorted())")

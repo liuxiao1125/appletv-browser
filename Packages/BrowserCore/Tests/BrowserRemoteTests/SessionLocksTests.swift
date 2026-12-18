@@ -4,7 +4,8 @@ import Testing
 @testable import BrowserRemote
 
 /// A paired phone is not the profile's owner: each session to a profile with a PIN types it on
-/// its own phone first (owner, 2026-11-08).
+/// its own phone first (owner, 2026-11-08), also while the TV has the profile open with its PIN
+/// (owner, 2026-12-17: two PINs; the TV's unlock is checked end to end in e2e.mts).
 @Suite struct SessionLocksTests {
     @Test("Every session is locked while the profile has a PIN; unlocking one leaves the others locked")
     func perSession() {

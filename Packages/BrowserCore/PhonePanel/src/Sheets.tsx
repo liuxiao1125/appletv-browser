@@ -1,10 +1,10 @@
 // This Site (from "aA" in the status pill), This phone (from the pill itself), Add to Home Screen,
 // and the one-time "Name this phone" card.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Form, Input, Label, ListBox, ListBoxItem, Popover, Select, SelectValue, Switch, TextField } from 'react-aria-components';
 import { ChevronDown, House, ListFilter, Scan, Share, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { send, toast, transport, useStore } from './store';
+import { measureRoundTrip, send, toast, transport, useStore } from './store';
 import { known, t, type Key } from './strings';
 import type { Setting } from './types';
 import { Confirm, Sheet } from './ui';
@@ -16,15 +16,18 @@ import { PageOnPhone, SentList } from './SendToPhone';
 
 /** The values the panel knows; Minimum Font Size and Text Size come with the state. */
 const CHOICES: Record<string, string[]> = {
-  requestAs: ['appleTV', 'iPhone', 'iPad', 'desktop'], dark: ['off', 'on', 'automatic'], pointer: ['smartFocus', 'pointer', 'clicksOnly'],
+  requestAs: ['appleTV', 'iPhone', 'iPad', 'desktop'], dark: ['off', 'on', 'automatic'], pointer: ['smartFocus', 'pointer', 'clicksOnly', 'keys'],
   autoplay: ['block'], popups: ['block', 'allow'], javaScript: ['off'], boldText: ['on', 'off'], hideStickyBars: ['on', 'off'],
+  thirdParty: ['block', 'video'],
 };
 /** The TV sends the rows in This Site's order; a heading goes before each of its sections. */
 const GROUPS: Record<string, Key> = { pointer: 'pageGroup', minimumFontSize: 'readingGroup', cookieBanners: 'privacyGroup' };
 
 const word = (key: string) => (known(key) ? t(key) : key);
 /** Values whose word is not under their own name: "pointer" is also the setting's, Pointer Mode. */
-const VALUE_WORDS: Record<string, Key> = { pointer: 'pointerChoice' };
+const VALUE_WORDS: Record<string, Key> = {
+  pointer: 'pointerChoice', video: 'libValueVideoSites',
+};
 
 function valueLabel(key: string, value: string): string {
   if (key === 'textSize') return `${value}%`;
@@ -37,6 +40,7 @@ function defaultLabel(setting: Setting): string {
     case 'autoplay': return t('allow');
     case 'javaScript': return t('on');
     case 'popups': return t('defaultIs', t('afterClick'));
+    case 'thirdParty': return t('defaultIs', setting.fallback ? valueLabel(setting.key, setting.fallback) : t('allow'));
     default: return setting.fallback ? t('defaultIs', valueLabel(setting.key, setting.fallback)) : t('default');
   }
 }
@@ -129,8 +133,13 @@ export function PhoneSheet({ isOpen, onClose, speed, setSpeed, onRename, onHome,
   isOpen: boolean; onClose: () => void; speed: number; setSpeed: (value: number) => void; onRename: () => void; onHome: () => void;
   onShortcut: () => void;
 }) {
-  const { status } = useStore();
+  const { status, roundTrip } = useStore();
   const home = !transport.secure;
+  // A fresh round trip each time the sheet opens, rather than one up to 15 s old.
+  useEffect(() => {
+    if (isOpen) measureRoundTrip();
+  }, [isOpen]);
+  const path = home ? t('homeNetwork') : t('protectedConnection');
   return (
     <Sheet title={t('thisPhone')} isOpen={isOpen} onClose={onClose} id="phoneSheet">
       <div className={`banner${home ? '' : ' ok'}`}>
@@ -144,6 +153,10 @@ export function PhoneSheet({ isOpen, onClose, speed, setSpeed, onRename, onHome,
       <div className="card glass">
         <div className="row between"><span className="muted small">{t('status')}</span>
           <span className="small">{status === 'open' ? t('connected') : status === 'connecting' ? t('connecting') : t('offline')}</span></div>
+        {status === 'open' && (
+          <div className="row between"><span className="muted small">{t('connection')}</span>
+            <span className="small tabular" id="roundTrip">{roundTrip === null ? path : `${path} · ${t('roundTripMs', roundTrip)}`}</span></div>
+        )}
         <label className="speed">
           <span className="row between"><span>{t('pointerSpeed')}</span><span className="muted small tabular">{speed}×</span></span>
           <input type="range" min={1} max={5} step={0.5} value={speed} onChange={(event) => setSpeed(Number(event.target.value))} />

@@ -10,7 +10,11 @@ import Testing
     let tab = UUID()
 
     private var tabs: [RemoteState.TabInput] {
-        [.init(id: tab, title: "Bank", url: URL(string: "https://bank.example/account"), isPrivate: false)]
+        [
+            .init(
+                id: tab, title: "Bank", url: URL(string: "https://bank.example/account"), isPrivate: false,
+                letter: "B", color: "#33C773", darkInk: false)
+        ]
     }
 
     private let me = RemoteState.Profile(id: "default", name: "Me", symbol: "person.fill", color: "#1F5FBF")
@@ -73,8 +77,13 @@ import Testing
         let media = RemoteState.Media(title: "Film", playing: true, time: 3, duration: 10, rate: 1, native: false)
         let site = RemoteState.Site(name: "bank.example", isPrivate: false, zoom: 1, settings: [], actions: [:])
         let state = RemoteState.make(
-            tabs: tabs, selected: tab, favorites: [(UUID(), "Mail", URL(string: "https://mail.example")!)],
-            prompt: (title: "Password", secure: true), media: media, site: site, profile: kids,
+            tabs: tabs, selected: tab,
+            favorites: [
+                .init(
+                    id: UUID(), title: "Mail", url: URL(string: "https://mail.example")!, letter: "M", color: "#33C773",
+                    darkInk: false)
+            ],
+            prompt: .init(title: "Password", secure: true), media: media, site: site, profile: kids,
             profiles: [me, kids], pin: .init(profile: "Kids", digits: 1, step: .current), locked: true)
         #expect(state.page == nil && state.tabs.isEmpty && state.favorites.isEmpty)
         #expect(state.prompt == nil && state.media == nil && state.site == nil)

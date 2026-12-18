@@ -24,6 +24,19 @@ import Testing
         #expect(RemoteCommand(["t": "media", "op": "seek", "to": 61.5]) == .media(.seek(61.5)))
     }
 
+    @Test("Play Stream Address takes only a web address, so a pasted script or file never reaches the player")
+    func parsesStreamAddress() {
+        let address = "https://cdn.example/hls/master.m3u8?token=abc"
+        #expect(RemoteCommand(["t": "media", "op": "play", "url": address]) == .media(.play(URL(string: address)!)))
+        for url: Any in [
+            "javascript:alert(1)", "file:///etc/hosts", "https://", "cdn.example/v.m3u8", "https://a.example/a b.mp4",
+            "https://a.example/" + String(repeating: "a", count: 2_048), 7,
+        ] {
+            #expect(RemoteCommand(["t": "media", "op": "play", "url": url]) == nil, "\(url)")
+        }
+        #expect(RemoteCommand(["t": "media", "op": "play"]) == nil)
+    }
+
     @Test("Huge numbers are clamped, so one message cannot fling the pointer or the playhead")
     func clamps() {
         #expect(RemoteCommand(["t": "m", "dx": 1e9, "dy": -1e9]) == .move(dx: 500, dy: -500))
@@ -128,8 +141,12 @@ import Testing
 
     private var tabs: [RemoteState.TabInput] {
         [
-            .init(id: normal, title: "News", url: URL(string: "https://news.example/a"), isPrivate: false),
-            .init(id: secret, title: "Private thing", url: URL(string: "https://private.example/x"), isPrivate: true),
+            .init(
+                id: normal, title: "News", url: URL(string: "https://news.example/a"), isPrivate: false, letter: "N",
+                color: "#33C773", darkInk: false),
+            .init(
+                id: secret, title: "Private thing", url: URL(string: "https://private.example/x"), isPrivate: true,
+                letter: "P", color: "#FAC733", darkInk: true),
         ]
     }
 
@@ -137,7 +154,8 @@ import Testing
     func privateTabs() throws {
         let media = RemoteState.Media(title: "Clip", playing: true, time: 3, duration: 10, rate: 1, native: false)
         let state = RemoteState.make(
-            tabs: tabs, selected: secret, favorites: [], prompt: (title: "Card number", secure: false), media: media)
+            tabs: tabs, selected: secret, favorites: [], prompt: .init(title: "Card number", secure: false),
+            media: media)
         #expect(state.tabs.map(\.id) == [normal.uuidString])
         #expect(state.page == nil)
         #expect(state.prompt == .init(title: nil, secure: false), "a prompt is announced, without its label")
@@ -150,13 +168,77 @@ import Testing
     @Test("A normal tab on screen is published with its prompt label, never a value")
     func normalTab() {
         let state = RemoteState.make(
-            tabs: tabs, selected: normal, favorites: [(UUID(), "Fav", URL(string: "https://fav.example")!)],
-            prompt: (title: "Search", secure: true), media: nil)
+            tabs: tabs, selected: normal,
+            favorites: [
+                .init(
+                    id: UUID(), title: "Fav", url: URL(string: "https://fav.example")!, letter: "F", color: "#FAC733",
+                    darkInk: true)
+            ],
+            prompt: .init(title: "Search", secure: true), media: nil)
         #expect(state.page == .init(title: "News", url: "https://news.example/a"))
         #expect(state.tabs.first?.active == true)
         #expect(state.prompt == .init(title: "Search", secure: true))
         #expect(state.favorites.count == 1)
         #expect(state.message["t"] as? String == "state")
+    }
+
+    // The search screen told the user to type on the phone while the phone showed no prompt (new-user
+    // walkthrough, 2026-12-17, finding 7; C61). The phone must learn that it is open, in a private
+    // tab too, and nothing more: no label, never what the field holds.
+    @Test("The search screen goes out as a search prompt, with no title in either kind of tab")
+    func searchPrompt() throws {
+        let search = RemoteState.Prompt(title: nil, secure: false, search: true)
+        for selected in [normal, secret] {
+            let state = RemoteState.make(tabs: tabs, selected: selected, favorites: [], prompt: search, media: nil)
+            #expect(state.prompt == search)
+            let object = try #require(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+            let prompt = try #require(object["prompt"] as? [String: Any])
+            #expect(prompt["search"] as? Bool == true && prompt["title"] == nil)
+            #expect(Set(prompt.keys) == ["secure", "search"])
+        }
+        // A page's field says nothing about search, so the phone shows its label as before.
+        let field = RemoteState.make(
+            tabs: tabs, selected: normal, favorites: [], prompt: .init(title: "Name", secure: false), media: nil)
+        let json = String(decoding: try JSONEncoder().encode(field), as: UTF8.self)
+        #expect(!json.contains("\"search\""))
+    }
+
+    // The phone drew favourites with its own letters and colours (first-time walkthrough,
+    // 2026-12-16, finding 14): the TV now sends the tile it draws, and the phone draws only that.
+    @Test("A favourite goes out with the TV's tile: its letter, colour and ink; the globe has no letter")
+    func favoriteTile() throws {
+        let favorites: [RemoteState.Favorite] = [
+            .init(
+                id: UUID(), title: "Example", url: URL(string: "https://example.com")!, letter: "E", color: "#33C773",
+                darkInk: false),
+            .init(
+                id: UUID(), title: "Router", url: URL(string: "http://192.0.2.1")!, letter: nil, color: "#48484A",
+                darkInk: false),
+        ]
+        let state = RemoteState.make(tabs: [], selected: nil, favorites: favorites, prompt: nil, media: nil)
+        let sent = try #require(state.message["favorites"] as? [[String: Any]])
+        #expect(sent.map { $0["title"] as? String } == ["Example", "Router"], "in the TV's order")
+        #expect(sent[0]["letter"] as? String == "E" && sent[0]["color"] as? String == "#33C773")
+        #expect(sent[0]["darkInk"] as? Bool == false)
+        #expect(sent[1]["letter"] == nil && sent[1]["color"] as? String == "#48484A", "the globe")
+    }
+
+    // The phone drew tab tiles from its own eight colours after the favourites had moved to the
+    // TV's (walkthrough follow-up, 2026-12-17): a site's tile differed between the two lists.
+    @Test("A tab goes out with the TV's tile, as a favourite does; a tab on the start page has none")
+    func tabTile() throws {
+        let start = UUID()
+        let input =
+            tabs + [
+                .init(id: start, title: "", url: nil, isPrivate: false, letter: nil, color: nil, darkInk: false)
+            ]
+        let state = RemoteState.make(tabs: input, selected: normal, favorites: [], prompt: nil, media: nil)
+        let sent = try #require(state.message["tabs"] as? [[String: Any]])
+        #expect(sent.count == 2, "the private tab stays off the phone, tile and all")
+        #expect(sent[0]["letter"] as? String == "N" && sent[0]["color"] as? String == "#33C773")
+        #expect(sent[0]["darkInk"] as? Bool == false)
+        #expect(sent[1]["color"] == nil && sent[1]["letter"] == nil, "the start page: the phone draws the house")
     }
 
     @Test("Over a private tab the Page tab has no site name and no value for what it cannot change")

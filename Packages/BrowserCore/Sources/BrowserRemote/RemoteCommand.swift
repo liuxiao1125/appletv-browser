@@ -52,7 +52,8 @@ public enum RemoteCommand: Sendable, Equatable {
     case subtitles(SubtitleTransfer)
     /// The TV's diagnostics log for this phone, and Clear Log (`diag`; `DiagnosticsCommand`).
     case diagnostics(DiagnosticsCommand)
-    /// Keeps the connection open; does nothing.
+    /// Keeps the connection open; does nothing in the app. One with a probe (`p`) is answered by
+    /// the server at once (`keepAliveEcho`).
     case keepAlive
     /// A Siri Remote button (`btn`).
     case button(Button)
@@ -152,6 +153,9 @@ public enum RemoteCommand: Sendable, Equatable {
         case skip(Double)
         /// Seconds from the start.
         case seek(Double)
+        /// Play Stream Address (C22): a stream address pasted on the phone, for the TV's player,
+        /// checked as a shared link is (`SharedLink.url`: http or https, a host, no spaces).
+        case play(URL)
     }
 
     public static let maxDelta = 500.0
@@ -296,6 +300,9 @@ public enum RemoteCommand: Sendable, Equatable {
             case "seek":
                 guard let seconds = Self.number(message["to"]), seconds >= 0 else { return nil }
                 self = .media(.seek(seconds))
+            case "play":
+                guard let text = message["url"] as? String, let url = SharedLink.url(text) else { return nil }
+                self = .media(.play(url))
             default: return nil
             }
         default:
@@ -398,7 +405,7 @@ public enum RemoteCommand: Sendable, Equatable {
 /// takes nil, its Default; a switch is always on or off.
 public enum SiteSetting: String, Sendable, CaseIterable {
     case requestAs, dark, pointer, autoplay, popups, javaScript
-    case blocking, cookieBanners, trackingParameters
+    case blocking, thirdParty, cookieBanners, trackingParameters
     case minimumFontSize, textSize, boldText, hideStickyBars
 
     /// The values other than Default. Autoplay and JavaScript have no Default of their own: nil is
@@ -407,10 +414,12 @@ public enum SiteSetting: String, Sendable, CaseIterable {
         switch self {
         case .requestAs: ["appleTV", "iPhone", "iPad", "desktop"]
         case .dark: ["on", "off", "automatic"]
-        case .pointer: ["smartFocus", "pointer", "clicksOnly"]
+        case .pointer: ["smartFocus", "pointer", "clicksOnly", "keys"]
         case .autoplay: ["block"]
         case .popups: ["block", "allow"]
         case .javaScript: ["off"]
+        // Block, and Block, Allow Video (`ThirdPartyMode`); the site's own allowed hosts stay on the TV.
+        case .thirdParty: ["block", "video"]
         case .blocking, .cookieBanners, .trackingParameters: ["on", "off"]
         // CSS pixels (0 being Off) and percent: lists of BrowserCore's `ReadingScale`, which this
         // library does not link. The TV sends them in the state (`RemoteState.Site.Setting.choices`)

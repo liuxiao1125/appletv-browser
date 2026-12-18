@@ -104,6 +104,14 @@ These are choices or platform limits, not planned work:
 
 ## In progress
 
+The latest release is
+[0.8.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.8.0)
+(2026-12-18, `ae254764`), after
+[0.7.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.7.0)
+(2026-12-17) and
+[0.6.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.6.0)
+(2026-12-14); each release's notes list what it brought. Earlier:
+
 Released as [0.5.1](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.5.1)
 on 2026-12-08 (`4e4f2dd4`): the Webby fixes below, with the dependency
 updates the same day's check
@@ -114,8 +122,26 @@ other update past the seven days: uv 0.13.13, React Aria 1.23.0,
 cryptography 51.0.1 and idna 3.21, lucide-react 1.88.0, autoconsent
 18.19.0, swift-psl 1.1.215, jdx/mise-action 5.5.0 and mise 2026.12.4 in CI
 ([note](research/2026-12-08-dependencies.md#2026-12-13-updates-taken)).
-Still waiting: ClearURLs `c10b137` (2026-12-14) and `@adguard/scriptlets`
-3.0.0 (2026-12-17). Released as
+On 2026-12-16 the next round
+([note](research/2026-12-08-dependencies.md#2026-12-16-updates-taken)):
+ClearURLs `c10b137`, autoconsent 18.22.0, lucide-react 1.89.0, swift-psl
+1.1.218, SafariConverterLib 4.3.3, zeroconf 0.154.1 and protobuf 7.37.0,
+jdx/mise-action 5.6.0, release-please-action 5.0.1 and mise 2026.12.6 in
+CI. On 2026-12-17
+([note](research/2026-12-08-dependencies.md#2026-12-17-updates-taken)):
+swift-psl 1.1.219, SafariConverterLib 4.3.4 (merged by hand, with a third
+local change), uv 0.13.14, `@types/node` 26.6.12, `@adguard/scriptlets`
+3.0.0 with `cxense` left out and a test that fails on the next scriptlet
+that fetches by itself, and `@google/design.md` 0.5.0, which takes zod
+past its advisory. Still waiting, with the time each passes (UTC): idna
+3.22 (2026-12-17 23:00), lucide-react 1.90.0 (2026-12-18 06:13), acorn
+8.19.2 (2026-12-18 09:56), `@adguard/scriptlets` 3.0.1 (2026-12-18
+11:39), autoconsent 18.23.0 (2026-12-18 13:41), swift-psl 1.1.220, uv
+0.13.15, mise 2026.12.7 in CI, ClearURLs `dd46755` and tinytag 2.3.3
+(2026-12-19), release-please-action 5.0.3, Xcode 27.3 and `@types/react`
+19.3.4 (2026-12-21), Python 3.14.11 (2026-12-22, when its standalone
+build is seven days old), multidict 7.3.0 and urllib3 2.8.1 (2026-12-22)
+and jdx/mise-action 5.6.2 (2026-12-23); the rest in the note. Released as
 [0.5.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.5.0)
 on 2026-12-06 (`8522640a`), everything below up to the 2026-12-03 round.
 
@@ -1429,9 +1455,22 @@ Proposed by the coordinator on 2026-11-16, for the owner to order:
   one agent; run it after this batch merges, so it sees the new defaults
   (owner, 2026-12-05: later).
 
+### Follow-ups from the 2026-12-17 batch
+
+- **Block Malware & Phishing Sites on the Apple TV** (device checklist 91):
+  the `badware` group now holds 72,566 rules and converts and compiles
+  again up to twice a day, when the phishing list's 12-hour `Expires`
+  passes. If the TV's compile is much over the 2.9 to 4.0 s estimate, use
+  the phishing list's domain-only build (`phishing-filter-agh.txt`, 15,718
+  rules), the comparison's runner-up
+  ([note](research/2026-12-17-malware-phishing-lists.md)).
+
 ### Parked by the owner (2026-11-22)
 
-- **The name and the icon.** Five names and three icons in
+- **The name and the icon: decided on 2026-12-04.** The icon is Closest
+  glass, the compass (`6de55e8`); the tile stays "Web Browser" and the
+  repository `appletv-browser`. Only a neutral name for the loader's
+  address is left, for when it is hosted. The history: five names and three icons in
   [`design/2026-11-21-name-and-icon.md`](design/2026-11-21-name-and-icon.md);
   the agent's pick is Tenfoot with the sofa icon, the runner-up Divan. The
   owner liked them and will choose later. The rename, the README text, the
@@ -1509,10 +1548,11 @@ Not chosen yet; the owner picks. One file per candidate in
 candidates table in
 [`research/2026-11-08-comparison.md`](research/2026-11-08-comparison.md#candidates)
 (`c01-…` for C1), which gives where it came from, effort, risk and licence.
-`mise run roadmap -- candidates` lists them. The top ten there are C24, C10,
-C11 (done: [match frame rate](roadmap/done/2026-11-09-subtitle-delay-frame-rate.md)),
-C1, C2, C31 (done: [bookmarks on the phone](roadmap/done/2026-11-09-phone-bookmarks.md)),
-C36, C4, C13 (done, with C11) with C14, and C38 (done, the same as C31).
+`mise run roadmap -- candidates` lists them. The ranking of 2026-12-17
+([`research/2026-12-17-candidate-ranking.md`](research/2026-12-17-candidate-ranking.md#top-10))
+put ten first: C14, C23, C22, C20, C3, C24, C7, C35, C26 and C36, all done
+in 0.8.0 (2026-12-18). It also lists the candidates that are done or
+overtaken, and the rest in ranked order.
 
 ### From the blocker comparison (2026-11-21)
 

@@ -48,8 +48,9 @@ or off moves the app to another container, so the data seems gone.
 Device-wide, in the device's suite (`<bundle id>.device`): the profiles
 list (`profiles.list`, `profiles.last`, `profiles.askAtLaunch`,
 `profiles.lockAfter`, `profiles.pendingDelete`, `profiles.deleted`), the paired phones' details
-and the phone remote's switches, and the block lists' fetch state
-(`blocking.listState`). The install marker and the store format numbers stay
+and the phone remote's switches, the block lists' fetch state
+(`blocking.listState`), and whether the first launch's guide to the
+remote has shown (`remoteGuide.shown`). The install marker and the store format numbers stay
 in the standard suite ([Files](#files)). The compiled block lists, catalogs
 and fetched lists in Caches are shared by every profile
 ([`engine.md`](engine.md#block-lists-and-profiles)).
@@ -160,7 +161,7 @@ In this table "keep", "churn", "add-on data" and "device" are the suites of
 | Each fetched list's ETag, version and last fetch, each group's compile time, the lists waiting for a conversion: the device's, shared by every profile | device, `blocking.listState`, 4.5 KB share |
 | A copy of the persistent cookies, per profile | the Keychain, at most 256 KB for the default profile and 128 KB for each other one; deleted at the first launch after a reinstall |
 | Each profile's PIN verifier and its count of wrong PINs | the Keychain, this device only (see [The PIN verifier](#the-pin-verifier)) |
-| The phone remote's paired phones, 8 at most: the name, system and browser, Home Screen or not, the last home-network address, when it was paired and last seen, the transport it last used, and until when its shared links open without asking | device, `remote.pairedPhones`, 3 KB share |
+| The phone remote's paired phones, 8 at most: the name, system and browser, Home Screen or not, the last home-network address, when it was paired and last seen, the transport it last used, until when its shared links open without asking, and a digest of the browser's mark ([`remote.md`](remote.md#pairing), step 8) | device, `remote.pairedPhones`, 3 KB share |
 | Each paired phone's credential for the phone remote, and the TV's certificate | the Keychain, this device only ([`remote.md`](remote.md#pairing)), with the hashes of the last eight certificates (`certificate-history`, [`remote.md`](remote.md#the-tvs-certificate)); the one-time code's secret is kept in memory only |
 | Website Language and App Language, the TV's and not a profile's, read at launch ([`engine.md`](engine.md#languages)) | device, `settings.websiteLanguage` and `settings.appLanguage`, a language tag each, no key for Automatic; App Language also as `AppleLanguages` in the standard suite, where the system reads it |
 | The update check: Check for Updates, and one JSON value of a few hundred bytes with when it last asked and GitHub last answered, the ETag, the latest release, the retry time, the notice shown and the version skipped; the device's, not per profile and not in iCloud ([`engine.md`](engine.md#updates)) | device, `updates.check` and `updates.state`, in the settings' room |
@@ -180,8 +181,10 @@ tab. Recently Closed
 lives in memory only, as before, and so does each tab's scroll position (`ScrollRestore`). With
 Settings > Privacy > Clear History On Exit on, the history, the video
 positions, the subtitle delays and the subtitle files from the phone are deleted from the store, and their blobs from its suites, whenever the app goes to the
-background ([`privacy.md`](privacy.md)), and so are Recent Searches. The Small items step's settings
-(Pointer Mode, On Launch, which keeps the old `settings.restoreTabs` key,
+background ([`privacy.md`](privacy.md)), and so are Recent Searches and the site
+icons of sites no favourite or bookmark of any profile names. The Small items step's settings
+(Pointer Mode, On Launch, which keeps the old `settings.restoreTabs` key
+and, for an app favourite, its bookmark id in `settings.launchApp`,
 Clear History On Exit and Fit Narrow Pages to Width) are a few bytes each
 in the settings' 16 KB. WebKit's cookie file sits outside Caches (next section).
 
@@ -205,7 +208,7 @@ after signing in to a local test site that sets a 30-day cookie and writes
 | WebKit's HSTS hosts, HTTP/3 hints, tracking prevention's database, media keys and the other folders WebKit keeps for a store | `Library/Caches/Profiles/<id>/WebKit/HSTS`, `AlternativeServices`, `ResourceLoadStatistics`, `MediaKeys`, `DeviceIdHashSalts`, … (`initWithDirectory:`; before 2026-11-12 WebKit's default folders, shared by every profile) | yes |
 | WebKit's shader cache: Metal's compiled programs of WebKit's GPU process, one for every profile, with the source of each page's WebGL program | `Library/Caches/com.apple.WebKit.GPU/com.apple.metal/`, `.../com.apple.metalfe/` | yes; removed at every launch and at every profile switch, once the GPU process has ended (`WebKitProcesses`, [`privacy.md`](privacy.md#profiles-and-guest)) |
 | WebKit's per-process folders: no files, only empty `BlobRegistryFiles-…` folders of the network process (measured 2026-12-03 after Guest and normal sessions) | `tmp/com.apple.WebKit.WebContent`, `.Networking`, `.GPU` | yes |
-| Site icons | `Library/Caches/Favicons/` | yes |
+| Site icons, one folder for every profile; Clear History keeps only those of the sites the favourites and bookmarks of any profile name ([`privacy.md`](privacy.md#what-stays-on-the-tv)) | `Library/Caches/Favicons/<SHA-256 of the site>.png` | yes |
 | Favourites' large icons (from the site's manifest or touch icon), one PNG per distinct icon, at most 256 pixels | `Library/Caches/FavoriteIcons/<16 hex digits of its SHA-256>.png` | yes |
 | Diagnostics log | `Library/Caches/Diagnostics/wb.log` and `wb.1.log`, at most 128 KB each | yes |
 | Media and network scratch files | `tmp/` | yes |
@@ -348,16 +351,30 @@ and `PINRecord` in BrowserCore) keeps one generic password per profile:
 - The item is JSON with one-letter keys: a random 16-byte salt (`s`),
   PBKDF2-HMAC-SHA256 with 100,000 rounds over the four digits (`h`, 32
   bytes), the count of wrong PINs in a row (`f`) and the time of the last
-  one (`t`). The PIN itself is never stored. A test pins the rounds and
+  one (`c`, on the three clocks of the last unlock below). The PIN itself
+  is never stored. A test pins the rounds and
   the salt length, and checks the hash against published PBKDF2-SHA256
   vectors.
 - The count is written at every wrong PIN, so killing the app does not
   reset the wait. Four wrong PINs cost nothing; the fifth starts a 30
   second wait, each further one doubles it, up to 15 minutes. During a
   wait no PIN is checked or counted. A right PIN resets the count.
-- A clock set back puts the last failure in the future. The check then
-  moves it to now and writes it back, so the wait runs its normal length
-  from that moment instead of until the clock catches up.
+- The wait runs on `mach_continuous_time`, which counts the time the TV
+  sleeps and which nobody can set (`PINBackoff.remaining`). Until
+  2026-12-17 it ran on the wall clock, and a clock moved forward ended it
+  ([`bugs/2026-12-17-pin-wait-follows-the-wall-clock.md`](bugs/2026-12-17-pin-wait-follows-the-wall-clock.md)).
+  A relaunch keeps the wait where it was. The continuous clock starts
+  again from zero at a restart, so a wait the last failure's clocks cannot
+  time (a restart since, the wall clock set by more than a minute either
+  way, as for the last unlock) starts again in full from the first look at
+  the pad after it, and that moment is written back
+  (`PINRecord.restartUntimedWait`). Moving the clock therefore never
+  shortens a wait, and at most adds one wait's length.
+- The time of the last failure was the wall clock alone (`t`) until
+  2026-12-17. A record that has `t` keeps its count; `t` is not read, so a
+  wait it was in starts again in full. No version step: the new key is
+  optional, and a build from before reads such a record with no wait
+  running.
 - A pattern (`k` is `pattern`, 2026-11-15) keeps its steps as the
   letters U, D, L and R, hashed the same way, and its length in `n` (4 to
   6). A PIN's item has neither key. The count and the waits are the same.
@@ -445,8 +462,12 @@ coordinator's measurement, 2026-11-10); rows take 12 to 24% more than
 columns after LZMA, so about 50 KB, and the bytes, not the count of 10,000,
 are what limits a long list ([Measured](#measured)). Addresses and titles that do not compress fill
 the bytes before the count. The ids are small numbers (`BookmarkID`)
-rather than UUIDs; a bookmark made in a run gets its number at the next
-save, so its id changes once, at the next launch. Past the share a new
+rather than UUIDs; a bookmark made in a run gets its number when the list
+is saved, and the app takes that id at once (`BookmarkRows.storedIDs`), so
+an id kept elsewhere names the same bookmark after a relaunch: On Launch's
+app (`settings.launchApp`) and an app's tab (C32). Before 2026-12-18 the id
+changed once, at the next launch. A favourite marked Open as App has
+`"a": true`; the key is left out otherwise. Past the share a new
 favourite is refused with a toast, and nothing the user saved is dropped, not even from a list an older
 build let grow past it. A bookmark file imported from the phone adds its
 new bookmarks after the others while they fit, by the same rule
@@ -1841,7 +1862,13 @@ not be made, a web content process that ended, a page load that failed, a
 block list that did not compile, a native player or subtitle failure, a
 video with no playable source, a memory warning and Keychain backup
 problems, and what the store and the size warning report. A page is written as scheme, host and path only; a private tab's
-page is written as "(private tab)". Past 128 KB the file becomes `wb.1.log`
+page is written as "(private tab)". Each time the native player is asked
+for, a line gives the app's memory footprint in MB and the tab's newest
+three captured streams (C48, `DiagnosticsLog.streams`): their kind and
+scheme, host and path, with every path segment that could be a token
+(a name over 16 characters, or `=`, `;`, `%` and the like in it) written
+as "…" and its extension kept; a private tab's are "(private tab)". A
+memory warning names the footprint too. Past 128 KB the file becomes `wb.1.log`
 and a new one starts, so the log never takes more than 256 KB. Settings >
 About shows its size and has Clear Log, and so does the phone's Library >
 Diagnostics ([`remote.md`](remote.md#diagnostics-on-the-phone)).
@@ -2149,7 +2176,8 @@ No iCloud account for the TV user (`ubiquityIdentityToken` is nil), or a
 build without the entitlement (`synchronize()` says false, or a free-account
 build, `WB_FREE_ACCOUNT = YES`, where the app does not ask): nothing is read
 or written, the log says it once per run, and Settings says iCloud is not
-available. Nothing else changes. A free-account build also lacks
+available: the iCloud row's value reads Not Signed In or Unavailable, not On
+(`ICloudRowValue`; it read On until 2026-12-17). Nothing else changes. A free-account build also lacks
 `runs-as-current-user`, so every tvOS user of that Apple TV shares one set
 of data and one set of profiles.
 

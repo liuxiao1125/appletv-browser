@@ -24,7 +24,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { recordScreens, type Message } from './channel.mts';
 import type { LibraryPage, LibraryWatcher } from './e2e-library.mts';
-import { click as panelClick, typeInto as panelType } from './e2e-panel.mts';
+import { click as panelClick, defineLive, typeInto as panelType } from './e2e-panel.mts';
 
 interface Script { id: string; name: string; on: boolean; edited: boolean }
 interface Site { site: string; css: string; hidden: { id: string; sel: string }[] }
@@ -221,7 +221,7 @@ export async function checkAddOns({ page, watcher, check, root, work, sim }: {
   const screens = recordScreens(watcher);
   try {
     await clean();
-    await page.run("window.$live = (s) => [...document.querySelectorAll(s)].find((e) => !e.closest('[data-exiting]')) || null; return true;");
+    await defineLive(page);
     await load();
     // Tabs > Library > Add-ons.
     await page.run("[...document.querySelectorAll('[role=tab]')].find((tab) => tab.querySelector('.lucide-layers')).click(); return true;");
@@ -313,9 +313,18 @@ export async function checkAddOns({ page, watcher, check, root, work, sim }: {
     await page.until("$live('#addOnSiteCSS') && !$live('#addOnSiteCSS').disabled", 5000);
     await click('#addOnSiteCSS');
     await page.until("$live('#addOnCSS')", 5000);
-    await typeInto('#addOnCSS', '#css-box { color: rgb(0, 128, 0) !important; }');
+    const css = '#css-box { color: rgb(0, 128, 0) !important; }';
+    await typeInto('#addOnCSS', css);
     await click('#addOnCSSSave');
     const savedAt = Date.now();
+    // Opened again at once, before the TV lists the site, the page starts from the CSS just saved
+    // (docs/bugs/2026-12-18-phone-edit-sends-stale-bookmark.md).
+    await toRoot();
+    await page.until("$live('#addOnSiteCSS') && !$live('#addOnSiteCSS').disabled", 5000);
+    await click('#addOnSiteCSS');
+    await page.until("$live('#addOnCSS')", 5000);
+    const reopened = await page.run("return $live('#addOnCSS').value;");
+    check('the site\'s CSS page opened again right after Save shows the CSS just saved', reopened === css, String(reopened));
     const site = await until(list, (l) => l.sites.some((s) => s.css.includes('css-box')));
     const green = await shows('css=rgb(0,128,0)');
     check('CSS for the TV\'s site, saved on the phone, changes the open page at once, without a reload',

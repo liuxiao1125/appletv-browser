@@ -27,27 +27,50 @@ public struct RemoteState: Codable, Sendable, Equatable {
         }
     }
 
+    /// A tab, with the tile the TV draws for its site without an icon, as for a favourite: absent
+    /// (no `color`) for a tab on the start page, which the TV draws as a house.
     public struct Tab: Codable, Sendable, Equatable {
         public var id: String
         public var title: String
         public var url: String
         public var active: Bool
+        public var letter: String?
+        public var color: String?
+        public var darkInk: Bool
     }
 
+    /// A favourite as the TV's start page shows it: the tile's title, and the tile the TV draws
+    /// without an icon (`SiteMonogram.phoneTile`): its letter (absent for the globe), its colour as
+    /// `#RRGGBB` and whether the letter is black.
     public struct Favorite: Codable, Sendable, Equatable {
         public var id: String
         public var title: String
         public var url: String
+        public var letter: String?
+        public var color: String
+        public var darkInk: Bool
+
+        public init(id: UUID, title: String, url: URL, letter: String?, color: String, darkInk: Bool) {
+            self.id = id.uuidString
+            self.title = title
+            self.url = url.absoluteString
+            self.letter = letter
+            self.color = color
+            self.darkInk = darkInk
+        }
     }
 
-    /// The TV is asking for text. `title` is nil in a private tab.
+    /// The TV is asking for text. `title` is nil in a private tab, and for the search screen.
     public struct Prompt: Codable, Sendable, Equatable {
         public var title: String?
         public var secure: Bool
+        /// The TV's search screen, not a page's field (C61); nil for a page's field.
+        public var search: Bool?
 
-        public init(title: String?, secure: Bool) {
+        public init(title: String?, secure: Bool, search: Bool? = nil) {
             self.title = title
             self.secure = secure
+            self.search = search
         }
     }
 
@@ -233,29 +256,39 @@ public struct RemoteState: Codable, Sendable, Equatable {
     /// while the profile is locked.
     public var filters: Int? = nil
 
-    /// A tab as the browser knows it.
+    /// A tab as the browser knows it, and the tile the TV draws for its site
+    /// (`SiteMonogram.phoneTile`): its letter (nil for the globe), its colour as `#RRGGBB` (nil on
+    /// the start page) and whether the letter is black.
     public struct TabInput: Sendable {
         public var id: UUID
         public var title: String
         public var url: URL?
         public var isPrivate: Bool
+        public var letter: String?
+        public var color: String?
+        public var darkInk: Bool
 
-        public init(id: UUID, title: String, url: URL?, isPrivate: Bool) {
+        public init(
+            id: UUID, title: String, url: URL?, isPrivate: Bool, letter: String?, color: String?, darkInk: Bool
+        ) {
             self.id = id
             self.title = title
             self.url = url
             self.isPrivate = isPrivate
+            self.letter = letter
+            self.color = color
+            self.darkInk = darkInk
         }
     }
 
-    /// The state for `tabs`, the one shown being `selected`. `promptTitle` is the open prompt's
-    /// label, if a prompt is open; `media` what plays; `site` the Page tab's; `screen` the
+    /// The state for `tabs`, the one shown being `selected`. `prompt` is the open prompt, if any
+    /// (its label goes only with a normal tab on screen); `media` what plays; `site` the Page tab's; `screen` the
     /// controls listed (already filtered by `RemoteScreen.listing`). `profile` is the active
     /// profile, `profiles` the ones to switch to, `pin` the PIN pad on screen. While `locked` (the
     /// active profile waits for its PIN) nothing of its pages, tabs or favourites goes out.
     public static func make(
-        tabs: [TabInput], selected: UUID?, favorites: [(id: UUID, title: String, url: URL)],
-        prompt: (title: String, secure: Bool)?, media: Media?, site: Site? = nil, screen: RemoteScreen? = nil,
+        tabs: [TabInput], selected: UUID?, favorites: [Favorite],
+        prompt: Prompt?, media: Media?, site: Site? = nil, screen: RemoteScreen? = nil,
         profile: Profile? = nil, profiles: [Profile] = [], pin: PinPad? = nil, locked: Bool = false
     ) -> RemoteState {
         if locked {
@@ -287,10 +320,12 @@ public struct RemoteState: Codable, Sendable, Equatable {
         return RemoteState(
             page: page,
             tabs: tabs.filter { !$0.isPrivate }.map {
-                Tab(id: $0.id.uuidString, title: $0.title, url: $0.url?.absoluteString ?? "", active: $0.id == selected)
+                Tab(
+                    id: $0.id.uuidString, title: $0.title, url: $0.url?.absoluteString ?? "", active: $0.id == selected,
+                    letter: $0.letter, color: $0.color, darkInk: $0.darkInk)
             },
-            favorites: favorites.map { Favorite(id: $0.id.uuidString, title: $0.title, url: $0.url.absoluteString) },
-            prompt: prompt.map { Prompt(title: shownIsPrivate ? nil : $0.title, secure: $0.secure) },
+            favorites: favorites,
+            prompt: prompt.map { Prompt(title: shownIsPrivate ? nil : $0.title, secure: $0.secure, search: $0.search) },
             media: media, site: site, screen: screen, profile: profile, profiles: profiles, pin: pin)
     }
 

@@ -48,12 +48,12 @@ The common commands are mise tasks (`mise tasks` lists them):
 | `mise run atv:deps-check` | after a change to `atv.py.lock`: loads the pyatv stack, round-trips every MRP message pyatv builds and runs pair-setup's SRP between pyatv's client and its fake device; no TV, no network |
 | `mise run menu-flash -- <sim-udid>` | records the toolbar while focus moves and fails on buttons that flash white ([Menu buttons flashing white](#menu-buttons-flashing-white)) |
 | `mise run owner-hold -- start\|stop\|claim …` | the owner's hold on the TV, and taking it over once they left ([Sharing the TV with the owner](#sharing-the-tv-with-the-owner)) |
-| `mise run test:scripts` | the scripts' own tests: the owner-hold rule, `atv.py`'s sleep and wake steps, the String Catalog merge driver, the translations tool, the docs lint and the converter update against hostile tags (unittest, pinned Python), and the reference rule reader, the remote's language match, the panel's count forms, the Bun pin guard and the PDF reader's sums and Find on Page (`bun test`) |
+| `mise run test:scripts` | the scripts' own tests: the owner-hold rule, `atv.py`'s sleep, wake and key-hold steps, the String Catalog merge driver, the translations tool, the docs lint and the converter update against hostile tags (unittest, pinned Python), and the reference rule reader, the remote's language match, the panel's count forms, the Bun pin guard and the PDF reader's sums and Find on Page (`bun test`) |
 | `mise run bugs [-- --open]`, `mise run roadmap [-- done\|candidates]` | the bugs in `docs/bugs/`, newest first, and the finished roadmap items and candidates ([`BUGS.md`](BUGS.md), [`ROADMAP.md`](ROADMAP.md)) |
 | `mise run inspect -- …` | the Web Inspector client |
 | `mise run rule-compare`, `mise run test:scripts` | the conversion against uBO's and AdGuard's reading, and the reference reader's tests ([Comparing the conversion](#comparing-the-conversion-with-ubos-and-adguards-reading)) |
 | `mise run smoke -- --sim <udid>` | the site smoke corpus in your own simulator ([Site smoke corpus](#site-smoke-corpus)) |
-| `mise run gate -- <branch> [--install] [--e2e]` | merges a branch into main only after lint, a Release device build and every package test pass, with `--e2e` also the phone remote's quick tier in a simulator ([Merging a branch](#merging-a-branch)) |
+| `mise run gate -- <branch> [--install] [--e2e] [--ui-smoke]` | merges a branch into main only after lint, a Release device build and every package test pass, with `--e2e` also the phone remote's quick tier in a simulator, with `--ui-smoke` the UI test cases in `scripts/gate/ui-smoke.txt` ([Merging a branch](#merging-a-branch)) |
 
 Tasks run from the repository root, so relative paths in their arguments
 start there.
@@ -97,7 +97,7 @@ or Node types built in: `scripts/package.json` lists `@types/bun`,
 `bun-types`, `@types/node` and `undici-types` at exact versions, and
 `scripts/bun.lock` holds them. They are `.d.ts` files only, with no install
 scripts. The one other package is Google's `@google/design.md` linter
-(0.4.0, for `mise run lint:design`); its bundled `dist/index.js` imports
+(0.5.0, for `mise run lint:design`); its bundled `dist/index.js` imports
 only Node's built-in modules, so the nine packages installed with it are
 never loaded. `mise run deps:scripts` (a step of `mise run lint`) installs
 them all with `--frozen-lockfile` into `scripts/node_modules` (ignored by
@@ -287,7 +287,10 @@ mise run sim -- release "$udid"
   server for the run on a free port from 8300 (HTTPS on the next one) and
   passes it as `TEST_RUNNER_WB_SERVER`. It used to reuse whatever answered
   on 8200, often another worktree's server, which lacked the branch's new
-  pages. A `TEST_RUNNER_WB_SERVER` you set yourself is kept. `--release` builds and tests Release,
+  pages. The port counts only once its own server listens on it: two runs
+  started together once picked the same port, and one ran its tests
+  against the other's server until that run ended (2026-12-17). A
+  `TEST_RUNNER_WB_SERVER` you set yourself is kept. `--release` builds and tests Release,
   as the milestone check does.
 - **Before handing back:** `mise run lint`, the change's own tests and a
   Debug simulator build pass, and the hand-back names the tests that ran.
@@ -304,13 +307,48 @@ command this page gave before, `xcodebuild test` for the same test, took
 116 s with new DerivedData and 32 s the second time, with no test server
 running, so the test failed after 5 s.
 
+### Timing in tests
+
+The package tests run in parallel, and a CI runner can be starved for longer
+than any bound a test sets: on 2026-12-17 a task that does nothing took 33.8 s
+to be waited for, and a `< .seconds(30)` check failed although the code was
+right. So a package test judges by what happened, never by how much wall time
+passed: a signal the code gives (a gate the test holds, a count the stub server
+keeps), the CPU time the work took (`threadCPUTime` in BrowserCoreTests), or,
+for something that should happen, a wait with a budget only a hang reaches
+(`poll(until:)` in RemoteServerTests, a minute) that returns as soon as it
+does. A check that nothing arrives waits out a short window instead
+(`RawClient.arrived(within:)`); a starved run only makes it longer.
+A suite's `.timeLimit` catches a hang only when the test can stop: Swift
+Testing records the limit and cancels the test, then waits for its tasks,
+and a task suspended in a continuation that nothing resumes never ends
+(measured 2026-12-17, a run that hung 7 minutes past its 1-minute limit).
+A stand-in for a callback that never comes resumes on cancellation
+(`withTaskCancellationHandler`), as `ProfileLeaveTests` does. A stand-in
+in a task of its own, as in `DeadlineTests`, gets no cancellation from the
+test, so the test passes its own on (`task.cancel()` in its `onCancel`). A
+callback the code answers before it returns is read at once, with no
+continuation (`FetchRedirectGuardTests`). `mise run lint:test-continuations`
+(in `mise run lint`) fails on a continuation in a package test outside a
+cancellation handler's operation; a deliberate one carries
+`// continuation-ok: <why>` on its line or the line above. It also fails
+on a duration as long as the file's own time limit or longer, because
+`Deadline.wait` ignores cancellation: a test that gives it a day waits a
+day once Deadline breaks (`// time-limit-ok: <why>` for a deliberate one).
+`mise run lint:wall-time` (in `mise run lint`) fails on an `#expect` or
+`#require` that compares elapsed wall time with a bound; a deliberate one
+carries `// wall-time-ok: <why>` on its line or the line above.
+
 ### Merging a branch
 
 `scripts/merge-gate.sh` (`mise run gate -- <branch>`) is how a branch
 reaches main. In a scratch worktree (`$WB_WORK_ROOT/merge-worktree`) it
 makes a real merge commit of the branch onto `origin/main`, copies in what
 git ignores but a build needs (`Config/Local.xcconfig`, `mise.local.toml`,
-the bundled block lists), and runs `mise run lint`, then a Release build for
+the bundled block lists), and runs `mise run lint` and `mise run test:scripts`
+(CI's "Scripts' tests" step, which the gate skipped until 2026-12-18, when
+a test counting the app's marked alert lists failed main's CI for four
+merges in a row while every gate passed), then a Release build for
 the Apple TV and every package test at the same time, each under its own
 lock (`xcode-build`, `native-tests`). When one of the two fails, the gate
 stops the other (devlock ends what it started) and says which failed. When
@@ -338,6 +376,52 @@ FAILED`). A failure now stops the gate with `UI TESTS DO NOT COMPILE` and
 the first errors. With `--e2e` the Release simulator build is a
 `build-for-testing` instead, which compiles the UI tests as well, and the
 Debug job is skipped.
+
+Without `--ui-smoke` (below) the UI tests do not run there, so what the
+browser's scripts replace in the page's world is also checked by a package
+test the gate always runs:
+`PageWorldScriptsTests` runs the page-world scripts as the app injects them
+(`PageWorldScripts`) against stand-ins of WebKit's prototypes and fails on
+any built-in they replace that is not on its allowed list, each entry with
+its reason. On 2026-12-16 the subtitle hook's four readers reached main
+past the gate, and only `PageIsolationTests` noticed
+([`2026-12-17-fetched-subtitle-hooks-on-every-page.md`](bugs/2026-12-17-fetched-subtitle-hooks-on-every-page.md)).
+
+**`--ui-smoke` runs a few UI tests.** Add it for a branch that touches the
+page-world scripts (`PageWorldScripts`, userscripts), a page's windows
+(`window.open`, pop-ups) or the video shim. After the builds, and before
+the e2e checks when `--e2e` is given too, the gate claims a simulator from
+[the pool](#the-simulator-pool) and runs the cases in
+`scripts/gate/ui-smoke.txt`, one per line with its reason. They run on
+the gate's own UI test build, the Debug one or with `--e2e` the Release
+simulator build, so nothing is built twice: the merged tree's
+`scripts/ui/only.sh --derived-data <dir>` runs them with
+`test-without-building`, each class on a fresh install with the merged
+tree's test server. A case counts only on its own `passed` line, so a
+renamed case that runs nothing stops the gate (`these cases did not
+run`), and `scripts/gate/ui-smoke-step.test.mts` checks that every listed
+case exists. The step is `scripts/gate/ui-smoke-step.sh`, this checkout's
+copy; the list comes from the merged tree, so a branch that renames a case
+renames it there too. The pool needs devlock, so without it the gate
+stops before it merges. A docs-only merge skips the smoke. Log:
+`merge-logs/ui-smoke.log`.
+
+A failure is judged as the e2e step's is, by the load during the run
+(below). With the load under the limit throughout it stops the gate
+before the push. While the load reached the limit, the step keeps the log,
+releases the simulator, waits for a quiet Mac (at most 15 minutes), and
+runs the failed cases once more. A pass then lets the merge through, and
+the gate prints `UI smoke passed on the second run` with the cases that
+failed the first time, so a flaky pass stays visible. A second failure
+stops the gate.
+
+Measured on 2026-12-17, three cases, no quiet Mac that day: in a gate run
+(throwaway clone, local origin) the step took 229 s at a load of 350 to
+511. Of that, the claim took about 90 s to slim and boot a shut-down pool
+simulator, xcodebuild's run 136 s, the tests 39 s. Run alone again on the
+same build with the simulator still booted, it took 103 s at a load
+falling from 155 to 48 (tests 26 s). Expect about 2 minutes when a pool
+simulator is booted, and a minute or two more when one has to boot.
 
 Measured on 2026-11-15 (load average 45 to 140, other agents building), in
 a throwaway clone with a local origin and its own `WB_WORK_ROOT` sharing
@@ -567,7 +651,7 @@ scripts/blocklists/build.sh
 1. It builds `blocklist-builder` (`scripts/blocklists`), which uses the same
    BrowserCore and BrowserBlocking code as the app to read, group and convert
    the lists. The converter is AdGuard's SafariConverterLib, linked at the
-   revision `Packages/BrowserCore/Package.swift` pins (v4.3.2, `175c4b8`), with
+   revision `Packages/BrowserCore/Package.swift` pins (v4.3.4, `44a3ba4`), with
    its dependencies at the revisions in the committed `Package.resolved`
    (`--force-resolved-versions` refuses anything else).
 2. The builder fetches the default lists with their `!#include` files,
@@ -817,14 +901,18 @@ presses until it reboots, while the agent channel still works
 (`docs/bugs/2026-11-15-sim-stops-taking-key-presses.md`). A new claim of one
 (not a renewal, which would put Settings in front of the holder's app)
 launches tvOS's Settings app, which needs none of ours, presses Down (then
-Up) with `axe key` and compares `axe describe-ui` before and after (an idle
-tree does not change; a moved focus does), then closes Settings. Output:
-`<name> takes key presses`. When neither press changed the screen the claim
-says `<name> does not take key presses: rebooting it`, shuts the simulator
-down, slims it again, boots it and checks once more; if it is still deaf it
-says so and hands it out anyway, with the advice to `release --erase`. It
-adds about 5 to 10 s to a claim. Without `axe`, or when the tree cannot be
-read, it checks nothing and says so. The iPhone simulator is not checked.
+Up) with `axe key` and compares `xcrun simctl io <udid> screenshot` before
+and after (Settings at rest gives the same picture every time; a moved focus
+does not), then closes Settings. Output: `<name> takes key presses`. When
+neither press changed the screen the claim says `<name> does not take key
+presses: rebooting it`, shuts the simulator down, slims it again, boots it
+and checks once more; if it is still deaf it says so and hands it out
+anyway, with the advice to `release --erase`. It adds about 5 to 10 s to a
+claim. Without `axe`, or when no screenshot can be taken, it checks nothing
+and says only that (`<name>'s screen could not be read: key presses are not
+checked`). The iPhone simulator is not checked. The check read the screen
+with `axe describe-ui` until axe 2.2 refused Apple TV simulators
+([bug](bugs/2026-12-16-axe-refuses-tvos-screenshots.md)).
 
 To open a page from the Mac, use the app's URL scheme (the URL is
 percent-encoded):
@@ -892,16 +980,19 @@ launch times as usual).
 
 ## Driving the simulator with axe
 
-`axe` sends remote presses as keyboard keycodes, takes screenshots and
-dumps the accessibility tree, without a window in front. The simulator maps
-keys to the Siri Remote: 40 (Return) is select, 41 (Escape) is Menu, 44
-(Space) is Play/Pause, and 79 to 82 are right, left, down and up.
+`axe` sends remote presses as keyboard keycodes without a window in front.
+The simulator maps keys to the Siri Remote: 40 (Return) is select, 41
+(Escape) is Menu, 44 (Space) is Play/Pause, and 79 to 82 are right, left,
+down and up. Since 2.2, axe refuses `screenshot` and `describe-ui` on an
+Apple TV simulator ("This simulator has no built-in touch display"); take
+the screenshot with `simctl` and read the screen through agent access
+([Reading the screen as text](#reading-the-screen-as-text)).
 
 ```bash
 axe key 41 --duration 0.15 --udid <sim-udid>   # Menu
 axe key 40 --udid <sim-udid>                   # select
-axe screenshot --udid <sim-udid> --output shot.png
-axe describe-ui --udid <sim-udid>
+xcrun simctl io <sim-udid> screenshot shot.png  # 3840 × 2160; sips -Z 960 shot.png to read it cheaply
+mise run wb -- ui                              # the screen as text, after a launch with agent access
 ```
 
 Traps found while testing this app:
@@ -911,6 +1002,13 @@ Traps found while testing this app:
 - Fast bursts of presses can wedge the simulator's input: the window gets
   the events but nothing responds. Reboot the simulator before calling it an
   app bug.
+- On a loaded Mac an arrow can arrive as a hold. The app moves the
+  highlight again once an arrow is held 0.45 s, so one Right went past
+  YouTube's search box to the microphone (load average 30 to 385,
+  [`bugs/2026-12-17-youtube-right-skips-search-box.md`](bugs/2026-12-17-youtube-right-skips-search-box.md)).
+  `axe key 79 --duration 0.7` does the same on purpose. Read where the
+  highlight is after each press (`mise run wb -- ui --all`, the
+  `browser.linkRing` line) before calling a skip a bug.
 - Typing through `axe` drops characters now and then. Check what landed.
 - To change the app's settings from outside, edit the plist in the app's
   data container (`xcrun simctl get_app_container <udid> "$(scripts/bundle-id.sh)" data`)
@@ -1296,6 +1394,7 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBPhoneRemoteAutoShare once,day,reject,remove` | with that secret: answers each "Open a link from…?" five seconds after it opens, in order |
 | `-WBUpdateFeedURL <address>` | replaces the build's update feed (`UPDATE_FEED_URL`) for that launch; an empty one turns the check off ([The GitHub mock](#the-github-mock)) |
 | `-WBTestFreshUpdates YES` | the update check starts the launch from an empty state: nothing asked, shown or skipped (`UpdateCheckTests`) |
+| `-WBTestNoRemoteGuide YES` | the first launch's guide to the remote does not show and is not marked shown; part of every test launch's arguments (`TestLaunch.arguments`, `testLaunchArgs`), so no suite meets it. `NO` after them shows it on a fresh install (`FirstLaunchGuideUITests`) |
 | `-WBOpenOnTVShortcutURL <https address>` | replaces the build's Open on TV Shortcut link (`OPEN_ON_TV_SHORTCUT_URL`) for that launch |
 | `-WBTestTimeScale <factor>` | with that secret, a factor in (0, 1]: the remote's and the profiles' waits at that fraction of their length (the code's rotation and graces, a shared link's question and queue, the typed code's approval, the PIN pad's waits, Lock After, the auto-answers; `TestTimeScale` in BrowserCore) |
 | `-WBPhoneRemoteCode <secret>` | with that secret: the first code's secret for this launch (random otherwise); it enrols one phone, listed until the launch ends, and is then replaced like any code |
@@ -1305,6 +1404,7 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBTestPrivate YES` | outside pages open in private tabs; userscripts and `-WBPageProbe` run in private tabs |
 | `-WBTestTabs <n>` | at launch, new tabs (start pages) until the side the launch opened on has n, the last one current; private ones with `-WBTestPrivate` (`AllTabsTests`) |
 | `-WBTestTabPages icons`, `pictures` | with `-WBTestTabs`: the added tabs hold a page each (`site<n>.example`, not loaded until chosen), as restored tabs do, the current one still the start page; `icons` shows the site's colour and icon on their cards, `pictures` gives each a 640 × 360 page picture, as a tab shown since launch has (measuring All Tabs, [`engine.md`](engine.md#all-tabs)) |
+| `-WBThirdPartyProbe YES` | at the first web view, compiles Third-Party Requests' list both ways (one small list per choice; one list for every site with `if-domain`) at a few sizes, logs each compile time and deletes the probe's store (C26, [`engine.md`](engine.md#third-party-requests)) |
 | `-WBTestDownAsSwipe YES` | the Down press over the raised toolbar goes to the focus engine, as a touch-surface swipe down does, so a UI test reaches the strip under the toolbar (`ToolbarDownCatcher`; `testSwipeDownLeavesTheToolbar`) |
 | `-WBPageProbe <expression>`, `-WBPageProbeDelay <seconds>` | evaluates the expression in each loaded page and logs the result |
 | `-WBLogPresses YES` | logs every remote press the window sees (button, began, ended or cancelled, and how long it was down), the Siri Remote's Play/Pause and Select as GameController reports them, and what the browser did with Play/Pause (tap, hold, menu opened), as `input` lines; buttons and times only ([`bugs/2026-11-08-held-play-pause-missed.md`](bugs/2026-11-08-held-play-pause-missed.md)) |
@@ -1331,6 +1431,7 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBBlocklistExpiry <seconds>` | overrides how old block lists may get before a refresh |
 | `-WBAppearance light`, `dark`, `system` | the windows draw Light or Dark for this launch, whatever the system's appearance, which the app follows otherwise (design stage 7 part B), so tests and design checks see one appearance (`system`: the system's, read at launch); the accessibility settings to try with it: [the stage 7 audit](audits/2026-11-14-stage7-light-accessibility.md#how-to-set-these-in-the-tvos-simulator-simctl-ui-is-unsupported-on-tvos) |
 | `-WBScrollEdgeEffect YES` | the scroll edge effect under the toolbar and the reading pill, a probe left off by default ([`engine.md`](engine.md#the-scroll-edge-effect-under-the-toolbar)) |
+| `-WBPointerIdleSeconds <n>` | Hide Pointer When Idle fades the pointer after `n` seconds, instead of five (`PointerIdle`, `PointerFadeTests`) |
 | `-WBIdleTabSeconds <n>` | a tab unseen `n` seconds gives up its web view, instead of five minutes; the check runs every quarter of `n` (at least every second, at most every 30 s) ([`engine.md`](engine.md#idle-tabs), `IdleTabsTests`) |
 | `-WBWebGPU YES` | WebKit's WebGPU feature on in every web view of the launch, a probe left off by default; logs `WebGPU probe: …` once ([`engine.md`](engine.md#webgpu-a-probe), test page 45) |
 | `-WBTestNoColorFilter YES` | Dark Pages acts as on a WebKit without the colour filter and inverts pages instead, so the fallback can be tested where the filter is (`DarkPagesTests`; [`engine.md`](engine.md#dark-pages)) |
@@ -1341,6 +1442,7 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBTestSidebar narrow`, `wide` | the sidebar opens at that width (`wide` is the default), to compare the two on the TV ([`engine.md`](engine.md#the-sidebar)) |
 | `-WBTestMove favorites`, `bookmarks`, `sidebar` | Move starts on the start page's first favourite, on the first tile of Bookmarks' own section, or on the current tab's row in the sidebar, as its held menu would: XCUIRemote cannot open a held menu (`RearrangeTests`) |
 | `-WBTestHistory YES` | at launch, a visit to `https://visit<i>.example/` now and 1, 3, 6, 30 and 200 days ago, so History has a row in each group (`FocusTransitions.testHistoryRowsSayTheDay`) |
+| `-WBTestWebApp <address>`, `-WBTestLaunchWebApp YES` | at launch, a favourite of the address marked Open as App, first, where missing (C32); with the second flag On Launch is set to it, so the next launch opens it (`WebAppTests`): XCUIRemote cannot open the tile's held menu |
 | `-WBTestBookmarks <n>` | at launch, bookmarks that are not favourites (`https://bookmark<i>.example/`, 1 to n) where missing, so Bookmarks' own section has tiles to move (`RearrangeTests`) |
 | `-WBAppNowPlaying YES` | the trial of the app's own Now Playing: while the shown tab, or one playing behind it, has a page element that played sound, the app publishes Now Playing itself (title and site, "Private Tab" only in a private tab) and sends play and pause to the element ([`bugs/2026-11-08-control-center-no-audio.md`](bugs/2026-11-08-control-center-no-audio.md)) |
 | `-WBNowPlayingSession YES` | with `-WBAppNowPlaying`: publishes through an `MPNowPlayingSession` around a silent player instead (the same bug's third variant) |
@@ -1455,9 +1557,10 @@ per frame and 400 per page:
 - `frame`: whether it is the top frame, the referrer's origin, whether
   `MediaSource`, `ManagedMediaSource` and `WebKitMediaSource` exist, and
   what `canPlayType` says about HLS;
-- `dom`: videos, audios and frames, and the player libraries its markup
-  shows (JW Player, video.js, Plyr …), at DOMContentLoaded, load, and 3 s
-  and 10 s later;
+- `dom`: videos, audios and frames, the player libraries its markup shows
+  (JW Player, video.js, Plyr …), and whether the frame got Answer Cookie
+  Banners' script (`consent=yes` or `no`), at DOMContentLoaded, load, and
+  3 s and 10 s later;
 - `iframe`: a frame added or pointed elsewhere, with the origin it loads;
 - `video` / `audio`: each media event (loadstart, play, pause, volumechange,
   error …) with the source's origin and extension, `readyState`,
@@ -2258,12 +2361,29 @@ hand.
 `right`, `select`, `menu`, `home`, `play_pause`; add `:hold` to hold for a
 second). pyatv's public API has no hold for Play/Pause, so
 `key:play_pause:hold` calls the Companion remote's own press; it plays the
-page's video in the browser like a held button on the Siri Remote. Unlike `XCUIRemote`, it does not put the TV in Automation Mode,
+page's video in the browser like a held button on the Siri Remote.
+`:hold:<seconds>` holds for that long, from 0.1 to 10 s: `key:select:hold:3`
+is device checklist item 89's 3-second hold. pyatv has no timed hold, so
+`atv_keys.py` sends the button down and, after the wait, up itself, the
+same Companion commands pyatv's own hold sends; `mise run atv:deps-check`
+fails if a pyatv upgrade renames them. A hold out of range, or anything
+after `:hold` but a number, is refused before the button goes down.
+Unlike `XCUIRemote`, it does not put the TV in Automation Mode,
 so focus behaves as it does for a person. `text:<value>` sets the text of the
 field the system keyboard is showing, so the browser's text prompt can be
 filled: `key:select` on the prompt's field opens the keyboard, then
 `text:abc`, then `key:down` three times and `key:select` reach the keyboard's
 done.
+
+`key:home` is the remote's TV button (Companion has no separate Home
+command), so it does what Settings > Remotes and Devices > TV Button says:
+set to the Apple TV app, it opens that app, and pressing it again there
+leaves it in place (seen on 2026-12-17). A double press opens the app
+switcher; whether two `key:home` steps, 0.2 s apart plus the network's
+time, count as one has not been tried. To reach the Home Screen,
+hold Back instead: `key:menu:hold` (Apple's remote guide). Tried from the
+browser on 2026-12-17, it showed the same full-screen Apple TV logo as
+`key:home`, not the Home Screen; `sleep` works from there.
 
 `tap` touches the surface and lifts without a click, the way a thumb taps
 it: Settings > Siri Remote > Tap to Click checks it (`TapToClick` in

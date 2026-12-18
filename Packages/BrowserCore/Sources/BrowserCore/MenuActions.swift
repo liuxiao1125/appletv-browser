@@ -35,6 +35,8 @@ public enum BrowserAction: Equatable, Hashable, Sendable {
     case siteRequestDesktop
     /// The page menu's Pointer Mode: one of the three for the site (`SiteSwitches.chosen`).
     case sitePointerMode(PointerMode)
+    /// The page menu's Magnifier: the lens beside the pointer, on or off (`Magnifier`).
+    case magnifier
     /// The page menu's Dark: Default (nil), Off, On or Automatic for the site.
     case siteDarkPages(DarkPages?)
     /// The current tab's history as a tree (`NavigationTree`).
@@ -53,6 +55,8 @@ public enum BrowserAction: Equatable, Hashable, Sendable {
     case readAloud
     /// The page menu's Theme, in Dark's place while Reader shows: one of Reader's looks.
     case readerTheme(ReaderTheme)
+    /// Reader's typeface, listed under the looks in Theme's choices (C49).
+    case readerFont(ReaderFont)
 
     /// A stable name for UI tests and the phone's screen list (the page menu's `page.<name>`).
     public var identifier: String {
@@ -61,6 +65,7 @@ public enum BrowserAction: Equatable, Hashable, Sendable {
         case .siteDarkPages(let choice): "siteDarkPages.\(choice?.rawValue ?? "default")"
         case .offer(let offer): offer.identifier
         case .readerTheme(let theme): "readerTheme.\(theme.rawValue)"
+        case .readerFont(let font): "readerFont.\(font.rawValue)"
         default: String(describing: self)
         }
     }
@@ -93,9 +98,10 @@ extension BrowserAction {
         case .back, .forward, .reload, .stop, .home, .search, .newTab, .closeTab, .reopenTab, .tabs, .find,
             .scrollToTop, .scrollToBottom, .showQRCode, .clearOverlays, .toggleBookmark, .bookmarks, .history,
             .savedForLater, .settings, .playVideo, .sendEnter, .newPrivateTab, .siteSettings, .tabHistory, .phoneRemote,
-            .sendToPhone, .profiles, .pageMenu, .hideItems, .showHiddenItems, .sitePointerMode, .siteDarkPages, .offer,
-            .readAloud,
-            .readerTheme:
+            .sendToPhone, .profiles, .pageMenu, .hideItems, .showHiddenItems, .sitePointerMode, .magnifier,
+            .siteDarkPages,
+            .offer, .readAloud,
+            .readerTheme, .readerFont:
             .closes
         }
     }

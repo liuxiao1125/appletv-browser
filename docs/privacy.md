@@ -22,7 +22,10 @@ block lists ([`engine.md`](engine.md#the-apps-own-requests)). A video
 file the native player's loader streams to AVPlayer is the one body with no
 cap, since it is the film; 30 s of silence ends it. A PDF link's
 file is not among them: WebKit fetches it in the tab's own session
-([`engine.md`](engine.md#pdfs)).
+([`engine.md`](engine.md#pdfs)). None of them follows a redirect from https
+to plain http, and a request with a rule on its addresses (block lists,
+a userscript's files, an extension's `fetch`) holds every redirect to that
+rule ([`engine.md`](engine.md#the-apps-own-requests)).
 
 | Request | When | Goes to | Private tab |
 | --- | --- | --- | --- |
@@ -30,8 +33,8 @@ file is not among them: WebKit fetches it in the tab's own session
 | Site icons | A tile, tab card, history row or Top Shelf tile needs an icon the cache lacks, or a normal tab finishes loading a site with no cached icon | The site itself: the icon the page declares (Apple touch icon first; it can sit on the site's CDN), then `/apple-touch-icon.png`, then `/favicon.ico` on the page's origin. Never over http for an https page | never fetched; icons already in the cache still show |
 | A favourite's web app manifest and large icon | A normal tab finishes loading a page on the origin of a bookmark (once per site and launch), or the page is made a favourite | The page's own origin for the manifest its `<link rel="manifest">` names (a manifest elsewhere is not fetched), then the best icon in it or the page's Apple touch icon, which can sit on the site's CDN; never over http for an https page. At most 64 KB for the manifest, 512 KB for the icon. WebKit also fetches the manifest itself, with the page's cookies, whatever the app does | never |
 | Block list catalogs | At launch or when the app returns to the front, at most every 7 days | `raw.githubusercontent.com` (uBlock Origin's `assets.json`) and `filters.adtidy.org` (AdGuard's Safari `filters.json`) | not per tab |
-| Block lists | At launch, on return to the front and when you turn a list on or off: each list that is on and past its `! Expires:` interval, and its `!#include` files whenever its group is converted | Each list's own server: `ublockorigin.github.io`, `easylist.to`, `pgl.yoyo.org` and `filters.adtidy.org` for the defaults, plus the server of any list you turn on in Settings > General > Ad Blocking | not per tab |
-| A userscript and its `@require` and `@resource` files | You open a `.user.js` address (typed, clicked, or sent from the phone remote), choose a script in Settings > General > Userscripts > More Scripts, or install from an address there; and Check for Updates | The script's own server, and each `@require` and `@resource` file's (https only, or http on the script's own host for a local test server). AdGuard Extra comes from `userscripts.adtidy.org` | same; the sheet is the same |
+| Block lists | At launch, on return to the front and when you turn a list on or off: each list that is on and past its `! Expires:` interval, and its `!#include` files whenever its group is converted. The malware and phishing lists of Block Malware & Phishing Sites (on by default) ask for every 12 hours, uBlock's badware list every 5 days, and one of them with no `Expires` line is fetched daily | Each list's own server: `ublockorigin.github.io`, `easylist.to`, `pgl.yoyo.org`, `filters.adtidy.org` and `malware-filter.gitlab.io` for the defaults, plus the server of any list you turn on in Settings > General > Ad Blocking. Each list is downloaded whole: no address you open is sent, as it would be to a lookup service such as Safe Browsing | not per tab |
+| A userscript and its `@require` and `@resource` files | You open a `.user.js` address (typed, clicked, or sent from the phone remote), choose a script in Settings > General > Userscripts > More Scripts, or install from an address there; and Check for Updates | The script's own server, and each `@require` and `@resource` file's (https only, or http on the script's own host for a local test server; their redirects too). AdGuard Extra comes from `userscripts.adtidy.org` | same; the sheet is the same |
 | Update check | At launch and each return to the front, at most once every 5 minutes, while Settings > About > Check for Updates is on (on by default); and Check Now. Never before a time a 403 or 429 named | The address in `UPDATE_FEED_URL`: `api.github.com`, this repository's latest release, once the repository is public (empty until then, and the check is off); Debug builds ask the test server on the Mac. One `GET` with the app's user agent, `Accept`, `X-GitHub-Api-Version` and the last answer's ETag; no cookies, no token. Nothing is downloaded or installed | not per tab |
 | Userscript update check | Once a day, 20 s after a launch, when the last check is a day old | Each installed script's `@updateURL` (else `@downloadURL`, else the address it came from); no cookies. Nothing is installed | not per tab |
 | `GM_xmlhttpRequest` | A userscript you installed calls it | The hosts in the script's `@connect` and the sites its own patterns name, and any other host you allowed for that script when it asked; redirects only to the same; the tab's user agent. From a normal tab, the tab's cookies for that address unless the script asks for `anonymous` | same, but never with cookies; hosts allowed there are remembered for the run only |
@@ -50,6 +53,16 @@ asked, the ETag, the latest release, the notice shown and the version
 skipped) is a few hundred bytes in the device's suite (`updates.state`).
 GitHub's handling of what it logs is in its
 [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+
+Block Malware & Phishing Sites (Settings > General > Ad Blocking, on by
+default) works only from downloaded lists. Its URLhaus and phishing lists
+come from GitLab Pages (`malware-filter.gitlab.io`) about every 12 hours
+while the app is used, 2 MB at most, with the last copy's validators, so
+GitLab sees the TV's IP address and roughly when the app runs, as GitHub
+does for uBlock's lists. The request names no page, tab or profile.
+Nothing asks a service about the addresses you open; that is why the app
+has no Safe Browsing lookup
+([comparison](research/2026-12-17-malware-phishing-lists.md#privacy)).
 
 ### Send Feedback
 
@@ -86,7 +99,8 @@ the form on GitHub and sends it with their own account, or does not.
 - The diagnostics log gets "Send Feedback opened", never an address or a
   choice. The forms say how to attach the log (the phone's Library >
   Diagnostics > Save as File) and to read it first: it names the hosts and
-  paths of pages opened in normal tabs.
+  paths of pages opened in normal tabs, and of the video streams they
+  loaded, cut further (`DiagnosticsLog.stream`).
 
 Each suggestion and icon request opts out of cookies, so a site cannot tie
 it to your signed-in session. The start page's Suggested Sites and a new
@@ -202,8 +216,8 @@ never carries one that waits
 ([`remote.md`](remote.md#my-filters-on-the-phone)).
 Some scriptlets wrap the page's own `fetch` or `XMLHttpRequest` to cut ads
 out of the responses, or set the page's own cookies and storage as the rule
-says; none sends anything elsewhere (`google-ima3-dai`, which would, is left
-out). Raw JavaScript rules from the lists are never run. Private tabs get
+says; none sends anything elsewhere (`google-ima3-dai` and `cxense`, which
+would, are left out, and a test fails on the next one). Raw JavaScript rules from the lists are never run. Private tabs get
 the same scripts: they record nothing. The guard that finds an advanced
 rule which breaks a page judges it by measuring the page, and the page
 controls that measure, so it never turns a rule off by itself: the TV asks,
@@ -508,8 +522,8 @@ Checked on 2026-11-21 with the test server's `/reader-attack`
 | The PDF reader's compiled rule list (it blocks the network for the reader's page; it names no site) | `Caches/PDFViewerRules` | tvOS may empty Caches; the next reader compiles it again |
 | A copy of the persistent cookies of normal tabs, one per profile | the Keychain, this device only, at most 256 KB for the default profile and 128 KB for each other one ([`storage.md`](storage.md#keychain-copy-of-the-cookies)) | Clear Cookies & Website Data and Clear History & Website Data (the active profile's copy); deleting the profile for good (Recently Deleted: after 30 days, or Delete Now); deleting the app (the next install's first launch deletes every profile's copy before anything is restored) |
 | A profile's PIN, as a salted PBKDF2 hash, with the count and time of wrong PINs | the Keychain, this device only ([`storage.md`](storage.md#the-pin-verifier)) | Remove PIN; deleting the profile for good (Recently Deleted: after 30 days, or Delete Now); deleting the app (the next install's first launch) |
-| A log of engine, page and video failures and launches; pages as scheme, host and path, private tabs as "(private tab)" | `Caches/Diagnostics`, at most 256 KB ([`storage.md`](storage.md#diagnostics-log)) | Clear Log in Settings > Advanced; tvOS may empty Caches |
-| Site icons | `Caches/Favicons`, one PNG per site, hashed file names, at most 200 | Clear Cookies & Website Data and Clear History & Website Data |
+| A log of engine, page and video failures and launches; pages and captured streams as scheme, host and path, private tabs as "(private tab)" | `Caches/Diagnostics`, at most 256 KB ([`storage.md`](storage.md#diagnostics-log)) | Clear Log in Settings > Advanced; tvOS may empty Caches |
+| Site icons | `Caches/Favicons`, one PNG per site, hashed file names, at most 200; one folder for every profile | Clear Cookies & Website Data and Clear History & Website Data take them all. Clear History and Clear History On Exit keep only the icons of sites a favourite or bookmark of any profile names: a file name is the SHA-256 of a site, which anyone can compute from a list of sites ([`bugs/2026-12-17-site-icons-outlive-clear-history.md`](bugs/2026-12-17-site-icons-outlive-clear-history.md)) |
 | A PDF link's file, while its reader is up | a normal tab's in `tmp/PDFs/`, under a random name; a private tab's in memory only, its file removed once the download is checked ([`engine.md`](engine.md#pdfs)) | the reader closing, the tab going elsewhere or closing (a switch closes every tab: measured gone within a second, a download on its way included); every launch empties `tmp/PDFs/` |
 | What pages and WebKit's own drawing compiled for the GPU (WebGL programs, with their source) | WebKit's GPU process, in its memory and in `Library/Caches/com.apple.WebKit.GPU`, one for every profile, Guest and private tab | each profile switch, once the old profile's pages have closed and the process has ended (at most 5 s later); each launch; tvOS may empty Caches. Within a profile, normal and private tabs share it while the process lives |
 | Favourites' large icons, and the site's colour and short name from its manifest | the icons in `Caches/FavoriteIcons` (one PNG per distinct icon, named by its hash); the colour, the name and the icon's file name in the bookmark | removing the bookmark (its icon file goes at the next save); tvOS may empty Caches |
@@ -560,8 +574,8 @@ choice is the profile's, in its keep suite, and travels with its backup
 and its iCloud copy ([`storage.md`](storage.md#remove-history-items)).
 
 Settings > Privacy > Clear History On Exit (off by default) clears the
-history, the video positions behind Continue Watching, the subtitle delays
-and Recently Closed
+history, the video positions behind Continue Watching, the subtitle delays,
+Recently Closed and the site icons of sites no favourite or bookmark names
 whenever the app goes to the background or is quit. It keeps cookies and
 website data, the open tabs (On Launch can still bring them back) and the
 per-site lists (zoom, This Site's choices, blocking, banners, tracking
@@ -577,6 +591,29 @@ Once. With it off, http links and redirects are still tried over https
 first and fall back to http by themselves
 ([`engine.md`](engine.md#https-first)). Local hosts (localhost, IP
 addresses, `.local` names) keep http either way.
+
+Visit This Website Anyway, behind Show Details on the screen for a
+certificate WebKit refused, opens a page whose certificate failed, such
+as a router's or a NAS's own
+([`engine.md`](engine.md#visit-this-website-anyway)). Its limits:
+
+- It covers one host and port, and only the certificate the server
+  showed then (its SHA-256). Another host, another port or a changed
+  certificate asks again.
+- It lives in memory. It ends when the app quits, at a profile switch,
+  and with Clear Cookies & Website Data or Clear History & Website Data.
+  Ending it also ends WebKit's network process, so no connection the
+  exception opened stays in use; private tabs lose their sign-ins then
+  too. Nothing about it is stored; the log names the host and port of a
+  normal tab's exception, as it names the pages a normal tab opens.
+- Never in a private tab: a private tab neither offers it nor uses an
+  exception granted in a normal one.
+- Never with HTTPS-Only on, which also stops exceptions granted before.
+- Never for a host on the HSTS preload list or one whose site sent
+  Strict-Transport-Security to the profile, and never when this tvOS
+  lacks either check.
+- While a host and port have an exception, the toolbar, the pointer's
+  pill and the autofill prompt call its pages Not Secure.
 
 Settings > Privacy > Global Privacy Control (on by default, tvOS 27 and
 later; the row is absent on tvOS 26, whose WebKit lacks it): every
@@ -739,7 +776,10 @@ settings are stored as they are without a PIN
   still only 10,000 guesses for someone who can read that item.
 - The count of wrong PINs is in the Keychain item too, so killing the app
   does not reset it. After 5 wrong PINs the pad waits 30 seconds, then
-  twice as long after each further one, up to 15 minutes.
+  twice as long after each further one, up to 15 minutes. The wait runs on
+  the device's own clock, so setting the clock does not end it; a restart
+  of the Apple TV, or a clock set by more than a minute, starts it again in
+  full.
 - A forgotten PIN has no reset: deleting the profile, with its data, is
   the way past it.
 - A pattern (2026-11-15) is kept, counted and forgotten the same way: the
@@ -765,6 +805,37 @@ settings are stored as they are without a PIN
   ([`remote.md`](remote.md#profiles-on-the-phone)). The four digits stay in
   the panel's memory until the fourth, go to the TV once over the
   encrypted session, and are forgotten.
+
+## Allowed websites
+
+Settings > Privacy > Allowed Websites Only fences a profile to a list of
+sites, private tabs included ([`engine.md`](engine.md#allowed-websites)).
+It is a household control, as a PIN is a household lock:
+
+- A refused address never reaches the network. The diagnostics log says
+  that a page was refused, with the address as `DiagnosticsLog.page`
+  writes it: scheme, host and path, never the query, and nothing in a
+  private tab.
+- While the switch is on, turning it off or changing the list asks for
+  the owner profile's PIN, and for the profile's own only while the owner
+  has none. The footer names whose PIN it asks for. Without a PIN on
+  either, anyone at the TV can change it.
+- Guest is outside the fence: it has its own settings, no PIN, and the
+  picker always offers it.
+- The list is a setting of the profile, stored and synced with its other
+  settings.
+
+## Third-party requests
+
+This Site > Third-Party Requests keeps a site's pages from loading
+anything from other sites, except hosts the user allows
+([`engine.md`](engine.md#third-party-requests)). It is off unless a site
+is set. The compiled lists name allowed hosts, never the site that chose
+them (a list is named after a digest of its rules), live in Caches for
+one run, and a private tab's list goes with the last private tab. The
+hosts a page's list blocked are kept in memory with the tab for the
+Hosts row (the last 50 addresses, cleared at each new page), and never
+written.
 
 ## iCloud
 
@@ -1155,10 +1226,15 @@ the browser's own scripts leave among the page's scripts can say more:
   `HTMLVideoElement`, `requestFullscreen`, `webkitRequestFullscreen` and
   `webkitRequestFullScreen` of `Element`, and
   `MediaSession.prototype.setActionHandler`. Their names, lengths and
-  attributes answer as WebKit's do, but `Function.prototype.toString` gives
-  their source, and an error thrown through one names a `user-script:`
-  frame in its stack. They are the same for every user and launch, so they
-  link no visits, but any page that looks can tell it runs in this browser.
+  attributes answer as WebKit's do. Since 2026-12-18 each is a proxy
+  (`PageFunctions.replaceBuiltIn`): `Function.prototype.toString` gives
+  JavaScriptCore's text for any proxy, not the browser's source, and an
+  error thrown through one shows an unnamed native frame where it named a
+  `user-script:` frame. A page that looks can still tell these functions
+  are not WebKit's, and that set marks a browser that catches full-screen
+  calls; it reads no name or code of this one. They are the same for every
+  user and launch, so they link no visits
+  ([bug](bugs/2026-11-21-video-bridge-names-identify-browser.md)).
 - **Nothing of the error status check, since it came on 2026-12-05.** A
   main-frame answer with a status of 400 or more is looked at once or twice
   after its load, to see whether it shows anything
@@ -1310,7 +1386,7 @@ it was last seen at on the home network, when it was paired and last
 seen, and whether it last used the secure transport or the home network.
 No other identifier (no MAC address, no model) is known or kept. Removing a phone
 there disconnects only that phone; Forget All Phones disconnects every
-phone and replaces the code. The diagnostics log records the server
+phone and replaces both codes, the QR code and the one to type. The diagnostics log records the server
 starting and stopping, a phone paired (with the transport) or removed,
 with the number paired, and refused requests (the reason only, no name, address or
 secret), and for a bookmark file only counts (links read, added, already

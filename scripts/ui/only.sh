@@ -1,9 +1,10 @@
 #!/bin/bash
 # Only the named UI test classes or tests, in your simulator (docs/testing.md#iterating-on-a-change):
-#   mise run ui:only -- --sim <udid> [--build] [--release] <Class>[/<test>] ...
+#   mise run ui:only -- --sim <udid> [--build] [--release] [--derived-data <dir>] <Class>[/<test>] ...
 # The first run in a checkout, and every run with --build, builds the app and the UI tests for that
 # one simulator (Debug unless --release) through scripts/xcodebuild.sh under the xcode-build lock,
-# into $WB_WORK_ROOT/DerivedData/<checkout folder>. Other runs only run the tests
+# into $WB_WORK_ROOT/DerivedData/<checkout folder>, or <dir> with --derived-data (the merge gate's
+# --ui-smoke runs on the gate's own UI test build that way). Other runs only run the tests
 # (test-without-building, under the native-tests lock): pass --build after changing the app or
 # the tests. The script starts this checkout's test server on a free port for the run, passes it
 # as TEST_RUNNER_WB_SERVER, and stops it afterwards (unless TEST_RUNNER_WB_SERVER is already set).
@@ -21,7 +22,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=${WB_WORK_ROOT:-$root/build}
 derived="$work/DerivedData/$(basename "$root")"
-usage="usage: mise run ui:only -- --sim <udid> [--build] [--release] [--keep-install] <Class>[/<test>] ..."
+usage="usage: mise run ui:only -- --sim <udid> [--build] [--release] [--keep-install] [--derived-data <dir>] <Class>[/<test>] ..."
 
 sim=""
 build=0
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
     --build) build=1 ;;
     --release) config=Release ;;
     --keep-install) fresh=0 ;;
+    --derived-data) derived=$2; shift ;;
     -*) echo "unknown option: $1" >&2; echo "$usage" >&2; exit 2 ;;
     *)
         only+=("$1")
@@ -58,25 +60,41 @@ fi
 # reuses another worktree's server, which lacks this branch's new pages (2026-11-09). A
 # TEST_RUNNER_WB_SERVER set by the caller is used as it is. The server also reads this simulator's
 # Now Playing (--now-playing-sim), which a test cannot read from inside the simulator.
+# The port is free when picked, but another run can pick it too before either server binds: on
+# 2026-12-17 two runs started together got 8300, the second server could not bind and exited, the
+# check below got its answer from the first run's server, and that run's tests then reset the
+# other run's reports and lost their server when it ended. So the port must be our own server's
+# (lsof) before it counts; if that server exited, the next free pair is tried.
 if [ -z "${TEST_RUNNER_WB_SERVER:-}" ]; then
-    port=$(/usr/bin/python3 -I -c '
-import socket
-for port in range(8300, 8400, 2):
+    from=8300
+    port=""
+    while [ -z "$port" ]; do
+        port=$(/usr/bin/python3 -I -c '
+import socket, sys
+for port in range(int(sys.argv[1]), 8400, 2):
     try:
         with socket.socket() as a, socket.socket() as b:
             a.bind(("0.0.0.0", port)); b.bind(("0.0.0.0", port + 1))
         print(port); break
     except OSError:
-        pass')
-    [ -n "$port" ] || { echo "no free port pair in 8300-8399 for the test server" >&2; exit 1; }
-    /usr/bin/python3 -I "$root/scripts/test-server.py" --port "$port" --now-playing-sim "$sim" \
-        >"$work/ui-only-test-server-$port.log" 2>&1 &
-    server=$!
-    trap 'kill "$server" 2>/dev/null || true' EXIT
-    # The first start renders the test video, which takes a while.
-    for _ in $(seq 120); do
-        if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then break; fi
-        sleep 1
+        pass' "$from")
+        [ -n "$port" ] || { echo "no free port pair in 8300-8399 for the test server" >&2; exit 1; }
+        /usr/bin/python3 -I "$root/scripts/test-server.py" --port "$port" --now-playing-sim "$sim" \
+            >"$work/ui-only-test-server-$port.log" 2>&1 &
+        server=$!
+        trap 'kill "$server" 2>/dev/null || true' EXIT
+        # The first start renders the test video, which takes a while.
+        for _ in $(seq 120); do
+            kill -0 "$server" 2>/dev/null || break
+            if lsof -nP -a -p "$server" -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 \
+                && curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/"; then break; fi
+            sleep 1
+        done
+        if ! kill -0 "$server" 2>/dev/null; then
+            echo "the test server on $port exited (another run took the port?); trying the next pair" >&2
+            from=$((port + 2))
+            port=""
+        fi
     done
     export TEST_RUNNER_WB_SERVER="http://127.0.0.1:$port"
     echo "test server: $TEST_RUNNER_WB_SERVER (this checkout)"

@@ -118,13 +118,18 @@ final class TabManager {
     /// first launch of this build on.
     func restoreSession() {
         let restores = settings.restoreTabs || Self.restoresNextSession
+        // A restore from the phone opens the profile again without leaving it: the app On Launch
+        // names is for a launch.
+        let launchApp = Self.restoresNextSession ? nil : settings.onLaunch.app.flatMap(LibraryStore.shared.app)
         Self.restoresNextSession = false
         if restores, let session = store.session() ?? fallbackSession(), !session.tabs.isEmpty {
             // A session saved before tabs had `opened` takes tab order for it.
             tabs = session.tabs.enumerated().map { index, saved in
-                BrowserTab(
+                let tab = BrowserTab(
                     id: saved.id, opened: saved.opened ?? index, url: saved.url, title: saved.title,
                     history: saved.history, tree: saved.tree)
+                tab.webApp = saved.app
+                return tab
             }
             nextOpened = (tabs.map(\.opened).max() ?? -1) + 1
             for tab in tabs { tab.delegate = tabDelegate }
@@ -139,6 +144,12 @@ final class TabManager {
             _ = newTab(url: settings.homePageURL, select: true, isPrivate: settings.openedWithLegacyPrivateBrowsing)
         } else {
             saveSession()
+        }
+        // On Launch's app (C32), in front of the session's tabs: its own tab when the session kept
+        // one, else the empty tab on screen, else a new one.
+        if let launchApp {
+            Diagnostics.log(.navigation, "On Launch opens a favourite as an app")
+            openApp(launchApp, isPrivate: settings.openedWithLegacyPrivateBrowsing)
         }
         // A profile opened behind its locked picker reads its pictures only once the PIN is typed
         // (`ProfileActions.unlock`): nothing of its pages is in memory before that.
@@ -208,7 +219,7 @@ final class TabManager {
             tabs: tabs.filter { saved.ids.contains($0.id) }.map {
                 SavedSession.Tab(
                     id: $0.id, url: $0.url, title: $0.title, opened: $0.opened, history: $0.historyForSaving(),
-                    tree: $0.treeForSaving())
+                    tree: $0.treeForSaving(), app: $0.webApp)
             },
             selected: saved.selected)
         store.saveSession(session)
@@ -231,6 +242,48 @@ final class TabManager {
 
     // MARK: Tabs
 
+    /// Opens the app of the favourite `app` (C32) on the `isPrivate` side (`WebApp.placement`): its
+    /// own tab when one is open, back on the app's address if that tab left the app's site; else
+    /// the empty tab on screen; else a new tab. The tab shown keeps the bookmark's id, so the
+    /// browser leaves its pages alone and the app comes back to it next time.
+    @discardableResult
+    func openApp(_ app: Bookmark, isPrivate: Bool) -> BrowserTab {
+        let shown = selectedTab
+        let placement = WebApp.placement(
+            app: app.id, isPrivate: isPrivate || ProfileContext.current.isGuest,
+            tabs: tabs.map {
+                WebApp.Tab(
+                    id: $0.id, app: $0.webApp, isPrivate: $0.isPrivate,
+                    isEmpty: $0.isStartPage && $0.webView?.url == nil)
+            },
+            current: shown?.id)
+        let tab: BrowserTab
+        switch placement {
+        case .show(let id):
+            guard let own = tabs.first(where: { $0.id == id }) else { return newAppTab(app, isPrivate: isPrivate) }
+            tab = own
+            if !WebApp.isInScope(own.url, app: app.url) { own.load(app.url) }
+        case .loadHere:
+            guard let shown else { return newAppTab(app, isPrivate: isPrivate) }
+            tab = shown
+            tab.load(app.url)
+        case .newTab:
+            return newAppTab(app, isPrivate: isPrivate)
+        }
+        tab.webApp = app.id
+        if tab !== shown { select(tab) }
+        saveSession()
+        return tab
+    }
+
+    private func newAppTab(_ app: Bookmark, isPrivate: Bool) -> BrowserTab {
+        let tab = newTab(url: app.url, select: false, isPrivate: isPrivate)
+        tab.webApp = app.id
+        select(tab)
+        saveSession()
+        return tab
+    }
+
     /// Opens a tab, after `anchor` or at the end; `isPrivate` makes it a private tab that shares
     /// the in-memory data store. There is no limit on open tabs, and none closes by itself.
     /// `openedBy` is the tab it was opened from, and how (`TabOpeners`).
@@ -252,6 +305,45 @@ final class TabManager {
         if select { self.select(tab) }
         saveSession()
         return tab
+    }
+
+    /// A page's window (`PageWindow.Opening.window`): a tab after `opener`, shown at once, whose
+    /// web view is made from the configuration WebKit passed, so the window has `window.opener`.
+    /// It is private when its opener is: the configuration carries the opener's data store. Nil,
+    /// with no tab opened, when the view could not be made.
+    func newWindow(opener: BrowserTab, url: URL?, configuration: WebKitWebViewConfiguration) -> BrowserWebView? {
+        let tab = BrowserTab(opened: nextOpened, url: url, isPrivate: opener.isPrivate)
+        guard let window = tab.makeWindow(configuration: configuration) else { return nil }
+        nextOpened += 1
+        tab.delegate = tabDelegate
+        openers.opened(tab.id, by: opener.id, as: .window)
+        if let index = tabs.firstIndex(where: { $0 === opener }) {
+            tabs.insert(tab, at: index + 1)
+        } else {
+            tabs.append(tab)
+        }
+        select(tab)
+        saveSession()
+        return window
+    }
+
+    /// The page in `tab`'s window called `window.close()`: the tab closes, and its opener shows
+    /// when the window was on screen (`PageWindow.close`).
+    func closeWindow(_ tab: BrowserTab) {
+        guard tabs.contains(where: { $0 === tab }) else { return }
+        let opener = opener(of: tab)
+        switch PageWindow.close(
+            isWindow: tab.webView?.isWindow ?? false, isShown: tab.id == selectedID, hasOpener: opener != nil)
+        {
+        case .ignore:
+            return
+        case .close:
+            close(tab)
+        case .closeShowingOpener:
+            if let opener { close(tab, returningTo: opener) }
+        case .closeShowingPrevious:
+            closeReturningToPrevious(tab)
+        }
     }
 
     /// Whether a tab that `opener` opens from `tab` is private (`NewTabSide`): New Tab in a private
@@ -503,8 +595,9 @@ final class TabManager {
 
     /// Suspends the tabs past `maxLiveEngines`. A tab still loading cannot let go yet; it stays
     /// tracked and goes on a later call (the next tab switch, or when a page finishes loading). The
-    /// native player's tab stays too, and so do up to `maxKeptPastLimit` tabs with typed text or
-    /// media left playing, the newest first (`IdleTabs.capKeep`); a memory warning still takes theirs.
+    /// native player's tab stays too, and so do up to `maxKeptPastLimit` tabs with typed text, media
+    /// left playing or a window of theirs still open, the newest first (`IdleTabs.capKeep`); a
+    /// memory warning still takes theirs.
     func suspendSurplusEngines() {
         let player = nativePlayerTab()
         liveEngines.trim(
@@ -520,13 +613,13 @@ final class TabManager {
             hasWebView: tab.webView != nil, isShown: false, lastShown: tab.lastShown,
             isLoading: tab.webView?.isLoading ?? false, playsBehind: tab.playsBehind,
             hasPlayingMedia: tab.mediaPlayedWhenLeft, holdsNativePlayer: tab === nativePlayer,
-            hasTypedText: tab.hasTypedText)
+            hasTypedText: tab.hasTypedText, hasOpenWindow: openers.hasOpenWindow(tab.id))
     }
 
     /// Frees the engines of tabs nobody has looked at for `idleLimit`, as a memory warning does
     /// for every background tab, except what `IdleTabs` keeps: the shown tab, a page loading,
-    /// sound or video that goes on, the tab of the native player's video, typed text. Private tabs
-    /// too: their Back and Forward list waits in memory (`BrowserTab.keepPrivateHistory`), and
+    /// sound or video that goes on, the tab of the native player's video, typed text, the opener of
+    /// a window still open. Private tabs too: their Back and Forward list waits in memory (`BrowserTab.keepPrivateHistory`), and
     /// their cookies and storage in the private store, which lasts while any private tab is open.
     /// A freed tab keeps its order in `liveEngines`, as after a memory warning.
     func freeIdleTabs(now: Date = Date()) {

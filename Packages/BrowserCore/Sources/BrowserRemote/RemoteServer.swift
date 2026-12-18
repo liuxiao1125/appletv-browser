@@ -64,13 +64,22 @@ public final class RemoteServer: @unchecked Sendable {
         /// The phones (their ids) with a session open now.
         case phonesChanged(Set<String>)
         /// A phone enrolled and got `credential`; the app keeps it, with the name the phone sent
-        /// (`RemoteKeys.name`), so the phone stays paired.
-        case enrolled(id: String, credential: RemotePairing, transport: RemoteTransport, details: PhoneDetails)
+        /// (`RemoteKeys.name`), so the phone stays paired. `replacing` is the phone it enrolled from
+        /// the browser of, while that one was not connected: the browser lost its storage and
+        /// paired again (`BrowserMark`). Its credential is revoked; the app drops its entry and
+        /// gives the new phone its name, in one step so a full list trims nobody else.
+        case enrolled(
+            id: String, credential: RemotePairing, transport: RemoteTransport, details: PhoneDetails,
+            replacing: String? = nil)
         /// The phone gave itself a name after pairing (`{"t":"name"}`).
         case phoneNamed(id: String, name: String)
-        /// A code (or transfer secret) is used up; `newCode` is the code to show from now on (a new
-        /// one when the code on screen was used, the same otherwise).
-        case codeUsed(usedCode: RemotePairing, newCode: RemotePairing)
+        /// Phone `id` connected from the browser `mark` names (`BrowserMark.digest`), which the TV
+        /// did not have for it yet: a phone paired before marks existed, or a new cookie.
+        case phoneMarked(id: String, mark: String)
+        /// A code (or transfer secret) is used up; `newCode` is the code of its kind to show from
+        /// now on (a new one when the code on screen was used, the same otherwise). `typed` when it
+        /// was a typed code, whose kind is the typed code's.
+        case codeUsed(usedCode: RemotePairing, newCode: RemotePairing, typed: Bool)
         /// A phone typed the short code and waits: the app asks "Allow a new phone?" with its
         /// name and `match`, the number the phone shows, and answers with `approve`.
         case approvalRequested(id: String, name: String, match: String)
@@ -157,6 +166,8 @@ public final class RemoteServer: @unchecked Sendable {
     private var pending: [String: Pending] = [:]
     private let transferLifetime: Double
     private let approvalTimeout: Double
+    /// The time in seconds every deadline here counts in (`now`).
+    private let clock: @Sendable () -> Double
 
     private struct Pending {
         let link: PhoneLink
@@ -196,6 +207,9 @@ public final class RemoteServer: @unchecked Sendable {
         /// The session was opened with a typed short code: its enrolment waits for the TV.
         var isShort: Bool { get set }
         var transport: RemoteTransport { get }
+        /// The browser the session came from (`BrowserMark.digest`); nil without the cookie, and
+        /// always on the secure transport, which sends no cookies.
+        var mark: String? { get }
     }
 
     /// Only touched on the server's queue, which every closure that captures one runs on.
@@ -209,6 +223,7 @@ public final class RemoteServer: @unchecked Sendable {
         var holder: RemoteKeys.Holder?
         var isShort = false
         let transport = RemoteTransport.home
+        var mark: String?
         var messages = RateLimiter(capacity: 240, refill: 120, maxKeys: 1)
         var lastMessage: Double
         var isClosing = false
@@ -233,6 +248,7 @@ public final class RemoteServer: @unchecked Sendable {
         var reader = StreamMessages.Reader()
         var holder: RemoteKeys.Holder?
         var isShort = false
+        let mark: String? = nil
         /// The token `auth` named, and the challenge sent for it, which answers once (`prove`).
         var token: String?
         var auth = SecureAuth.Session()
@@ -262,6 +278,8 @@ public final class RemoteServer: @unchecked Sendable {
     ///   - onEvent: what happened, on the server's queue.
     ///   - agentPhone: the phone whose agent requests (`ui`, `press`, `key`) are read; refused as
     ///     unknown from every other session.
+    ///   - clock: the time in seconds for graces, transfers, timeouts and rate limits; the system's
+    ///     uptime, and a simulated one in tests.
     public init(
         keys: RemoteKeys, ports: [UInt16] = RemoteServer.defaultPorts, agentPhone: String? = nil,
         files: [PanelFile: [UInt8]] = RemoteServer.panelFiles(),
@@ -276,8 +294,10 @@ public final class RemoteServer: @unchecked Sendable {
         transferLifetime: Double = RemoteKeys.transferLifetime,
         approvalTimeout: Double = RemoteServer.approvalTimeout,
         typedGuessBudget: Double = RemoteServer.typedGuessBudget,
-        shortcutLink: String? = nil
+        shortcutLink: String? = nil,
+        clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
     ) {
+        self.clock = clock
         self.transferLifetime = transferLifetime
         self.approvalTimeout = approvalTimeout
         typedGuesses = RateLimiter(capacity: typedGuessBudget, refill: typedGuessBudget / 60, maxKeys: 1)
@@ -390,32 +410,52 @@ public final class RemoteServer: @unchecked Sendable {
     }
 
     /// Revokes one phone: its sessions close with `closeForgotten` and its credential opens
-    /// nothing from now on. The code is replaced too (`newCode`), so a copy of the old code that
-    /// phone kept cannot enrol it again; the other phones stay paired.
-    public func removePhone(_ id: String, newCode: RemotePairing) {
+    /// nothing from now on. Both codes are replaced too (`newCode`, `newTypedCode`), so a copy of
+    /// an old code that phone kept cannot enrol it again; the other phones stay paired.
+    public func removePhone(_ id: String, newCode: RemotePairing, newTypedCode: RemotePairing) {
         queue.async { [self] in
             keys.remove(id)
             keys.replaceCode(with: newCode)
-            revokeLost()
+            keys.replaceTypedCode(with: newTypedCode)
+            revokeLost(codeReplaced: true, typedCodeReplaced: true)
         }
     }
 
-    /// Forget All Phones: a new code and no phone but those in `keeping` (this launch's test phone),
+    /// Forget All Phones: new codes and no phone but those in `keeping` (this launch's test phone),
     /// and every other session closes with `closeForgotten`.
-    public func forgetAll(newCode: RemotePairing, keeping: Set<String> = []) {
+    public func forgetAll(newCode: RemotePairing, newTypedCode: RemotePairing, keeping: Set<String> = []) {
         queue.async { [self] in
             keys = RemoteKeys(
-                code: newCode, phones: keys.phones.filter { keeping.contains($0.key) }, usedCodes: keys.usedCodes)
-            revokeLost()
+                code: newCode, typedCode: newTypedCode, phones: keys.phones.filter { keeping.contains($0.key) },
+                usedCodes: keys.usedCodes)
+            revokeLost(codeReplaced: true, typedCodeReplaced: true)
         }
     }
 
-    /// A new code that no phone has seen (the one on screen expired); phones stay paired, and an
+    /// A new QR code that no phone has seen (the one on screen expired); phones stay paired, and an
     /// enrolment still open with the old code closes with `closeForgotten`.
     public func replaceCode(with newCode: RemotePairing) {
         queue.async { [self] in
             keys.replaceCode(with: newCode)
-            revokeLost()
+            revokeLost(codeReplaced: true, typedCodeReplaced: false)
+        }
+    }
+
+    /// The same for the typed code.
+    public func replaceTypedCode(with newCode: RemotePairing) {
+        queue.async { [self] in
+            keys.replaceTypedCode(with: newCode)
+            revokeLost(codeReplaced: false, typedCodeReplaced: true)
+        }
+    }
+
+    /// The typed code on screen rotates (`CodeSchedule(.typed)`): `newCode` replaces it, and the old
+    /// one still enrols for `grace` seconds, so someone typing it when it changed still pairs.
+    public func rotateTypedCode(to newCode: RemotePairing, grace: Double = CodeSchedule.typedRotationGrace) {
+        queue.async { [self] in
+            keys.rotateTyped(to: newCode, graceUntil: now + grace)
+            for client in clients.values where client.holder == .typedCode { client.holder = .typedGraceCode }
+            for client in secureClients.values where client.holder == .typedCode { client.holder = .typedGraceCode }
         }
     }
 
@@ -435,17 +475,24 @@ public final class RemoteServer: @unchecked Sendable {
     private func endGrace(at time: Double) {
         let graceEnded = keys.endGrace(at: time)
         let transfersEnded = keys.endTransfers(at: time)
-        if graceEnded || transfersEnded { revokeLost() }
+        // Neither code on screen changed: a phone that has just opened a session with one goes on.
+        if graceEnded || transfersEnded { revokeLost(codeReplaced: false, typedCodeReplaced: false) }
     }
 
-    /// Closes every session whose token no longer opens one: a removed phone's, and an enrolment
-    /// with a code that was replaced.
-    private func revokeLost() {
+    /// Closes every session whose token no longer opens one: a removed phone's, a grace code's or
+    /// transfer's that ended, and an enrolment with a code that was replaced. A session holding a
+    /// code on screen names no secret, only its kind, so the caller says which codes it replaced;
+    /// a session on a code that still opens stays open
+    /// (docs/bugs/2026-12-18-new-code-session-closed-by-grace-end.md).
+    private func revokeLost(codeReplaced: Bool, typedCodeReplaced: Bool) {
         func lost(_ holder: RemoteKeys.Holder?) -> Bool {
             switch holder {
             case nil: false
-            case .code, .usedCode: true
+            case .usedCode: true
+            case .code: codeReplaced
+            case .typedCode: typedCodeReplaced
             case .graceCode: keys.graceCode == nil
+            case .typedGraceCode: keys.typedGraceCode == nil
             case .transfer(let id): keys.transfers[id] == nil
             case .pending(let id): pending[id] == nil
             case .phone(let id): keys.phones[id] == nil
@@ -584,7 +631,7 @@ public final class RemoteServer: @unchecked Sendable {
 
     // MARK: Connections
 
-    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var now: Double { clock() }
 
     private func accept(_ connection: NWConnection) {
         guard clients.count < Self.maxConnections else {
@@ -711,7 +758,11 @@ public final class RemoteServer: @unchecked Sendable {
             guard let body = files[file], let host = request[header: "host"] else {
                 return refuse(client, 404, "missing panel file")
             }
-            let headers = RemoteGate.fileHeaders(for: file, host: host, loader: files[.loader] ?? [])
+            var headers = RemoteGate.fileHeaders(for: file, host: host, loader: files[.loader] ?? [])
+            // The browser's mark: its own again (a new 400 days), or a new one (`BrowserMark`).
+            if file == .loader {
+                headers.append(("Set-Cookie", BrowserMark.setCookie(keeping: request[header: "cookie"])))
+            }
             respond(client, HTTPResponse(status: 200, headers: headers, body: body))
         case .refuse(let status, let isAuthFailure):
             if isAuthFailure { failed(client.address, at: time) }
@@ -727,11 +778,12 @@ public final class RemoteServer: @unchecked Sendable {
                 return closeAtOnce(
                     client, key: key, code: Self.closeForgotten, "typed code while too many pairings failed", at: time)
             }
-            guard webSocketCount < Self.maxSockets, let pairing = keys.pairing(for: holder, short: short) else {
+            guard webSocketCount < Self.maxSockets, let pairing = keys.pairing(for: holder) else {
                 return refuse(client, 503, "too many phones")
             }
             client.channel = RemoteChannel(key: pairing.key)
             client.holder = holder
+            client.mark = BrowserMark.digest(in: request[header: "cookie"])
             client.lastMessage = time
             client.connection.send(
                 content: Data(WebSocket.handshakeResponse(key: key, protocolName: RemotePairing.protocolName)),
@@ -767,9 +819,11 @@ public final class RemoteServer: @unchecked Sendable {
         _ = typedGuesses.allow("", at: time)
     }
 
-    /// A session was opened with a phone's credential: it is seen now.
+    /// A session was opened with a phone's credential: it is seen now, from the browser its mark
+    /// names.
     private func opened(_ link: PhoneLink) {
         guard case .phone(let id) = link.holder else { return }
+        if let mark = link.mark, keys.setMark(mark, for: id) { onEvent(.phoneMarked(id: id, mark: mark)) }
         onEvent(.phoneSeen(id: id, transport: link.transport, address: PhoneDetails.lanAddress(link.address)))
         onEvent(.phonesChanged(connectedPhones))
     }
@@ -836,11 +890,12 @@ public final class RemoteServer: @unchecked Sendable {
             return
         case .pending:
             if kind != "k" { onEvent(.refused("message while waiting for the TV")) }
-        case .code, .graceCode, .transfer:
+        case .code, .graceCode, .typedCode, .typedGraceCode, .transfer:
             switch kind {
             case "enrol":
-                return enrol(
-                    link, details: PhoneDetails(object, address: link.address), phoneKey: object["pk"] as? String)
+                var details = PhoneDetails(object, address: link.address)
+                details.mark = link.mark
+                return enrol(link, details: details, phoneKey: object["pk"] as? String)
             case "k": return
             default: return onEvent(.refused("message before enrolment"))
             }
@@ -853,12 +908,20 @@ public final class RemoteServer: @unchecked Sendable {
                 let name = RemoteKeys.name(object["name"])
                 return name.isEmpty ? () : onEvent(.phoneNamed(id: id, name: name))
             }
+            // The panel's round trip ("Home network · 7 ms", C43): answered here, on the server's
+            // queue, so it measures the network and the server, not the app's main thread.
+            if kind == "k", let echo = Self.keepAliveEcho(object) { reply(echo, to: link) }
             let agentAccess = agentPhone == id
             guard let command = RemoteCommand(object, agentAccess: agentAccess, phone: id) else {
                 // A shared link the TV would not open: the phone hears so, the app nothing.
                 if kind == "open", object["share"] as? Bool == true {
                     onEvent(.refused("shared link that is not an address"))
                     return reply(["t": "notice", "code": ShareNotice.invalid, "warn": true], to: link)
+                }
+                // A stream address the TV's player would not take, the same way.
+                if kind == "media", object["op"] as? String == "play" {
+                    onEvent(.refused("stream address that is not one"))
+                    return reply(["t": "notice", "code": StreamNotice.invalid, "warn": true], to: link)
                 }
                 #if DISTRIBUTION
                     return onEvent(.refused("unknown command"))
@@ -888,6 +951,19 @@ public final class RemoteServer: @unchecked Sendable {
             if command != .keepAlive { enqueue(command, from: link) }
         }
     }
+
+    /// The answer to a keepalive that carries a probe, `{"t":"k","p":<n>}`: the same, so the phone
+    /// times the round trip over the connection it already has. Only a whole number from 0 to
+    /// `maxProbe` comes back, so nothing else the phone sends is echoed; a plain keepalive gets
+    /// nothing, as before.
+    public static func keepAliveEcho(_ object: [String: Any]) -> [String: any Sendable]? {
+        guard object["t"] as? String == "k", let probe = object["p"] as? Int, (0...maxProbe).contains(probe) else {
+            return nil
+        }
+        return ["t": "k", "p": probe]
+    }
+
+    public static let maxProbe = 1 << 30
 
     /// A part of a bookmark file: the app gets the whole file once its last part is in, and only
     /// then; a file that fails is answered here, once.
@@ -963,10 +1039,10 @@ public final class RemoteServer: @unchecked Sendable {
         reply(["t": "sub", "op": "failed", "id": id, "code": code], to: link)
     }
 
-    /// Whether a holder's session may enrol: the code on screen, the grace code, a transfer.
+    /// Whether a holder's session may enrol: a code on screen, a grace code, a transfer.
     private static func enrols(_ holder: RemoteKeys.Holder) -> Bool {
         switch holder {
-        case .code, .graceCode, .transfer: true
+        case .code, .graceCode, .typedCode, .typedGraceCode, .transfer: true
         case .phone, .usedCode, .pending: false
         }
     }
@@ -983,7 +1059,7 @@ public final class RemoteServer: @unchecked Sendable {
             onEvent(.refused("enrolment with a bad public key"))
             return close(link, code: 1008)
         }
-        guard keys.phones.count < RemoteKeys.maxPhones else {
+        guard keys.phones.count < RemoteKeys.maxPhones || replaceable(by: link) != nil else {
             onEvent(.refused("enrolment with every place taken"))
             return close(link, code: Self.closeFull)
         }
@@ -998,7 +1074,7 @@ public final class RemoteServer: @unchecked Sendable {
         for client in secureClients.values where client !== link && client.holder == holder {
             close(client, code: Self.closeUsed)
         }
-        onEvent(.codeUsed(usedCode: used, newCode: code))
+        onEvent(.codeUsed(usedCode: used, newCode: code, typed: holder == .typedCode || holder == .typedGraceCode))
         guard link.isShort else { return finishEnrolment(link, details: details, phoneKey: phoneKey) }
         let id = Base64URL.encode(RemoteChannel.randomBytes(9))
         let match = String(format: "%02d", Int.random(in: 0..<100))
@@ -1027,7 +1103,11 @@ public final class RemoteServer: @unchecked Sendable {
     /// WebSocket then closes so the phone reconnects with its credential: nothing more travels
     /// under the code's key, which a typed code makes guessable.
     private func finishEnrolment(_ link: PhoneLink, details: PhoneDetails, phoneKey: String?) {
-        guard let (id, credential) = keys.addPhone() else {
+        // The same browser paired before and lost its pairing: its old entry goes, so the TV lists
+        // it once. Nothing holds the old credential then (the phone is not connected).
+        let replaced = replaceable(by: link)
+        if let replaced { keys.remove(replaced) }
+        guard let (id, credential) = keys.addPhone(mark: link.mark) else {
             onEvent(.refused("enrolment with every place taken"))
             return close(link, code: Self.closeFull)
         }
@@ -1035,9 +1115,21 @@ public final class RemoteServer: @unchecked Sendable {
         link.holder = .phone(id)
         link.isShort = false
         reply(sealed ?? LoaderProtocol.enrolled(credential), to: link)
-        onEvent(.enrolled(id: id, credential: credential, transport: link.transport, details: details))
+        onEvent(
+            .enrolled(id: id, credential: credential, transport: link.transport, details: details, replacing: replaced))
         onEvent(.phonesChanged(connectedPhones))
         if sealed != nil, let client = link as? Client { close(client, code: 1000) }
+    }
+
+    /// The phone an enrolment on `link` replaces: the one paired from the same browser (its mark),
+    /// unless that phone is connected now. A connected phone still holds its pairing, so the
+    /// enrolment is another page of that browser (or someone who copied the cookie) and adds a
+    /// phone as before.
+    private func replaceable(by link: PhoneLink) -> String? {
+        guard let mark = link.mark, let old = keys.phone(marked: mark), !connectedPhones.contains(old) else {
+            return nil
+        }
+        return old
     }
 
     /// A transfer secret for `phone`'s Home Screen copy: one-time, `transferLifetime` long.

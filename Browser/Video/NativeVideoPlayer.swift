@@ -117,6 +117,11 @@ final class NativeVideoPlayer: NSObject {
         var request: URLRequest?
         var cues: SubtitleTimeline?
         var isFromPhone = false
+        /// A file the page's script fetched (`FetchedSubtitles`): read as SubRip or WebVTT, as a
+        /// file from the phone is (`SubtitleFile.read`); a `<track>` file must be WebVTT.
+        var readsAnyFormat = false
+        /// The page track's name across updates (`LateSubtitles.key`); "" for the phone's file.
+        var key = ""
     }
 
     let controller = AVPlayerViewController()
@@ -133,6 +138,9 @@ final class NativeVideoPlayer: NSObject {
     private var timeObserver: Any?
     private var subtitles: [Subtitles]
     private var selectedSubtitles: Int?
+    /// The viewer picked subtitles in this player, Off included, in its menu or from the phone:
+    /// subtitles that arrive later leave that choice alone (`LateSubtitles`).
+    private var viewerPickedSubtitles = false
     /// Seconds the page's cues are shown later (negative: earlier), from the Subtitle Delay menu.
     private var subtitleDelay: Double
     private var subtitleTask: Task<Void, Never>?
@@ -145,6 +153,17 @@ final class NativeVideoPlayer: NSObject {
     private var isTransportBarVisible = false
     private var subtitleLift = SubtitleLift()
     private var liftEndTask: Task<Void, Never>?
+    /// Select held: double speed until it is let go (`HeldDoubleSpeed`), with a badge saying so.
+    private var heldSpeed = HeldDoubleSpeed()
+    private let speedBadge = PaddedLabel()
+    private lazy var speedHold: UILongPressGestureRecognizer = {
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleSpeedHold(_:)))
+        hold.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
+        hold.allowedTouchTypes = []
+        hold.minimumPressDuration = HeldDoubleSpeed.minimumPressDuration
+        hold.delegate = self
+        return hold
+    }()
     /// The user's caption style, read when the player opens and again when it changes.
     private var captionStyle = CaptionStyle(system: .current)
     private var captionStyleObserver: (any NSObjectProtocol)?
@@ -171,6 +190,14 @@ final class NativeVideoPlayer: NSObject {
     /// A decoder said it cannot open the video's format: a later try without the loader fails
     /// with a vaguer error ("Operation Stopped"), and the alert still names the format.
     private var formatFailed = false
+    /// Video Streams (C20): set when the page loaded a stream besides the one playing. The
+    /// transport bar's button asks the browser for its chooser, which shows over the player.
+    var onChooseStream: (() -> Void)? {
+        didSet { updateTransportBarMenus() }
+    }
+    /// The viewer chose another of the page's streams: the session ends without handing its time
+    /// back, since the next player takes the page's video at once.
+    private var switchesStream = false
     /// Called with the new delay each time the viewer changes it in the Subtitle Delay menu.
     var onSubtitleDelayChange: ((Double) -> Void)?
     /// Called with a file from the phone once it is added, and with nil once it is removed, to
@@ -208,6 +235,7 @@ final class NativeVideoPlayer: NSObject {
     /// link (the address and the player's position).
     var onOpenInInfuse: ((URL) -> Void)?
     private var failureObserver: (any NSObjectProtocol)?
+    private var endObserver: (any NSObjectProtocol)?
     private var mediaSelectionObserver: (any NSObjectProtocol)?
     /// Loads every address through the browser; nil with Check Video Streams off, and after Play
     /// Without Checking.
@@ -278,6 +306,7 @@ final class NativeVideoPlayer: NSObject {
         player.defaultRate = source.rate
         controller.delegate = self
         installSubtitleView()
+        installSpeedHold()
         // A file sent from the phone for this video was chosen for it: it wins over the page's.
         selectSubtitles(source.subtitleFile != nil ? subtitles.count - 1 : source.initialSubtitles)
         startedSubtitles = selectedSubtitles
@@ -354,6 +383,12 @@ final class NativeVideoPlayer: NSObject {
                 self?.playbackFailed(error ?? CocoaError(.fileReadUnknown), item: item)
             }
         }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.playedToEnd(item) }
+        }
         if let mediaSelectionObserver { NotificationCenter.default.removeObserver(mediaSelectionObserver) }
         // The system's own choice of subtitles (tvOS 27's generated ones among them) arrives here.
         mediaSelectionObserver = NotificationCenter.default.addObserver(
@@ -361,6 +396,13 @@ final class NativeVideoPlayer: NSObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.keepGeneratedSubtitlesOff() }
         }
+    }
+
+    /// The video played to its end: the player closes and hands the end back to the page
+    /// (`NativePlayerSession.Event.playedToEnd`).
+    private func playedToEnd(_ item: AVPlayerItem) {
+        guard item === player.currentItem, !hasFinished else { return }
+        handle(.playedToEnd)
     }
 
     /// What Now Playing and the info panel show besides the title: the site, as the subtitle, and
@@ -626,21 +668,14 @@ final class NativeVideoPlayer: NSObject {
         }
         let failingHost = answer.url.flatMap { MediaLoaderAddress.original(of: $0)?.url ?? $0 }?.host()
         // AVFoundation's own texts for these say nothing a viewer can use ("Cannot Open", "The
-        // operation could not be completed"): what happened, in plain words.
+        // operation could not be completed"): what happened, in plain words, as the line for a
+        // video that stays with the site says it (`VideoReason`).
         let kind = formatFailed && kind != .network ? .format : kind
         let reason =
             switch kind {
-            case .format:
-                String(
-                    localized: "Apple TV can't play this video's format.",
-                    comment: "Can't Play This Video: the video's container or codec is one Apple TV cannot decode")
-            case .network:
-                String(
-                    localized: "The network or the video's server stopped answering.",
-                    comment:
-                        "Can't Play This Video: the connection dropped and did not come back while the player waited")
-            default:
-                nsError.localizedDescription
+            case .format: VideoReason.format.text
+            case .network: VideoReason.network.text
+            default: nsError.localizedDescription
             }
         offersPage = kind == .format && onPlayInPage != nil
         guard !hasFinished,
@@ -819,6 +854,22 @@ final class NativeVideoPlayer: NSObject {
         let close = { [weak self] in
             self?.finish()
             playInPage?()
+        }
+        if let presenting = controller.presentingViewController {
+            presenting.dismiss(animated: true, completion: close)
+        } else {
+            close()
+        }
+    }
+
+    /// Closes the player for another of the page's streams the viewer chose (Video Streams); `next`
+    /// runs once it is off screen, to open the next player.
+    func closeForAnotherStream(then next: @escaping () -> Void) {
+        Diagnostics.log(.video, "Native player: closed for another stream the viewer chose")
+        switchesStream = true
+        let close = { [weak self] in
+            self?.finish()
+            next()
         }
         if let presenting = controller.presentingViewController {
             presenting.dismiss(animated: true, completion: close)
@@ -1055,6 +1106,8 @@ final class NativeVideoPlayer: NSObject {
         captionStyleObserver = nil
         if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
         failureObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
         if let mediaSelectionObserver { NotificationCenter.default.removeObserver(mediaSelectionObserver) }
         mediaSelectionObserver = nil
         _ = session.end()
@@ -1072,12 +1125,14 @@ final class NativeVideoPlayer: NSObject {
                 time: time, duration: knownDuration,
                 handbackTime: NativePlayback.handbackTime(nativeTime: time, duration: duration),
                 rate: controller.selectedSpeed?.rate ?? player.defaultRate, isLive: isLive, wasPlaying: wasPlaying,
-                handsBack: session.handsBack, subtitles: chosen.subtitles, audioLanguage: chosen.audio))
+                handsBack: session.handsBack && !switchesStream, subtitles: chosen.subtitles,
+                audioLanguage: chosen.audio))
         onFinish = nil
         onPlayInPage = nil
         onOpenInInfuse = nil
         restoreUserInterface = nil
         onPictureInPictureChange = nil
+        onChooseStream = nil
     }
 }
 
@@ -1177,6 +1232,51 @@ extension NativeVideoPlayer {
         return NSAttributedString(string: text, attributes: attributes)
     }
 
+    /// Select held plays at double speed (`HeldDoubleSpeed`): a press recognizer on the player's
+    /// view that AVKit's own Select waits for, so a short press is still AVKit's and a hold is
+    /// only ours. A small "2×" badge shows in the picture's top corner while Select is down.
+    private func installSpeedHold() {
+        controller.view.addGestureRecognizer(speedHold)
+        guard let overlay = controller.contentOverlayView else { return }
+        speedBadge.text = PlaybackSpeed.name(of: HeldDoubleSpeed.rate)
+        speedBadge.font = .preferredFont(forTextStyle: .headline)
+        speedBadge.adjustsFontForContentSizeCategory = true
+        // On `badge-disc`, which sits on the picture in either appearance, the label keeps its Dark
+        // value (DESIGN.md, Colors).
+        speedBadge.textColor = UIColor(Theme.color(.primary, in: .dark))
+        speedBadge.backgroundColor = Theme.uiColor(.badgeDisc)
+        speedBadge.layer.cornerCurve = .continuous
+        speedBadge.clipsToBounds = true
+        speedBadge.isHidden = true
+        // Agent access and the UI tests find the badge by this.
+        speedBadge.accessibilityIdentifier = "player.speedBadge"
+        speedBadge.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(speedBadge)
+        NSLayoutConstraint.activate([
+            speedBadge.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 20),
+            speedBadge.trailingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+        ])
+    }
+
+    @objc private func handleSpeedHold(_ hold: UILongPressGestureRecognizer) {
+        switch hold.state {
+        case .began:
+            let canPlayFast = player.currentItem?.canPlayFastForward ?? false
+            guard let rate = heldSpeed.began(rate: player.rate, canPlayFast: canPlayFast) else { return }
+            player.rate = rate
+            speedBadge.isHidden = false
+            Diagnostics.log(.video, "Native player: \(PlaybackSpeed.name(of: rate)) while Select is held")
+        case .ended, .cancelled, .failed:
+            guard let previous = heldSpeed.ended() else { return }
+            speedBadge.isHidden = true
+            // Paused during the hold (Play/Pause): it stays paused.
+            if player.rate != 0 { player.rate = previous }
+            Diagnostics.log(.video, "Native player: Select let go, back to \(PlaybackSpeed.name(of: previous))")
+        default:
+            break
+        }
+    }
+
     /// Moves the subtitle line above the transport bar while it shows, in step with its animation.
     fileprivate func transportBarWillChange(visible: Bool, coordinator: any AVPlayerViewControllerAnimationCoordinator)
     {
@@ -1232,8 +1332,9 @@ extension NativeVideoPlayer {
         selectedSubtitles = index
         subtitleTask?.cancel()
         if let index, subtitles[index].cues == nil, let request = subtitles[index].request {
+            let anyFormat = subtitles[index].readsAnyFormat
             subtitleTask = Task { [weak self] in
-                let cues = await Self.fetchCues(request)
+                let cues = await Self.fetchCues(request, anyFormat: anyFormat)
                 guard let self, !Task.isCancelled else { return }
                 // An unreadable file leaves an empty timeline, so it is not fetched again.
                 self.subtitles[index].cues = SubtitleTimeline(cues: cues ?? [])
@@ -1275,11 +1376,19 @@ extension NativeVideoPlayer {
         }
     }
 
-    /// The Subtitles and Subtitle Delay menus, for a video with page subtitles; none without. No
-    /// skip buttons: a click on the clickpad's left or right edge already skips 10 s, as in Apple's
-    /// TV app, which has none (owner, 2026-11-16).
+    /// The Subtitles and Subtitle Delay menus, for a video with page subtitles; none without; and
+    /// Video Streams when the page loaded another stream (`onChooseStream`). No skip buttons: a
+    /// click on the clickpad's left or right edge already skips 10 s, as in Apple's TV app, which
+    /// has none (owner, 2026-11-16).
     private func updateTransportBarMenus() {
-        controller.transportBarCustomMenuItems = subtitles.isEmpty ? [] : [subtitleMenu(), subtitleDelayMenu()]
+        var items: [UIMenuElement] = subtitles.isEmpty ? [] : [subtitleMenu(), subtitleDelayMenu()]
+        if onChooseStream != nil {
+            items.append(
+                UIAction(title: String(localized: "Video Streams"), image: UIImage(systemName: "film.stack")) {
+                    [weak self] _ in self?.onChooseStream?()
+                })
+        }
+        controller.transportBarCustomMenuItems = items
     }
 
     /// Where the item stands for `MediaSeek`: its time, its duration (none while indefinite, a
@@ -1350,10 +1459,13 @@ extension NativeVideoPlayer {
 
     private func subtitleMenu() -> UIMenu {
         let off = UIAction(title: String(localized: "Off"), state: selectedSubtitles == nil ? .on : .off) {
-            [weak self] _ in self?.selectSubtitles(nil)
+            [weak self] _ in
+            self?.viewerPickedSubtitles = true
+            self?.selectSubtitles(nil)
         }
         let tracks = subtitles.indices.map { index in
             UIAction(title: subtitles[index].name, state: selectedSubtitles == index ? .on : .off) { [weak self] _ in
+                self?.viewerPickedSubtitles = true
                 self?.selectSubtitles(index)
             }
         }
@@ -1390,6 +1502,7 @@ extension NativeVideoPlayer {
     /// Adds `file` as the phone's track, in place of one the phone sent before, and shows it at
     /// once. The Subtitle Delay applies to it like any track.
     func addPhoneSubtitles(_ file: SubtitleFile.Entry) {
+        viewerPickedSubtitles = true
         subtitles.removeAll(where: \.isFromPhone)
         subtitles.append(Subtitles(name: file.name, cues: SubtitleTimeline(cues: file.cues), isFromPhone: true))
         selectSubtitles(subtitles.count - 1)
@@ -1399,6 +1512,7 @@ extension NativeVideoPlayer {
     /// The phone's track on, or subtitles off; false without one.
     func showPhoneSubtitles(_ on: Bool) -> Bool {
         guard let index = subtitles.firstIndex(where: \.isFromPhone) else { return false }
+        viewerPickedSubtitles = true
         selectSubtitles(on ? index : nil)
         return true
     }
@@ -1406,11 +1520,47 @@ extension NativeVideoPlayer {
     /// Takes the phone's track out of the player and forgets it for this video; false without one.
     func removePhoneSubtitles() -> Bool {
         guard let index = subtitles.firstIndex(where: \.isFromPhone) else { return false }
+        viewerPickedSubtitles = true
         let wasShown = selectedSubtitles == index
         subtitles.remove(at: index)
         selectSubtitles(wasShown ? nil : selectedSubtitles.map { $0 > index ? $0 - 1 : $0 })
         onSubtitleFileChange?(nil)
         return true
+    }
+
+    // MARK: Subtitles that arrive after the player opened
+
+    /// The tracks the player has, for `LateSubtitles.plan`, and the one that shows.
+    var lateSubtitleState: (offered: [LateSubtitles.Offered], shown: Int?, viewerChose: Bool, names: [String]) {
+        (
+            subtitles.map { LateSubtitles.Offered(key: $0.isFromPhone ? "" : $0.key, isFetched: $0.readsAnyFormat) },
+            selectedSubtitles, viewerPickedSubtitles, subtitles.map(\.name)
+        )
+    }
+
+    /// Adds `added`, the page's subtitles that came after the player opened, and turns
+    /// `added[turnsOn]` on. With `dropsFetched` the files the page fetched go first: its own track
+    /// came after them (`LateSubtitles.Plan`). A choice the player made by itself stays its own,
+    /// so it is not remembered as the viewer's (`chosenTracks`).
+    func addLateSubtitles(_ added: [Subtitles], dropsFetched: Bool, turnsOn: Int?) {
+        func key(_ index: Int?) -> String? {
+            index.map { subtitles[$0].isFromPhone ? "\u{1}phone" : subtitles[$0].key }
+        }
+        func index(of key: String?) -> Int? {
+            key.flatMap { key in subtitles.firstIndex { ($0.isFromPhone ? "\u{1}phone" : $0.key) == key } }
+        }
+        let shownKey = key(selectedSubtitles)
+        let startedKey = key(startedSubtitles)
+        if dropsFetched { subtitles.removeAll(where: \.readsAnyFormat) }
+        let first = subtitles.count
+        subtitles.append(contentsOf: added)
+        let selection = turnsOn.map { first + $0 } ?? index(of: shownKey)
+        if selection != selectedSubtitles || dropsFetched {
+            selectSubtitles(selection)
+        } else {
+            updateTransportBarMenus()
+        }
+        startedSubtitles = viewerPickedSubtitles ? index(of: startedKey) : selectedSubtitles
     }
 
     /// Shows `message` in the subtitle box for a few seconds.
@@ -1424,15 +1574,18 @@ extension NativeVideoPlayer {
         }
     }
 
-    /// The cues of a WebVTT file, or nil when it cannot be fetched or is not WebVTT.
-    private static func fetchCues(_ request: URLRequest) async -> [SubtitleCue]? {
+    /// The cues of a WebVTT file, or nil when it cannot be fetched or is not WebVTT. With
+    /// `anyFormat` (a file the page fetched), SubRip and other text encodings read too
+    /// (`SubtitleFile.read`).
+    private static func fetchCues(_ request: URLRequest, anyFormat: Bool = false) async -> [SubtitleCue]? {
         guard
             let (data, response) = try? await CappedFetch.data(
                 for: request, session: subtitleSession, maxBytes: maxSubtitleBytes, redirects: MediaRedirects.headerRule
             ),
             (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
         else { return nil }
-        return WebVTT.parse(String(decoding: data, as: UTF8.self))
+        if anyFormat, case .success(let parsed) = SubtitleFile.read(data) { return parsed.cues }
+        return anyFormat ? nil : WebVTT.parse(String(decoding: data, as: UTF8.self))
     }
 }
 
@@ -1648,5 +1801,44 @@ extension UIColor {
         self.init(
             red: CGFloat(color.red), green: CGFloat(color.green), blue: CGFloat(color.blue), alpha: CGFloat(color.alpha)
         )
+    }
+}
+
+// MARK: - Held Select
+
+extension NativeVideoPlayer: UIGestureRecognizerDelegate {
+    /// The hold starts only over a playing video with the transport bar hidden: with the bar up,
+    /// Select belongs to its focused control, and a paused video plays on AVKit's own Select.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === speedHold else { return true }
+        return !isTransportBarVisible && player.rate > 0 && player.currentItem?.canPlayFastForward == true
+    }
+
+    /// AVKit's own Select waits until the hold fails, which a short press does at once when it is
+    /// let go: so a click is still AVKit's, and a hold never also clicks.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === speedHold && other !== speedHold
+            && (other.allowedPressTypes.contains(NSNumber(value: UIPress.PressType.select.rawValue)))
+    }
+}
+
+/// A label with room around its text, half as high as round: the speed badge.
+private final class PaddedLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.inset(by: insets))
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + insets.left + insets.right, height: size.height + insets.top + insets.bottom)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
     }
 }

@@ -15,13 +15,28 @@ public enum MenuContext: Equatable, Sendable {
     case playVideo
     case sendEnter
 
-    /// A text field the user is typing into wins over the page's video: Enter is what that
-    /// field is waiting for, and the video stays one hold of Play/Pause away.
-    public static func pick(hasActiveField: Bool, hasVideo: Bool) -> MenuContext? {
-        if hasActiveField { return .sendEnter }
-        if hasVideo { return .playVideo }
-        return nil
+    /// A text field with the page's focus wins over the page's video: Enter is what that field
+    /// is waiting for, and the video stays one hold of Play/Pause away. A field the user filled
+    /// that no longer has the focus loses to a video that is playing: the page has moved on to
+    /// the video (a search that started it, docs/bugs/2026-12-16-stale-field-hides-play-video.md).
+    /// With the video paused, or no video, it still offers Send Enter, for a page that took the
+    /// focus off the field when the prompt filled it.
+    public static func pick(field: OfferField?, hasVideo: Bool, isMediaPlaying: Bool) -> MenuContext? {
+        switch field {
+        case .focused?: return .sendEnter
+        case .remembered? where !(hasVideo && isMediaPlaying): return .sendEnter
+        default: return hasVideo ? .playVideo : nil
+        }
     }
+}
+
+/// The field Send Enter would press Enter in, as `ActiveField.offer` reports it.
+public enum OfferField: String, Sendable {
+    /// It has the page's focus.
+    case focused
+    /// The user filled it through the prompt, the page is still on the same address and the
+    /// field in it, but the focus is elsewhere.
+    case remembered
 }
 
 /// The page menu's rows, in order (DESIGN.md, The page menu): what can be changed about the page
@@ -37,7 +52,8 @@ public enum PageMenuRow: String, CaseIterable, Sendable {
     /// Dark Pages for this site: Default, Off, On or Automatic.
     case dark
     /// Reader's look, in Dark's place while Reader shows (Dark Pages does not reach the reader):
-    /// Automatic, Light, Sepia, Grey, Dark.
+    /// Automatic, Light, Sepia, Grey, Dark, then the typefaces, System and Serif. One row for both,
+    /// as Safari's Reader keeps them in one menu, so Reader's rows stay as they were.
     case readerTheme
     /// Hide Distracting Items (the element picker), or Show Hidden Items once the site has some.
     case hideItems
@@ -50,6 +66,9 @@ public enum PageMenuRow: String, CaseIterable, Sendable {
     case requestDesktop
     /// Pointer Mode for this site: Smart Focus, Pointer or Clicks Only.
     case pointerMode
+    /// The lens beside the pointer, on or off (C6, `Magnifier`). Under Pointer Mode: both are
+    /// about the pointer.
+    case magnifier
     /// The full panel: pop-ups, autoplay, JavaScript, the player, site data and the rest.
     case websiteSettings
 
@@ -61,7 +80,8 @@ public enum PageMenuRow: String, CaseIterable, Sendable {
         case .reader: [.reader]
         case .readAloud: [.readAloud]
         case .dark: PageMenu.darkChoices.map(BrowserAction.siteDarkPages)
-        case .readerTheme: ReaderTheme.allCases.map(BrowserAction.readerTheme)
+        case .readerTheme:
+            ReaderTheme.allCases.map(BrowserAction.readerTheme) + ReaderFont.allCases.map(BrowserAction.readerFont)
         case .hideItems: [hasHiddenItems ? .showHiddenItems : .hideItems]
         case .clearOverlays: [.clearOverlays]
         case .find: [.find]
@@ -69,13 +89,14 @@ public enum PageMenuRow: String, CaseIterable, Sendable {
         case .blockAds: [.toggleSiteBlocking]
         case .requestDesktop: [.siteRequestDesktop]
         case .pointerMode: PointerMode.allCases.map(BrowserAction.sitePointerMode)
+        case .magnifier: [.magnifier]
         case .websiteSettings: [.siteSettings]
         }
     }
 }
 
 public enum PageMenu {
-    /// The rows shown, in order: on a page the eleven, and while Reader shows Read Aloud under
+    /// The rows shown, in order: on a page the twelve, and while Reader shows Read Aloud under
     /// Reader and Theme in Dark's place. Everything else keeps its place, so a row is found where
     /// it always is; Hide Distracting Items, Clear Overlays and Find are dimmed there, since they
     /// act on the page under the reader.

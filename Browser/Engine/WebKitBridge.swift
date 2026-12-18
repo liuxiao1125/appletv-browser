@@ -98,7 +98,7 @@ enum WebKitRuntime {
             feature: "playing the stream a page loaded when its video has no address of its own"),
         .init(
             className: "WKUserContentController", proto: WebKitUserScriptRemoval.self, isRequired: false,
-            feature: "the block lists' advanced rules (scriptlets and extended CSS)"),
+            feature: "the block lists' advanced rules (scriptlets and extended CSS) and Answer Cookie Banners"),
         .init(
             className: "_WKUserStyleSheet", proto: WebKitUserStyleSheet.self, isRequired: false,
             feature: "the sites' hidden elements and CSS (Hide an Element, a site's own CSS), extensions' CSS and the "
@@ -236,6 +236,9 @@ enum WebKitRuntime {
         .init(
             className: "WKWebViewConfiguration", proto: WebKitConfigurationProcessPool.self, isRequired: false,
             feature: "a new GPU process for the next profile (the old one's shaders stay until it ends)"),
+        .init(
+            className: "WKWebsiteDataStore", proto: WebKitNetworkProcessEnd.self, isRequired: false,
+            feature: "Visit This Website Anyway (a kept connection could outlive the exception)"),
     ]
 
     /// The path that loaded WebKit, or nil when the class was already present or nothing loaded.
@@ -309,6 +312,11 @@ enum WebKitRuntime {
     static var configuration: WebKitWebViewConfiguration.Type? {
         webKitClass("WKWebViewConfiguration", adopting: WebKitWebViewConfiguration.self)
             as? WebKitWebViewConfiguration.Type
+    }
+
+    static var userContentController: WebKitUserContentController.Type? {
+        webKitClass("WKUserContentController", adopting: WebKitUserContentController.self)
+            as? WebKitUserContentController.Type
     }
 
     static var userScript: WebKitUserScript.Type? {
@@ -524,6 +532,12 @@ enum WebKitRuntime {
         dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) != nil
     }
 
+    /// Whether a data store can end the app's network process (`WebKitNetworkProcessEnd`), which
+    /// Visit This Website Anyway needs to end its exceptions at once.
+    static var canEndNetworkProcess: Bool {
+        websiteDataStore != nil && passes("WKWebsiteDataStore", WebKitNetworkProcessEnd.self)
+    }
+
     /// Whether a data store can list its records and remove some of them (Clear Site Data).
     static var canClearSiteData: Bool {
         websiteDataStore != nil && passes("WKWebsiteDataStore", WebKitWebsiteDataRecords.self)
@@ -627,6 +641,16 @@ enum WebKitRuntime {
     static var hoverInteraction: WebKitTextExtractionInteraction.Type? {
         guard #available(tvOS 27.0, *) else { return nil }
         return clickInteraction
+    }
+
+    /// The interaction class for Keyboard mode' trusted keys (`KeyDelivery.webKit` in BrowserCore):
+    /// the same parts as `clickInteraction`, and an interaction that takes the key's name
+    /// (`setText:`, with the key press action, 26.4 in WebKit's headers).
+    static var keyInteraction: WebKitTextExtractionInteraction.Type? {
+        guard let interaction = clickInteraction,
+            class_getInstanceMethod(interaction, NSSelectorFromString("setText:")) != nil
+        else { return nil }
+        return interaction
     }
 }
 
@@ -772,6 +796,9 @@ enum WebKitRuntime {
 @objc protocol WebKitTextExtractionInteraction: NSObjectProtocol {
     @objc(initWithAction:) init(action: Int)
     @objc(setLocation:) func setLocation(_ location: CGPoint)
+    /// The text to type, or the key to press with the key press action (`PageKey.webKitName`).
+    /// Optional: `WebKitRuntime.keyInteraction` checks it.
+    @objc(setText:) optional func setText(_ text: String?)
 }
 
 /// `_WKTextExtractionInteractionResult` (_WKTextExtraction.h), what `_performInteraction:`
@@ -909,6 +936,9 @@ enum WebKitRuntime {
 
 /// `WKUserContentController` (WKUserContentController.h).
 @objc protocol WebKitUserContentController: NSObjectProtocol {
+    /// A controller of its own for a page's window (`BrowserWebView`): the configuration WebKit
+    /// passes for one shares its opener's controller, with the opener's scripts and handlers.
+    @objc(init) init()
     @objc(addUserScript:) func addUserScript(_ userScript: WebKitUserScript)
     @objc(addScriptMessageHandler:name:) func add(_ handler: WebKitScriptMessageHandler, name: String)
     @objc(removeScriptMessageHandlerForName:) func removeScriptMessageHandler(forName name: String)
@@ -971,7 +1001,7 @@ enum WebKitRuntime {
 }
 
 /// `WKUserContentController`'s `removeAllUserScripts` (WKUserContentController.h), checked on its
-/// own: without it pages get no advanced block-list rules.
+/// own: without it pages get no advanced block-list rules and no cookie banner answers.
 @objc protocol WebKitUserScriptRemoval: NSObjectProtocol {
     @objc(removeAllUserScripts) func removeAllUserScripts()
 }
@@ -1031,6 +1061,17 @@ enum WebKitRuntime {
     func fetchDataRecords(ofTypes types: Set<String>, completionHandler: @escaping ([AnyObject]) -> Void)
     @objc(removeDataOfTypes:forDataRecords:completionHandler:)
     func removeData(ofTypes types: Set<String>, for records: [AnyObject], completionHandler: @escaping () -> Void)
+}
+
+/// `WKWebsiteDataStore`'s private `_terminateNetworkProcess` (WKWebsiteDataStorePrivate.h in
+/// WebKit's open source): ends the app's one network process, and with it every connection it
+/// keeps open; WebKit starts a new one for the next load. A certificate exception is asked about
+/// only when a connection opens, so without this a page of the host kept loading over the
+/// connection the exception had opened after Clear History & Website Data ended it (tvOS 27.2
+/// simulator, 2026-12-18: the test server, which keeps connections alive, served four more
+/// loads in eight seconds).
+@objc protocol WebKitNetworkProcessEnd: NSObjectProtocol {
+    @objc(_terminateNetworkProcess) func terminateNetworkProcess()
 }
 
 /// `WKWebsiteDataRecord` (WKWebsiteDataRecord.h): one site's data, named by its registrable
@@ -1358,6 +1399,10 @@ extension WebKitFrameInfo {
         _ webView: WebKitWebView, createWebViewWith configuration: WebKitWebViewConfiguration,
         for action: WebKitNavigationAction, windowFeatures: AnyObject
     ) -> WebKitWebView?
+    /// The page in a web view the delegate returned from the call above called `window.close()`
+    /// (WebKit also asks for a page with one entry in its history).
+    @objc(webViewDidClose:)
+    optional func webViewDidClose(_ webView: WebKitWebView)
     @objc(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:)
     optional func webView(
         _ webView: WebKitWebView, runJavaScriptAlertPanelWithMessage message: String,

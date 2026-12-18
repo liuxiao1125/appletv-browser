@@ -24,13 +24,21 @@ struct Bookmark: Codable, Identifiable, Hashable, LibraryBookmark {
     /// The site's large icon, colour and short name from its manifest (`FavoriteIconStore`);
     /// nil until the site is visited in a normal tab, and not written while nil.
     var icon: FavoriteIcon?
+    /// Open as App (C32): true or nil, as `BackupBookmark` keeps it. Only a favourite opens as an
+    /// app (`isWebApp`).
+    var opensAsApp: Bool?
 
     /// What the tile shows: the site's short name when its manifest gives one, else the title.
     var tileTitle: String { icon?.name ?? title }
 
+    /// A favourite that opens full screen in a tab of its own (`WebApp`).
+    var isWebApp: Bool { isFavorite && opensAsApp == true }
+
     /// As the keep suite keeps it (`BookmarkRows`).
     var stored: BackupBookmark {
-        BackupBookmark(id: id, title: title, url: url, isFavorite: isFavorite, dateAdded: dateAdded, icon: icon)
+        BackupBookmark(
+            id: id, title: title, url: url, isFavorite: isFavorite, dateAdded: dateAdded, icon: icon,
+            opensAsApp: opensAsApp == true)
     }
 }
 
@@ -38,7 +46,7 @@ extension Bookmark {
     init(_ stored: BackupBookmark) {
         self.init(
             id: stored.id, title: stored.title, url: stored.url, isFavorite: stored.isFavorite,
-            dateAdded: stored.dateAdded, icon: stored.icon)
+            dateAdded: stored.dateAdded, icon: stored.icon, opensAsApp: stored.opensAsApp)
     }
 }
 
@@ -119,6 +127,27 @@ final class LibraryStore {
     // MARK: Bookmarks
 
     var favorites: [Bookmark] { bookmarks.filter(\.isFavorite) }
+
+    /// The favourites that open as apps, in the favourites' order: On Launch's choices.
+    var apps: [Bookmark] { bookmarks.filter(\.isWebApp) }
+
+    /// The app favourite `id`, while it is one.
+    func app(_ id: UUID) -> Bookmark? { bookmarks.first { $0.id == id && $0.isWebApp } }
+
+    /// The app favourite whose address is `url`: what a Top Shelf tile made for an app opens.
+    func app(at url: URL) -> Bookmark? {
+        bookmarks.first { $0.isWebApp && $0.url.normalizedForComparison == url.normalizedForComparison }
+    }
+
+    /// Open as App on the start page's tile (C32). Nothing for a bookmark that is gone or no
+    /// favourite: only a favourite opens as an app.
+    func setOpensAsApp(_ on: Bool, for id: UUID) {
+        guard let index = bookmarks.firstIndex(where: { $0.id == id && $0.isFavorite }),
+            bookmarks[index].isWebApp != on
+        else { return }
+        bookmarks[index].opensAsApp = on ? true : nil
+        commit()
+    }
 
     func isBookmarked(_ url: URL?) -> Bool {
         guard let url else { return false }
@@ -393,6 +422,20 @@ final class LibraryStore {
         historyChanged()
     }
 
+    /// The address of every bookmark and favourite of every profile: the active one's as they are
+    /// now, the others' read from their keep suites without opening them. The site icons kept when
+    /// history is cleared (`FaviconStore.removeAll(keeping:)`): the icon folder is shared by every
+    /// profile. Guest keeps no bookmarks and is not in the list.
+    static func everyProfilesBookmarkedPages() -> [URL] {
+        var pages = shared.bookmarks.map(\.url)
+        for profile in Profiles.shared.list.profiles where profile.id != ProfileStorage.current.id {
+            let suite = ProfilePaths(id: profile.id).keepSuiteName(bundleID: ProfileStorage.bundleID)
+            let rows = KeepDefaults.storedValues(inSuite: suite)[Keys.bookmarks] as? Data
+            pages += (BookmarkRows.decode(rows) ?? []).map(\.url)
+        }
+        return pages
+    }
+
     // MARK: Recent Searches
 
     /// Keeps `input`, submitted on the search screen, when it is a search from a normal tab
@@ -488,6 +531,20 @@ final class LibraryStore {
             .map { $0 }
     }
 
+    /// The search screen's completion for `query` (`AddressCompletion.best`), from this profile's
+    /// bookmarks and history. It only reads them: a private tab gets it as it gets Bookmarks and
+    /// History while typing, and writes nothing.
+    func completion(for query: String, now: Date = Date()) -> SiteMatch? {
+        guard let typed = AddressCompletion.typedAddress(query) else { return nil }
+        let saved = bookmarks.filter { AddressCompletion.matches(key: $0.url.normalizedForComparison, typed: typed) }
+            .map {
+                AddressCompletion.Candidate(
+                    id: $0.id, title: $0.title, url: $0.url, visitCount: 0, lastVisited: nil, isBookmark: true)
+            }
+        let visited = store.historyCompletions(typed).map(AddressCompletion.Candidate.init)
+        return AddressCompletion.best(for: query, in: saved + visited, now: now)
+    }
+
     private static func siteMatch(_ entry: HistoryEntry) -> SiteMatch {
         SiteMatch(id: entry.id, title: entry.title, url: entry.url, isBookmark: false)
     }
@@ -531,6 +588,12 @@ final class LibraryStore {
         else {
             bookmarks = stored
             return false
+        }
+        // A bookmark made this run takes the id the next launch reads back (`BookmarkRows.storedIDs`),
+        // so On Launch's app and an app's tab still name it after a relaunch (C32).
+        let ids = BookmarkRows.storedIDs(bookmarks.map(\.id))
+        if ids != bookmarks.map(\.id) {
+            for index in bookmarks.indices { bookmarks[index].id = ids[index] }
         }
         stored = bookmarks
         return true

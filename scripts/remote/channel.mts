@@ -23,15 +23,16 @@ export type Message = { t: string; [field: string]: any };
 
 /** What the TV publishes (RemoteState and RemoteScreen in BrowserRemote); optionals are left out
  *  when empty. */
-export interface Tab { id: string; title: string; url: string; active: boolean }
+export interface Tab { id: string; title: string; url: string; active: boolean; letter?: string; color?: string; darkInk: boolean }
 export interface ScreenControl { l: string; v?: string; h?: string; k: string; f?: boolean; d?: boolean; s?: boolean; x?: boolean }
 export interface Screen { id: number; sections: { title?: string; controls: ScreenControl[] }[] }
 export interface SiteSetting { key: string; value?: string; fallback?: string; enabled: boolean; choices?: string[] }
 export interface State extends Message {
   page?: { title: string; url: string };
   tabs: Tab[];
-  favorites: { id: string; title: string; url: string }[];
-  prompt?: { title?: string; secure: boolean };
+  /** The start page's favourites (StartPageShelf.shownFavorites), each with the tile the TV draws. */
+  favorites: { id: string; title: string; url: string; letter?: string; color: string; darkInk: boolean }[];
+  prompt?: { title?: string; secure: boolean; search?: boolean };
   media?: { title?: string; playing: boolean; time: number; duration?: number; rate: number; native: boolean };
   site?: { name?: string; isPrivate: boolean; zoom: number; settings: SiteSetting[]; actions: Record<string, boolean> };
   screen?: Screen;
@@ -78,19 +79,6 @@ export const sleep = (ms: number): Promise<void> => new Promise((resolve) => set
 export async function fixedWait(ms: number, why: string): Promise<string> {
   await sleep(ms);
   return `a fixed wait of ${ms / 1000} s: ${why}`;
-}
-
-/** The short code the TV shows under the QR code for `code` (ShortCode.of in BrowserRemote). */
-export function shortCodeOf(code: Uint8Array): string {
-  const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-  const digest = createHash('sha512').update(Buffer.concat([Buffer.from('tvremote/v2/short-of'), code])).digest();
-  let value = digest.readBigUInt64BE(0);
-  let text = '';
-  for (let i = 0; i < 7; i++) {
-    text += alphabet[Number(value % 31n)];
-    value /= 31n;
-  }
-  return text;
 }
 
 /** The secret a typed short code stands for (ShortCode.pairing in BrowserRemote). */

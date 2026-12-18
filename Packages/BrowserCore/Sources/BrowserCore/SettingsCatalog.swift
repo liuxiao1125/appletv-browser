@@ -34,7 +34,7 @@ public enum SettingSection: String, Sendable, CaseIterable {
 }
 
 /// A setting the phone may change. The raw value is its id on the wire and, after `settings.`,
-/// its key in the profile's defaults.
+/// its key in the profile's defaults, for each one `isStored` says `BrowserSettings` keeps.
 public enum SettingID: String, Sendable, CaseIterable {
     case searchEngine, searchSuggestions, homePage, showSuggestedSites
     case accentTheme, topShelf
@@ -44,17 +44,22 @@ public enum SettingID: String, Sendable, CaseIterable {
     case rememberSubtitleLanguage, rememberAudioLanguage, rememberSpeed
     case clickThroughLayers, blockRedirects, cookieBanners
     case restoreTabs, tabSwitchMedia
-    case blockAds
-    case cursorSpeed, scrollSpeed, arrowButtons, pointerMode, edgeScrolling, snapToLinks, pageHover
+    case blockAds, blockUnsafeSites
+    case cursorSpeed, scrollSpeed, arrowButtons, pointerMode, edgeScrolling, snapToLinks, hideIdlePointer, pageHover
     case tapToClick, trustedClicks, pictureText
     case historyLimit, clearHistoryOnExit, httpsOnly, globalPrivacyControl, hideNowPlaying, blockAllCookies
+    case allowedSitesOnly, allowedSites
 
     /// The key `BrowserSettings` stores it under.
     public var key: String { "settings." + rawValue }
 
+    /// Whether `BrowserSettings` stores it under `key`. Block Malware & Phishing Sites does not:
+    /// it reads and writes the choices of its block lists (`UnsafeSites`).
+    public var isStored: Bool { self != .blockUnsafeSites }
+
     public var kind: SettingKind {
         switch self {
-        case .homePage: .text
+        case .homePage, .allowedSites: .text
         case .minimumFontSize, .textSize, .defaultZoom, .readAloudSpeed: .number
         case .searchEngine, .accentTheme, .topShelf, .userAgent, .darkPages, .restoreTabs, .pageMargins,
             .tabSwitchMedia, .fullScreenPlayer, .videoStart, .rememberSpeed, .cookieBanners,
@@ -75,11 +80,12 @@ public enum SettingID: String, Sendable, CaseIterable {
             .clickThroughLayers, .blockRedirects:
             .general
         case .restoreTabs, .tabSwitchMedia: .tabs
-        case .blockAds: .adBlocking
-        case .cursorSpeed, .scrollSpeed, .arrowButtons, .pointerMode, .edgeScrolling, .snapToLinks, .pageHover,
-            .tapToClick, .trustedClicks, .pictureText:
+        case .blockAds, .blockUnsafeSites: .adBlocking
+        case .cursorSpeed, .scrollSpeed, .arrowButtons, .pointerMode, .edgeScrolling, .snapToLinks, .hideIdlePointer,
+            .pageHover, .tapToClick, .trustedClicks, .pictureText:
             .siriRemote
-        case .historyLimit, .clearHistoryOnExit, .httpsOnly, .globalPrivacyControl, .hideNowPlaying, .blockAllCookies:
+        case .historyLimit, .clearHistoryOnExit, .httpsOnly, .globalPrivacyControl, .hideNowPlaying, .blockAllCookies,
+            .allowedSitesOnly, .allowedSites:
             .privacy
         }
     }
@@ -91,6 +97,11 @@ public enum SettingID: String, Sendable, CaseIterable {
         default: false
         }
     }
+
+    /// Allowed Websites Only and its list: while the switch is on, a change that loosens them asks
+    /// the phone for the owner profile's PIN, or the profile's own when the owner has none
+    /// (`AllowedSitesGate`), as the TV asks.
+    public var isLocked: Bool { self == .allowedSitesOnly || self == .allowedSites }
 
     /// The Settings screen's row for it: its accessibility identifier after `settings.`.
     public var row: String {
@@ -127,7 +138,11 @@ public enum SettingsCatalog {
         "settings.designGlass": "TEMPORARY Design Options, compared on the TV by the owner. TV only.",
         "settings.checkVideoStreams":
             "Settings > Advanced, the native player's safety switch: turned off only to try a site whose video breaks. TV only.",
+        "settings.showRemotePresses":
+            "Settings > Advanced, a drawing of the remote for screen recordings made on the TV. TV only.",
         "settings.showHints": "Not on the Settings screen: the one-time hints (UI tests turn them off).",
+        "settings.launchApp":
+            "On Launch's app (C32): the phone sets it through On Launch's choices (`restoreTabs`), one per app favourite.",
         "settings.privateBrowsing": "Webby's old switch, read once at launch and removed.",
         "settings.iCloudSync": "A removed switch, deleted at launch.",
         "settings.siteZooms": "The old per-site zoom list, read once and removed.",
@@ -140,6 +155,8 @@ public enum SettingsCatalog {
             "Reader's look: not on the Settings screen; the page menu's Theme sets it while Reader shows.",
         "settings.readerTextSize":
             "Reader's text size: not on the Settings screen; the page menu's Zoom row sets it while Reader shows.",
+        "settings.readerFont":
+            "Reader's typeface: not on the Settings screen; the page menu's Theme sets it while Reader shows.",
         "settings.readAloudVoices":
             "Read Aloud's voice per language: each language is an item of its own (`readAloudVoice.<language>`).",
     ]
@@ -165,6 +182,7 @@ public enum SettingsCatalog {
         "pairedPhone": "Paired phones: the phone remote's own security. TV only.",
         "forgetPairedPhones": "Paired phones: the phone remote's own security. TV only.",
         "forgetPairedPhonesConfirm": "Forget All Phones' question: the phone remote's own security, TV only.",
+        "noPairedPhones": "A status line under the empty Paired Phones list, not a setting.",
         "clearWebsiteData": "Destructive: TV only.",
         "clearCache": "An action, not a value: TV only.",
         "clearHistory": "Destructive: TV only (the Library's History page clears history).",
@@ -174,6 +192,8 @@ public enum SettingsCatalog {
         "myFilters": "My Filters and the lists added by address have their own page in the Library (`filters`).",
         "clearLog": "An action on the diagnostics log: TV only.",
         "checkVideoStreams": "Settings > Advanced, the native player's safety switch: TV only.",
+        "showRemotePresses":
+            "Settings > Advanced, a drawing of the remote for screen recordings made on the TV. TV only.",
         "profile": "Profiles, their PINs and locks: TV only.",
         "addProfile": "Profiles, their PINs and locks: TV only.",
         "askAtLaunch": "Profiles, their PINs and locks: TV only.",

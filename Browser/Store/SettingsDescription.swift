@@ -211,9 +211,14 @@ enum SettingsDescription {
         case .popups:
             return toggle(id, String(localized: "Open Pop-ups in New Tabs"), s, \.openPopupsInNewTab)
         case .restoreTabs:
-            return choice(
-                id, String(localized: "On Launch"), s, \.onLaunch, OnLaunch.allCases.map { ($0.localizedName, $0) },
+            // Last Session, Home Page and each favourite marked Open as App (C32).
+            var item = choice(
+                id, String(localized: "On Launch"), s, \.onLaunch,
+                OnLaunch.choices(apps: LibraryStore.shared.apps.map(\.id)).map { ($0.localizedName, $0) },
                 wire: \.rawValue)
+            item.about = String(
+                localized: "A favorite set to Open as App can open at launch, in front of the last session's tabs.")
+            return item
         case .pageMargins:
             var item = choice(
                 id, String(localized: "Page Margins"), s, \.pageMargins,
@@ -305,6 +310,20 @@ enum SettingsDescription {
                 item.about = String(localized: "This version of tvOS has no content blocker.")
             }
             return item
+        case .blockUnsafeSites:
+            // Not stored by BrowserSettings: it reads and writes its lists' choices, as
+            // Settings > General > Ad Blocking's switch does.
+            let library = BlocklistLibrary.shared
+            return Item(
+                id: id.rawValue, kind: .toggle, title: String(localized: "Block Malware & Phishing Sites"),
+                about: String(
+                    localized:
+                        "Turns the malware and phishing lists below on or off together. Only the lists are downloaded; no address you open is sent anywhere."
+                ),
+                value: .toggle(library.blocksUnsafeSites), enabled: ContentBlocker.isSupported && s.blockAds
+            ) { value in
+                if case .toggle(let on) = value { library.setBlocksUnsafeSites(on) }
+            }
         case .cursorSpeed:
             return choice(
                 id, String(localized: "Pointer Speed"), s, \.cursorSpeed, SettingsView.speeds, wire: { String($0) })
@@ -323,7 +342,7 @@ enum SettingsDescription {
         case .pointerMode:
             var item = choice(
                 id, String(localized: "Pointer Mode"), s, \.pointerMode,
-                PointerMode.allCases.map { ($0.localizedName, $0) }, wire: \.rawValue)
+                PointerMode.profileChoices.map { ($0.localizedName, $0) }, wire: \.rawValue)
             item.about = String(
                 localized:
                     "Smart Focus moves a highlight between links, buttons and fields; Pointer moves a pointer with your thumb, and Click Only with the arrows. Hold Select on a page to switch it to the pointer and back."
@@ -337,6 +356,13 @@ enum SettingsDescription {
             return toggle(
                 id, String(localized: "Snap to Links"), s, \.snapToLinks,
                 about: String(localized: "When the pointer stops near a link or button, it moves onto it."))
+        case .hideIdlePointer:
+            return toggle(
+                id, String(localized: "Hide Pointer When Idle"), s, \.hideIdlePointer,
+                about: String(
+                    localized:
+                        "The pointer fades after 5 seconds without a move. A move brings it back; so does the next press of Select, which then clicks nothing."
+                ))
         case .tapToClick:
             return toggle(
                 id, String(localized: "Tap to Click"), s, \.tapToClick,
@@ -403,6 +429,20 @@ enum SettingsDescription {
                 about: String(localized: "No site can set a cookie, so sign-ins stop working."))
             item.enabled = WebKitRuntime.canBlockCookies
             return item
+        case .allowedSitesOnly:
+            return toggle(
+                id, String(localized: "Allowed Websites Only"), s, \.allowedSitesOnly,
+                about: String(
+                    localized: "This profile's tabs open only the websites on the list, private tabs too.")
+                    + " " + AllowedSitesLock.note())
+        case .allowedSites:
+            return Item(
+                id: id.rawValue, kind: .text, title: String(localized: "Allowed Websites"),
+                about: String(localized: "Websites separated by commas: example.com opens its subdomains too."),
+                value: .text(s.allowedSites.joined(separator: ", "))
+            ) { value in
+                if case .text(let text) = value { s.allowedSites = AllowedSites(text: text).lines }
+            }
         }
     }
 

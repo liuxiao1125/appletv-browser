@@ -13,11 +13,14 @@
 //  few used codes are remembered (in memory) so a phone holding one, a photo of an old QR code,
 //  is told the code was used rather than that the TV forgot it. A code also changes every minute
 //  on screen (`CodeSchedule`); the one a rotation replaced still enrols for a short grace
-//  (`graceCode`), for a camera that was reading it as it changed. Each code also has a short code
-//  for typing (`ShortCode`), made from it: it opens the same kind of session, and is used up,
-//  rotated and expired with it; a phone that pairs with it waits for the TV's approval
-//  (`RemoteServer.approve`). A paired phone can also ask for a transfer secret (`issueTransfer`):
+//  (`graceCode`), for a camera that was reading it as it changed. The code to type instead
+//  (`ShortCode`) is made from a secret of its own (`typedCode`), with its own longer schedule and
+//  grace (`typedGraceCode`, C59), so someone typing it on a phone for the first time is not
+//  overtaken by the QR code's minute; it is one-time too, and a phone that pairs with it waits for
+//  the TV's approval (`RemoteServer.approve`). A paired phone can also ask for a transfer secret (`issueTransfer`):
 //  one-time, ten minutes, for the Home Screen copy of its page to pair as a phone of its own.
+//  Each phone also keeps the mark of the browser it pairs from (`BrowserMark`), so a browser that
+//  lost its storage and pairs again replaces its old entry (`RemoteServer`).
 //
 
 import Foundation
@@ -37,6 +40,12 @@ public struct RemoteKeys: Sendable {
 
     /// The code's secret: it enrols a phone and does nothing else.
     public private(set) var code: RemotePairing
+    /// The typed code's secret: the TV shows `ShortCode.of` it, and only that short code enrols.
+    public private(set) var typedCode: RemotePairing
+    /// The typed code the last typed rotation replaced: it still enrols until `typedGraceUntil`.
+    public private(set) var typedGraceCode: RemotePairing?
+    /// The end of `typedGraceCode`'s grace, on the caller's clock.
+    public private(set) var typedGraceUntil: Double = 0
     /// Each enrolled phone's credential, by its id.
     public private(set) var phones: [String: RemotePairing]
     /// Codes a phone enrolled with, newest last; they open nothing.
@@ -47,6 +56,9 @@ public struct RemoteKeys: Sendable {
     public private(set) var graceUntil: Double = 0
     /// Open transfer secrets, by id: each pairs one Home Screen copy until it expires.
     public private(set) var transfers: [String: Transfer] = [:]
+    /// The browser each phone enrolled or last connected from, as `BrowserMark.digest`, by phone id.
+    /// At most one phone has a given mark.
+    public private(set) var marks: [String: String]
 
     public struct Transfer: Sendable, Equatable {
         public let secret: RemotePairing
@@ -56,10 +68,16 @@ public struct RemoteKeys: Sendable {
         public let phone: String
     }
 
-    public init(code: RemotePairing, phones: [String: RemotePairing] = [:], usedCodes: [RemotePairing] = []) {
+    public init(
+        code: RemotePairing, typedCode: RemotePairing = .generate(), phones: [String: RemotePairing] = [:],
+        usedCodes: [RemotePairing] = [], marks: [String: String] = [:]
+    ) {
         self.code = code
+        self.typedCode = typedCode
         self.phones = phones
         self.usedCodes = Array(usedCodes.suffix(Self.maxUsedCodes))
+        self.marks = [:]
+        for (id, mark) in marks.sorted(by: { $0.key < $1.key }) where phones[id] != nil { setMark(mark, for: id) }
     }
 
     /// Who a session's token belongs to.
@@ -68,6 +86,10 @@ public struct RemoteKeys: Sendable {
         case code
         /// The code a rotation just replaced, within its grace: the same as `code`.
         case graceCode
+        /// The typed code on screen, typed: the session may only enrol, and waits for the TV.
+        case typedCode
+        /// The typed code a typed rotation replaced, within its grace: the same as `typedCode`.
+        case typedGraceCode
         case phone(String)
         /// A code a phone already enrolled with: the session is refused, saying so.
         case usedCode
@@ -100,8 +122,10 @@ public struct RemoteKeys: Sendable {
             check(ShortCode.pairing(ShortCode.of(code)), holder, short: true)
         }
         for used in usedCodes { checkCode(used, .usedCode) }
-        if let graceCode { checkCode(graceCode, .graceCode) }
-        checkCode(code, .code)
+        if let graceCode { check(graceCode, .graceCode, short: false) }
+        check(code, .code, short: false)
+        if let typedGraceCode { check(ShortCode.pairing(ShortCode.of(typedGraceCode)), .typedGraceCode, short: true) }
+        check(ShortCode.pairing(ShortCode.of(typedCode)), .typedCode, short: true)
         for (id, transfer) in transfers.sorted(by: { $0.key < $1.key }) {
             check(transfer.secret, .transfer(id), short: false)
         }
@@ -112,19 +136,17 @@ public struct RemoteKeys: Sendable {
     /// The holder of `token` (`match`).
     public func holder(of token: String) -> Holder? { match(token)?.holder }
 
-    /// The key that seals a holder's WebSocket messages; `short` for a session opened with the
-    /// typed code.
-    public func pairing(for holder: Holder, short: Bool = false) -> RemotePairing? {
-        let pairing: RemotePairing? =
-            switch holder {
-            case .code: code
-            case .graceCode: graceCode
-            case .phone(let id): phones[id]
-            case .transfer(let id): transfers[id]?.secret
-            case .usedCode, .pending: nil
-            }
-        guard short, let pairing, holder == .code || holder == .graceCode else { return pairing }
-        return ShortCode.pairing(ShortCode.of(pairing))
+    /// The key that seals a holder's WebSocket messages: for a typed code's holder, the short code's.
+    public func pairing(for holder: Holder) -> RemotePairing? {
+        switch holder {
+        case .code: code
+        case .graceCode: graceCode
+        case .typedCode: ShortCode.pairing(ShortCode.of(typedCode))
+        case .typedGraceCode: typedGraceCode.map { ShortCode.pairing(ShortCode.of($0)) }
+        case .phone(let id): phones[id]
+        case .transfer(let id): transfers[id]?.secret
+        case .usedCode, .pending: nil
+        }
     }
 
     /// A new phone with a random id and credential, enrolled with the code `holder` names, which is
@@ -138,9 +160,9 @@ public struct RemoteKeys: Sendable {
         return (id, credential, used, code)
     }
 
-    /// Uses up the code `holder` names and remembers it as used: the code on screen is replaced by
-    /// a new one, the grace code or a transfer secret just ends. Returns the used secret and the
-    /// code on screen afterwards; nil when `holder` is not a code that enrols.
+    /// Uses up the code `holder` names and remembers it as used: the code on screen (QR or typed) is
+    /// replaced by a new one, a grace code or a transfer secret just ends. Returns the used secret
+    /// and the code of that kind on screen afterwards; nil when `holder` is not a code that enrols.
     public mutating func consume(_ holder: Holder) -> (used: RemotePairing, code: RemotePairing)? {
         let used: RemotePairing
         switch holder {
@@ -151,6 +173,17 @@ public struct RemoteKeys: Sendable {
             guard let graceCode else { return nil }
             used = graceCode
             self.graceCode = nil
+        case .typedCode:
+            used = typedCode
+            typedCode = RemotePairing.generate()
+            usedCodes = Array((usedCodes + [used]).suffix(Self.maxUsedCodes))
+            return (used, typedCode)
+        case .typedGraceCode:
+            guard let typedGraceCode else { return nil }
+            used = typedGraceCode
+            self.typedGraceCode = nil
+            usedCodes = Array((usedCodes + [used]).suffix(Self.maxUsedCodes))
+            return (used, typedCode)
         case .transfer(let id):
             guard let transfer = transfers.removeValue(forKey: id) else { return nil }
             used = transfer.secret
@@ -161,14 +194,31 @@ public struct RemoteKeys: Sendable {
         return (used, code)
     }
 
-    /// A new phone with a random id and credential; nil when `maxPhones` are paired.
-    public mutating func addPhone() -> (id: String, credential: RemotePairing)? {
+    /// A new phone with a random id and credential, from the browser `mark` names when the session
+    /// carried one; nil when `maxPhones` are paired.
+    public mutating func addPhone(mark: String? = nil) -> (id: String, credential: RemotePairing)? {
         guard phones.count < Self.maxPhones else { return nil }
         var id: String
         repeat { id = Base64URL.encode(RemoteChannel.randomBytes(9)) } while phones[id] != nil
         let credential = RemotePairing.generate()
         phones[id] = credential
+        if let mark { setMark(mark, for: id) }
         return (id, credential)
+    }
+
+    /// The phone that enrolled or last connected from the browser `mark` names.
+    public func phone(marked mark: String) -> String? {
+        marks.first { $0.value == mark }?.key
+    }
+
+    /// Phone `id` connects from the browser `mark` names: the mark moves to it from any other phone,
+    /// since one browser holds one pairing per TV page. False when nothing changed.
+    @discardableResult
+    public mutating func setMark(_ mark: String, for id: String) -> Bool {
+        guard phones[id] != nil, marks[id] != mark else { return false }
+        marks = marks.filter { $0.value != mark }
+        marks[id] = mark
+        return true
     }
 
     /// A transfer secret for `phone`'s Home Screen copy, valid until `until`. It replaces one the
@@ -197,24 +247,47 @@ public struct RemoteKeys: Sendable {
         code = newCode
     }
 
-    /// Ends the grace code's grace once `now` has reached it; true when it ended now.
+    /// The typed code's rotation on screen: `newCode` replaces it, and the old one still enrols
+    /// until `until`.
+    public mutating func rotateTyped(to newCode: RemotePairing, graceUntil until: Double) {
+        typedGraceCode = typedCode
+        typedGraceUntil = until
+        typedCode = newCode
+    }
+
+    /// Ends the grace of each grace code (QR and typed) once `now` has reached it; true when one
+    /// ended now.
     public mutating func endGrace(at now: Double) -> Bool {
-        guard graceCode != nil, now >= graceUntil else { return false }
-        graceCode = nil
-        return true
+        var ended = false
+        if graceCode != nil, now >= graceUntil {
+            graceCode = nil
+            ended = true
+        }
+        if typedGraceCode != nil, now >= typedGraceUntil {
+            typedGraceCode = nil
+            ended = true
+        }
+        return ended
     }
 
     /// Revokes one phone, and any transfer secret it asked for.
     public mutating func remove(_ id: String) {
         phones[id] = nil
+        marks[id] = nil
         transfers = transfers.filter { $0.value.phone != id }
     }
 
-    /// A new code: the old one no longer enrols, nor does a grace code. Enrolled phones keep their
-    /// credentials.
+    /// A new QR code: the old one no longer enrols, nor does its grace code. Enrolled phones keep
+    /// their credentials.
     public mutating func replaceCode(with code: RemotePairing) {
         self.code = code
         graceCode = nil
+    }
+
+    /// A new typed code: the old one no longer enrols, nor does its grace code.
+    public mutating func replaceTypedCode(with code: RemotePairing) {
+        typedCode = code
+        typedGraceCode = nil
     }
 
     /// What a phone calls itself (`enrol`'s `name`): control characters read as spaces, spaces
@@ -249,13 +322,20 @@ public struct PhoneDetails: Sendable, Equatable {
     /// The Home Screen copy of the page, not a browser tab.
     public var homeScreen: Bool
     public var address: String?
+    /// The browser it enrolled from (`BrowserMark.digest`), when its session carried the cookie;
+    /// set by the server, never by the phone's message.
+    public var mark: String?
 
-    public init(name: String, os: String = "", browser: String = "", homeScreen: Bool = false, address: String? = nil) {
+    public init(
+        name: String, os: String = "", browser: String = "", homeScreen: Bool = false, address: String? = nil,
+        mark: String? = nil
+    ) {
         self.name = name
         self.os = os
         self.browser = browser
         self.homeScreen = homeScreen
         self.address = address
+        self.mark = mark
     }
 
     /// From an `enrol` message and the address the session came from.

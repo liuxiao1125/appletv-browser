@@ -22,10 +22,13 @@ enum TestMode {
     static let appearance: AppearanceChoice? = nil
     static let siriOnReturn: SiriCommand? = nil
     static let downAsSwipe = false
+    static let thirdPartyProbe = false
     static let tabs = 0
     static let tabPages: String? = nil
     static let idleTabSeconds: TimeInterval? = nil
+    static let pointerIdleSeconds: TimeInterval? = nil
     static let freshUpdates = false
+    static let noRemoteGuide = false
     static let webGPU = false
     static let noColorFilter = false
     static let noUserStyleSheets = false
@@ -39,6 +42,8 @@ enum TestMode {
     static let logPresses = false
     static let move: String? = nil
     static let bookmarks = 0
+    static let webApp: URL? = nil
+    static let launchWebApp = false
     static let history = false
     static let localOnly = false
     static func allows(_ url: URL?) -> Bool { true }

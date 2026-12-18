@@ -730,7 +730,10 @@ Results from 2026-11-07 (Release build, tvOS 27.2) follow each item.
     test profile, open a page: "Press Play/Pause for the toolbar" shows at
     the foot for 6 s and reads from the couch; a second page and a relaunch
     show it no more. No Remote Controls Guide opens at the profile's first
-    launch. Settings > Siri Remote > Remote Controls Guide fits the screen
+    launch. After a fresh install the first launch opens the short guide
+    to the remote (C58) once: it reads from the couch, OK closes it, and a
+    relaunch or a new profile does not show it again. Settings > Siri
+    Remote > Remote Controls Guide is that page's first row, fits the screen
     in English and Turkish, and Play/Pause on it raises the toolbar.
     Settings > Phone Remote > Pair a Phone shows the code; Share > Send to
     Phone with no phone connected opens the same screen. Delete the test
@@ -1017,6 +1020,447 @@ Results from 2026-11-07 (Release build, tvOS 27.2) follow each item.
        Page closes the player and the page's player tries it.
     f. Page 1p's `player-only` again, as in item 83c2: no Play Without
        Checking anywhere, and the video plays.
+88. **A player frame's wrapper and subtitles the page fetched**
+    (2026-12-16; about ten minutes; [engine.md](engine.md#video)). In a
+    private tab, with the test server reachable from the TV:
+    a. Test page `/wrapped-player?decoy=1`: press Full screen. The native
+       player opens with the frame's film and its English line ("First
+       subtitle line"), not the small muted video above. Menu goes back
+       to the page. The log says `Page full screen on a frame's wrapper:
+       took the video of a frame inside`.
+    b. Test page `/fetched-subtitles`, then `?framed=1&via=xhr&file=srt`:
+       Play Video. The player starts with the page's line ("Fetched line
+       one", or "Fetched SubRip line"), and the Subtitles menu lists one
+       Subtitles entry, no thumbnails file. The log says `the page
+       fetched 1 subtitle file(s); 1 offered`.
+    c. A film site whose embedded player draws its own subtitles, with
+       Full Screen Like an iPhone on: start the film from the site's play
+       button. The Subtitles menu lists the site's language once. Then
+       This Site > Full Screen Like an iPhone > Off, reload, start again:
+       the subtitles still show, now as a fetched file. Put the setting
+       back.
+    d. The same film site with When You Start a Video set to Open the
+       Native Player: start the film from the site's play button. The
+       player opens at once, and its subtitles show without the Subtitles
+       menu; the log says `page subtitle track(s), starts on one: shown
+       on begin`. After Off was picked in the player for another video,
+       it opens without them and the log says `starts off: remembered
+       Off`: a remembered Off stays off (owner, 2026-12-17).
+
+89. **Select held in the native player** (2026-12-17; about five
+    minutes; [remote-controls.md](remote-controls.md#in-the-native-player)).
+    In a private tab, test page 1 (`/video`): Play Video, and wait until
+    the transport bar has gone.
+    a. Hold the clickpad's centre for about 3 s (from `atv.py`:
+       `key:select:hold:3`). The video plays at
+       double speed with a "2×" badge in the top corner; let go and it
+       plays on at normal speed with the badge gone. The log says
+       `Native player: 2× while Select is held` and `Select let go, back
+       to 1×`.
+    b. A short click still does what AVKit does (pause, with the
+       transport bar). A hold while the bar shows or the video is paused
+       does not speed it up.
+    c. The speed menu at 1.5×, then a hold: back to 1.5× at the release.
+       Put the speed back.
+    d. Holding on the clickpad's left or right edge still scans as AVKit
+       does; only the centre holds for 2×.
+90. **A sign-in pop-up answers the page that opened it** (2026-12-17;
+    about ten minutes; [engine.md](engine.md#page-scripts), New windows).
+    A person does this with their own account; agents enter no
+    credentials and create no accounts.
+    a. Test page 10d (`/popup-window?other=1`), then `?kind=blank&other=1`:
+       Select on Sign in. A new tab shows "Answered the opener", closes a
+       second later, and the page that opened it is back on screen. The
+       server's `/popup-window/state` lists `opened` with
+       `returned=object`, `message` with `data=signed-in` and
+       `fromWindow=true`, `closed`, and `visible` last.
+    b. On a site that offers "Sign in with Google" (or Apple, or another
+       provider) in a pop-up: choose it, sign in in the new tab, and
+       note whether the window closes by itself and the site shows you
+       signed in without a reload. Note the site (in private notes, not
+       here) and what happened if it stalls.
+    c. The same button again, then Back on the window's first page before
+       signing in: the window's tab closes, the site is on screen, and
+       the site says the sign-in was cancelled or offers it again.
+    d. In a private tab: the window is private too (the tab shows the
+       private look) and after it closes no history entry remains.
+91. **Block Malware & Phishing Sites** (2026-12-17, simulator only; about
+    ten minutes; [engine.md](engine.md#block-malware--phishing-sites)).
+    a. After installing the build, the log's first refresh fetches
+       `urlhaus-1` and `curben-phishing` and converts and compiles the
+       `badware` group (`Converted block list group badware …`, then its
+       compile). Note both times: the estimate is 2.9 to 4.0 s for the
+       compile, and the comparison's runner-up (the phishing list's
+       domain-only build, a third of the rules) is the answer if it is
+       much more.
+    b. Settings > General > Ad Blocking shows the switch on. Turn it off:
+       the three lists under Malware and Scams go off, the others stay.
+       Turn it on again.
+    c. In a private tab, open a host from the day's phishing list (from
+       `Caches/Blocklists/lists/curben-phishing.txt`, never typed into a
+       normal tab): the blocked page leads with "This website is on a
+       list of sites that spread malware, steal passwords or cheat
+       people." Go Back.
+
+92. **AdGuard Popup Blocker's own buttons** (2026-12-17; about ten
+    minutes). Turn on Settings > General > Userscripts > AdGuard Popup
+    Blocker. In a private tab, test page 21 (`/popups?hijack=1`): click
+    the text in the middle, and the blocker's notice shows at the top
+    right (`popups-hijack-returned=object` in the server log). It folds
+    away after 10 s unless the pointer rests on it.
+    a. Reach its controls with the remote: smart focus (hold Select to
+       leave the pointer, then Up, Right, Down) and the pointer.
+    b. Continue Blocking: the notice goes. The close button folds it to
+       the shield; the shield opens it again.
+    c. Options > Show `<address>`: the blocked window opens as a new tab.
+    d. Options > Allow popups for `<host>`: "Settings saved"; after a
+       reload a click opens one tab (`popups-hijack-returned=null`), and
+       again after a relaunch (a normal tab; remove the site afterwards).
+    e. Options > Don't show this message: the next click is blocked with
+       no notice. Options > Manage preferences opens AdGuard's options
+       page in a new tab.
+    Turn Popup Blocker off again.
+
+93. **A form that posts into a new window** (2026-12-17; about ten
+    minutes; [engine.md](engine.md#page-scripts), New windows). Use a
+    private tab.
+    a. Test page 10e (`/popup-form`): Select on Pay. A new tab opens and
+       reads "Received POST item=remote-batteries&qty=2". The server's
+       `/popup-form/state` lists `request` with `method=POST` and
+       `child` with `opener=null`. Back on the new tab's first page
+       closes it and the Pay page shows again.
+    b. `/popup-form?rel=opener`, then `/popup-form?target=shop`: the same
+       text, and the state adds `opener=object` and `message` with
+       `data=posted`.
+    c. `/popup-form?rel=noreferrer`: the same text; the state's `request`
+       has an empty `referer` and `opener=null`.
+    d. If you know a small shop whose "Add to Cart" button opens the
+       payment provider's cart in a new tab: press it and note whether
+       the cart shows the item (it showed an empty cart or the
+       provider's home page before). Note the shop in private notes, not
+       here. Close the cart tab without paying.
+94. **The search screen during the first launch's block lists**
+    (2026-12-17, simulator only; about five minutes;
+    [bug](bugs/2026-12-17-search-screen-blank-at-first-launch.md)). Needs
+    a fresh install, so use a build you can put back afterwards.
+    a. Delete the app, install it, open it. Within 30 s, Up to the
+       address field and Select. Note the seconds until the keyboard
+       shows. The diagnostics log's "Converting block list group" lines
+       say whether the lists were still being made.
+    b. Once the log says "Block lists ready" for the last time, Back,
+       then Select on the address field again and note the seconds. The
+       simulator, on a loaded Mac, took one to three seconds both ways
+       with the app idle; more than a second on the TV is worth a new
+       bug.
+95. **Long seeks on the film site's source B** (2026-12-17; about twenty
+    minutes; docs/bugs/2026-12-05-film-source-stalls-after-seek.md). A
+    private tab, Check Video Streams on, the app launched with
+    `-WBMediaAddressLog YES`.
+    a. Test page 1i (`/iframe-seek`; its first load starts a two-minute
+       render, so open it once and wait):
+       from the phone remote, skip +600 and -300, then seek to 3000,
+       1000 and 3300. Each plays on within a few seconds, and the log has
+       no `Native player loader: the same` line.
+    b. Source B, the same seeks as in 83d, three times over. Note each
+       freeze and whether the player came back by itself. Read the log:
+       a loop now shows as `the same segment asked for more than 10 times
+       in a second`, then one line with its count. Note those lines and
+       the address log's segments around them (by name, no host).
+    c. Turn Check Video Streams off and repeat b. A freeze here leaves no
+       guard line: note it as AVFoundation's own.
+    Since 2026-12-18 source B's stream is a `.txt` master on one of
+    source A's numbered media hosts, with `.jpg` segments over five hosts
+    ([bug](bugs/2026-12-18-play-video-clicks-the-icon-container.md)): page
+    1i still copies the old shape, so b says more about the site than a.
+96. **The page-world proxies and a web component's film in Now Playing**
+    (2026-12-18, simulator only; about ten minutes;
+    docs/bugs/2026-11-21-video-bridge-names-identify-browser.md,
+    docs/bugs/2026-12-18-now-playing-misses-shadow-root-videos.md).
+    a. Test page 12h (`/browser-names?video=1`): `source=[]`, and
+       `replaced` lists the shim's eight functions as before. Select on its
+       video opens the native player; Menu brings the page back.
+    b. Test page `/shadow-video?kind=closed`: Select plays the film in the
+       native player; Menu, then Play/Pause on the remote pauses and plays
+       the film in the page, and Control Center's Now Playing shows the
+       page while it plays. The phone remote's Now Playing shows the film
+       and its Play/Pause works. The TV stays awake through a minute of it.
+97. **Play Video on the film site's source B, film not started**
+    (2026-12-18, simulator only; about five minutes;
+    [bug](bugs/2026-12-18-play-video-clicks-the-icon-container.md)). A
+    private tab.
+    a. Open the film page, choose source B and Select on the cover, so
+       the player shows its big play icon. Without starting the film,
+       Play Video in the toolbar. The native player opens on the film
+       within ten seconds; the log has `Clicked the video's play control
+       for a source`, then `Native player request`.
+    b. Test page 2c with `?kind=nested`: Play Video opens the clip in the
+       native player.
+98. **Why a video stays with the site, and Play Stream Address**
+    (2026-12-18, simulator only; about ten minutes; C22).
+    a. On a page whose video is protected (a streaming service's free
+       trailer page, signed out), make the page's player full screen
+       with its own button. A toast says `This video is protected, so
+       only the site's player can play it.`, readable from the couch,
+       and the site's player keeps playing.
+    b. On the test server's index page, from the phone's Media tab,
+       paste the server's `/test.mp4` address into Play Stream Address and
+       Play in the TV's Player. The TV's player opens it within a few
+       seconds; Back closes it and the page is as it was.
+    c. The same with an address that is not one (`hello`): the button
+       stays off. Note how long the paste takes with the phone's
+       keyboard on the TV's network.
+99. **Visit This Website Anyway** (2026-12-18, simulator only; about ten
+    minutes; [engine.md](engine.md#visit-this-website-anyway)). Start the
+    test server on the Mac (its self-signed port is one above the http
+    one). Never use a real device of the home network for this.
+    a. In a normal tab, open `https://<mac-lan-ip>:<https-port>/cert-visit`.
+       "This Connection Is Not Secure" shows with Go Back focused and
+       Show Details. Show Details, then Visit This Website Anyway (Go Back
+       focused again): the page opens and reads "Reported.", and the
+       toolbar shows the warning sign with Not Secure. Note whether the
+       Siri Remote's clickpad makes either press easy to make by mistake.
+    b. The same address in a private tab: Go Back only.
+    c. Settings > Privacy > Clear History & Website Data, then reload the
+       page in the normal tab: the screen asks again (the app ends
+       WebKit's network process for this). Note it if the page loads
+       instead.
+    d. Quit the app from the app switcher and open the address again: the
+       screen asks again.
+100. **Video Streams** (2026-12-18, simulator only; about ten minutes;
+    C20). A private tab.
+    a. Test page `/stream-choice` from the Mac's test server: once it
+       says `ready=1`, open the page menu. Video Streams is above Zoom;
+       its sheet opens within four seconds and lists the film
+       (`1:30:00 · 720p`) above the trailer (`2:00`), with no 30-second
+       pre-roll. The rows read from the couch. Pick the film: the
+       native player plays it.
+    b. On the same page, Play Video: the pre-roll plays. Pause and open
+       Video Streams in the transport bar: the pre-roll's row says
+       `Playing now`. Pick the film: the player closes and opens again on
+       the film, with no sound from the page in between.
+    c. On the film site, a film with an ad before it: Video Streams in
+       the page menu while the ad plays. Note whether the film is the
+       first row, how long the sheet takes, and whether the film plays
+       from its start.
+101. **Page players' subtitle lists and Skip Intro in a player frame**
+    (2026-12-18, simulator only; about fifteen minutes;
+    [engine.md](engine.md#video), "Caption lists of page players";
+    [The page menu](engine.md#the-page-menu)). In a private tab, with
+    the test server reachable from the TV:
+    a. Test page 2s (`/player-captions?player=jw&framed=1`), then
+       `player=videojs` and `player=playerjs`: Play Video. The player
+       starts on Türkçe ("Turkish player line"), and its Subtitles menu
+       lists English and Türkçe once each; English shows "English player
+       line". The log says `the page's player (jw) lists 2 subtitle
+       file(s); 2 offered`.
+    b. The film site, with Full Screen Like an iPhone on: start a film
+       with Turkish and English subtitles from the site's play button.
+       The Subtitles menu lists both languages once, by the site's names,
+       and English shows its lines. Note what the log says after
+       `the page's player`; if it lists nothing, the site's player is not
+       a JW Player the reader finds.
+    c. Test page 2l with `?framed=1`: open the page menu. Skip Intro and
+       Next Episode are offered, no Skip Ad; Skip Intro reports
+       `pressed=frame-intro`.
+    d. An episode on the film site at its intro, or at its end screen:
+       open the page menu. Skip Intro or Next Episode is offered when the
+       site's player shows one, and pressing it skips (with Trusted
+       Clicks on, then off in Settings > Siri Remote; put it back).
+102. **Pointer Mode Keyboard** (2026-12-18, simulator only; about ten
+     minutes; [remote-controls.md](remote-controls.md#keyboard-mode)).
+     Test page 52 (`/keys?focus=button`), then a site with its own TV
+     layout. This Site > Pointer Mode > Keyboard.
+     a. Each arrow lists one keydown and one keyup. Hold Down for 2 s:
+        note how fast the keydowns come and whether the page runs on
+        after the release (it must not).
+     b. Swipe slowly and quickly: each 260 touch points is one arrow. Note
+        whether that is too much or too little travel for a TV layout.
+     c. Select: an Enter that clicks the focused button. Play/Pause
+        raises the toolbar, Back works, a held Select brings the pointer
+        with a toast, and the next page of the site is in Keyboard again.
+     d. On the TV layout site: move around its grid with the arrows and
+        open an item with Select. Note the site's kind (no name) and
+        whether it needed trusted keys (Trusted Clicks on) to react.
+103. **Hide Pointer When Idle** (2026-12-18, simulator only; about five
+     minutes; [remote-controls.md](remote-controls.md#pointer-auto-hide)).
+     Test page 52 (`/keys`), Pointer Mode Pointer, the setting on.
+     a. Leave the remote for 5 s: the pointer fades out over about half a
+        second. Note whether 5 s feels too short while reading a page.
+     b. Press Select: the pointer comes back and the button's count stays
+        the same; the next Select clicks it. The log says `Select brought
+        the faded pointer back, no click`.
+     c. Fade it again, then touch the clickpad: it comes back as the
+        thumb moves. Open the page menu and wait 10 s: no fade under it.
+104. **Third-Party Requests** (2026-12-18, simulator only; about fifteen
+     minutes; [engine.md](engine.md#third-party-requests)). Launch once
+     with `-WBThirdPartyProbe YES` after the block lists are ready.
+     a. The log's `Third-party probe:` lines give the compile time of one
+        site's list, of the video preset with ten hosts, and of one list
+        for 1, 100 and 1,000 sites. Note them; the simulator's are in the
+        candidate file (C26). More than 100 ms for one site's list is
+        worth a note, since a navigation waits up to 2 s for it.
+     b. Test page `/third-party` on the Mac's address. This Site > Third-
+        Party Requests > Block: after the panel closes the page shows
+        `blocked` for the picture, script, fetch and playlist from the
+        Mac's other name. Hosts lists that name; switch it on, and after
+        the reload all four show `ok`.
+     c. Block, Allow Video: the playlist shows `ok`, the rest `blocked`.
+     d. On a video site the owner uses, Block, Allow Video over a playing
+        video: note the hosts it added, whether the video plays after the
+        reload, and what Hosts lists as blocked. Note the site in private
+        notes, not here.
+105. **Allowed Websites Only** (2026-12-18, simulator only; about ten
+     minutes; [engine.md](engine.md#allowed-websites)). In a test profile
+     with a PIN, with a PIN on the owner profile too.
+     a. Settings > Privacy: add `example.com` to Allowed Websites, turn the
+        switch on. A favourite on another site shows "This Website Isn't
+        Allowed" with Go Back and Edit Address; `www.example.com` opens.
+     b. Typing a search shows the same screen; with the engine's host on
+        the list it searches.
+     c. A private tab follows the same list.
+     d. The footer names the owner profile. Turn the switch off: the
+        owner's PIN pad asks, titled "Change Allowed Websites". The test
+        profile's own PIN is refused and leaves it on; the owner's turns
+        it off.
+     e. From the phone, Open of a site not on the list: the TV shows the
+        blocked screen. On the phone's Settings page, turning the switch
+        off asks for the PIN on the phone. Turn it off and delete the
+        test profile.
+106. **Favourites as apps** (2026-12-18, simulator only; about ten
+     minutes; DESIGN.md, When the toolbar shows). With a site that has a
+     TV layout among the favourites.
+     a. Hold Select on its start page tile: Open as App, then Select on
+        the tile. The page fills the screen, no pill while it loads. The
+        site's own menus at its edges answer Up and Left; the sidebar
+        does not open.
+     b. Back on the app's first page brings the toolbar; Back again
+        leaves the app. Play/Pause brings the toolbar from any page of it.
+     c. Open another favourite, then the app again: its tab comes back
+        where it was, without a reload.
+     d. A sign-in on another site inside the app shows the pill with that
+        site's name; back on the app's site the pill goes.
+     e. Settings > Tabs > On Launch lists the app by its tile's name.
+        Choose it, quit the app from the app switcher and open it: the app
+        is in front, the other tabs are still there.
+     f. With the Top Shelf showing favourites, the app's tile there opens it
+        as the app. On the phone, Edit on the favourite shows Open as App
+        on; turn it off and the tile opens a normal tab again.
+107. **Leave This Site** (2026-12-18, simulator only; about five minutes;
+     [engine.md](engine.md#tab-history)). A fresh profile, a page on one
+     site, then a single-page site the owner uses (a video site's views).
+     a. Open four or five views on the single-page site, then press Back
+        once: the hint "To leave this site at once, hold Select on Back in
+        the toolbar, then Leave This Site" shows once; Back again does not
+        show it.
+     b. Hold Select on the toolbar's Back: Tab History shows Leave This
+        Site beside its search field. Select it: the page from the first
+        site opens, and Back from there leaves the tab's history as Tab
+        History drew it.
+     c. On a site where one Back already leaves, Tab History shows no
+        Leave This Site. From the phone, a held Back opens Tab History and
+        the screen list names Leave This Site without the site.
+108. **Links into the app** (2026-12-18, simulator only; about five
+     minutes; [README](../README.md#links-into-the-app)). From the Mac,
+     `xcrun devicectl device process launch --device <the TV>
+     --payload-url "<link>" "$(scripts/bundle-id.sh)"`, or a launcher that
+     opens URLs.
+     a. `appletvbrowser://search?q=weather%20today`: a search with the
+        profile's engine, in the start page's tab or a new tab.
+     b. `appletvbrowser://open?url=https%3A%2F%2Fexample.com%2F`: the page
+        opens. With the profile picker up, both wait for the profile chosen
+        and its PIN.
+     c. `appletvbrowser://search?q=` opens nothing.
+109. **Mouse mode and the round trip** (2026-12-18, simulator only; about
+     ten minutes; [remote.md](remote.md#the-panel)). The panel in Safari,
+     Chrome and Firefox on a Mac, and on a phone, on the home network.
+     a. On the Mac, the pad's hint names the mouse. Moving over the pad
+        moves the TV's pointer; a click clicks; the wheel scrolls a page;
+        a trackpad's two-finger scroll does too.
+     b. Capture Mouse: the browser's own lock notice shows, the Mac's
+        pointer stops, long moves reach the screen's far edge. Esc lets
+        go and Capture Mouse comes back. Note any browser that refuses.
+     c. Move the mouse in fast circles for ten seconds: the pointer
+        follows with no jumps, and the TV's log has no `message rate`.
+     d. This phone > Connection: "Home network · N ms" over the TV's own
+        page, "Protected connection · N ms" over the Home Screen copy.
+        Note N for both, near the router and two rooms away; the row
+        shows no address.
+110. **Dictated addresses** (2026-12-18, simulator only; about ten minutes;
+     [engine.md](engine.md#the-search-screen), C8). In a private tab, open
+     the search screen.
+     a. Hold the microphone and say "example dot com". Note exactly what
+        tvOS 27 writes in the field (capitals, spaces, a full stop, "dot"
+        or ".", Voice Control tokens such as `\dot` or `w\letter`). The first row says "Go to example.com", and Return opens
+        it.
+     b. The same for "w w w dot example dot com" and "hacker news dot
+        com". Note what the field holds; the row says the address.
+     c. With Siri set to Turkish, "example nokta com": the row says "Go to
+        example.com".
+     d. Dictate a search ("weather in Istanbul"): the row searches for the
+        words. Then type an address by key and fix one letter: the row
+        shows it as typed.
+     e. From the iPhone's keyboard notification, dictate "example dot com"
+        into the field: note what arrives, and whether the row says Go to.
+111. **Show Remote Presses** (2026-12-18, simulator only; about ten
+     minutes; [remote-controls.md](remote-controls.md#show-remote-presses)).
+     Settings > Advanced > Show Remote Presses on, then a screen recording
+     of the TV from a Mac (QuickTime, the TV as the camera).
+     a. Each of Up, Down, Left, Right, Select, Back and Play/Pause lights
+        its own button once, over a page, Settings, a sheet and the native
+        player. Held Select and held Back get the thicker outline.
+     b. A finger on the clickpad shows a dot that follows it and leaves
+        when the finger lifts; a swipe that scrolls a page still scrolls.
+     c. TV, Siri and volume stay dark and do what they always do.
+     d. Focus moves and pages respond exactly as with the switch off; the
+        drawing is legible over a white page and a black one.
+     e. A private tab's cover (leave the app with a private tab open)
+        hides the drawing too.
+112. **Reader's serif face and Latest from This Site** (2026-12-18,
+     simulator only; about ten minutes;
+     [engine.md](engine.md#reader)).
+     a. In Reader, Theme > Serif sets the article in a serif face at
+        three metres, and System puts the app's face back. Read Aloud's
+        mark still lines up with the text.
+     b. On a blog that advertises a feed (most WordPress sites do), the
+        page menu offers Latest from This Site with the feed's name. The
+        list shows titles, dates and summaries; smart focus walks the
+        titles, and Select opens the article.
+     c. A site whose feed lives on another site (a feed service's
+        domain) offers nothing.
+113. **A phone that lost its storage pairs in its old place** (2026-12-18,
+     simulator WKWebView only; about ten minutes;
+     [remote.md](remote.md#pairing), step 8). A test iPhone in Safari, not
+     the everyday phone.
+     a. Pair it by scanning the code. Settings > Phone Remote lists it
+        once; give it a name on the TV.
+     b. On the phone, Settings > Apps > Safari > Advanced > Website Data:
+        the TV's name or address is listed. Close the tab.
+     c. Clear only the page's storage: open the TV's page again, then in
+        Safari's Web Inspector from a Mac run `localStorage.clear()`, or
+        wait for Safari to do it. Reload: the page asks for a scan.
+     d. Scan the code: it pairs, and the TV still lists the phone once,
+        under the name from a. The diagnostics log says "its old entry
+        replaced".
+     e. Clear History and Website Data on the phone, scan again: the TV
+        lists it twice now (the cookie went too). Remove the old row.
+114. **Magnifier** (2026-12-18, simulator only; about ten minutes;
+     [remote-controls.md](remote-controls.md#magnifier), C6). In a private
+     tab, on a page with small links (Hacker News' vote arrows, row 44 of
+     the test pages), with Pointer Mode Pointer.
+     a. Page menu > Magnifier: the lens shows above the pointer, the page
+        at 2× and legible from the sofa, the ring in its middle. Note
+        whether the text in it is sharp or blurred on this TV, and the
+        TV's resolution (Settings > Video and Audio).
+     b. Swipe: the pointer moves at half speed and the lens follows
+        without lag or flicker. Move it to each corner and edge: the lens
+        stays on screen and never covers the target.
+     c. Put the ring on a vote arrow and Select: that arrow is pressed,
+        not its neighbour.
+     d. Back closes the lens and stays on the page; the pointer is back
+        at full speed. Turn it on again and close it from the page menu.
+     e. With a video playing in the page, the lens shows it moving, about
+        ten times a second. Afterwards, the diagnostics log's "Magnifier
+        off" line: note the snapshots' average and slowest times.
 
 ## Results
 
@@ -1251,13 +1695,78 @@ and scanned the code.
 | --- | --- | --- |
 | 84 | Pass, in part | The first launch logged "Paired phones forgotten", then "Phones paired on the old shared port forgotten", then "New port base … drawn and kept" with a base inside 20000 to 44997, and "Server listening" on that base. The owner scanned the new code: "Phone paired over the home network (1 paired)", and the phone then pressed a listed control. From the Mac the new port answered 200 and 47801 gave no answer. A relaunch two minutes later (`devicectl --terminate-existing`) logged "Ports from" the same base and listened on it, with no new base drawn and no phone forgotten. Not run: `wb -- launch --device` on 47801, and adding the Open on TV Shortcut again. |
 
+Items 88 and 89 on 2026-12-17, same TV, tvOS 27.2.1, build `6831e53f`
+(main), launched with `wb launch` and `-WBTestPrivate YES`: every page in
+a private tab, opened by deep link. Presses came from `atv.py` and
+`wb press`/`wb click`. The 3-second holds went through pyatv's Companion
+button press with a 3 s delay (a scratch script; `atv.py`'s `:hold` lasts
+1 s, which also gave 2×). The test server ran on the Mac's LAN address
+and the TV reached it at once. Subtitle lines were read with `wb ui --all`
+(`player.subtitle`), since the screenshots crop the bottom of the screen.
+
+| # | Result | What was seen |
+| --- | --- | --- |
+| 88a | Pass | `/wrapped-player?decoy=1`, Full screen: the log said `Page full screen on a frame's wrapper: took the video of a frame inside`, and the native player asked the server for `test.mp4?wrapped=frame`, never the decoy's address. `1 page subtitle track(s), starts on one: the page shows it`; the player drew "First subtitle line", then "Second subtitle line, still from the WebVTT file". One Menu press went back to the page. |
+| 88b | Pass, in part | `/fetched-subtitles`, Play Video: `the page fetched 1 subtitle file(s); 1 offered beside 0 track(s) of its own`, `starts on one: the file the page drew`, and "Fetched line one" drew. `?framed=1&via=xhr&file=srt`: the same two log lines, and "Fetched SubRip line" drew. Not seen: the Subtitles menu. AVKit's transport-bar buttons sit in the cropped bottom of the screenshots and `wb ui` does not list them. |
+| 88c | Pass, in part | The film site, Full Screen Like an iPhone on (the default), started from the site's play button: `1 page subtitle track(s), starts on one: shown on begin`, no fetched file, and Turkish lines drew. The menu itself was not seen (as 88b). With This Site > Full Screen Like an iPhone > Off, the page reloaded, and the play button again opened the player: `1 subtitle track(s) arrived after it opened (1 fetched), turned on`, and Turkish lines drew from the fetched file. One of them read as two sentences with a literal `BR` between them, where a line break belongs; the file itself was not read, so whether the site's file or our reading leaves it is open. The setting was put back to Default (On). |
+| 88d | Pass | When You Start a Video was already Open the Native Player (the owner's default), so nothing changed. The site's play button opened the player 33 ms after the click (`A video that started opens in the native player (play, 33 ms after the click)`), and the log said `Native player: 1 page subtitle track(s), starts on one: shown on begin`. No `, over a remembered Off`: the TV had no Off remembered for this site. Turkish lines drew within the first minute without the Subtitles menu being opened. |
+| 89a | Pass | `/video`, Play Video, transport bar gone, Select held 3 s: `wb ui` listed `player.speedBadge` "2×" in the top-right corner for the whole hold and not after; the log said `Native player: 2× while Select is held`, then `Select let go, back to 1×`. A 1 s hold gave the same two lines. |
+| 89b | Pass | A short click paused with the transport bar up (the elapsed time stayed at 00:19). A 3 s hold while paused: no badge, no log line, still paused at 00:19. Select to play again, then at once a 3 s hold while the bar showed: no badge, no log line, and the time ran at normal speed (19, 21, 22 s over three seconds). |
+| 89c | Not run | The speed menu is one of AVKit's transport-bar buttons, which the screenshots crop and `wb ui` does not list, so 1.5× could not be picked; no other way sets the rate in a private tab. |
+| 89d | Pass | Right held 3 s on a playing video with the bar hidden: AVKit scanned forward (the elapsed time went from 14 to 24 s within a second), with no badge and no `2×` line. Left held 3 s at the end of the video: it scanned back from 24 to 1 s, again with no `2×` line. Held through the Companion arrow commands, the remote's clickpad edges. |
+
+Things that got in the way:
+
+- AVKit's own controls (the Subtitles and speed menus, the transport-bar
+  buttons) are neither in `wb ui` nor in the cropped screenshots, so a
+  check that reads one of those menus needs a person or a screenshot that
+  is not cropped.
+- `key:home` from the browser opened the TV app's splash screen, not the
+  Home screen, and a second press left it there; the TV was then put to
+  sleep from that screen.
+- `crashes.sh` found no new crash report. Afterwards the app was launched
+  normally, with no flags, which dropped the private tabs.
+
+Item 92 on 2026-12-17, same TV, tvOS 27.2.1, build `69fdd60a` (main),
+launched with `wb launch` and `-WBTestPrivate YES`, so the page was in a
+private tab. The notice was brought up with `wb click` on the text; every
+press on it came from `atv.py`. Popup Blocker and, for one round, Trusted
+Clicks were turned on for the run and off again afterwards; both were off
+before it. The simulator (WB-Pool-tv1, Debug, the same commit) gave the
+same results with `wb click` on each control.
+
+| # | Result | What was seen |
+| --- | --- | --- |
+| 92a | Pass | Held Select, Up, Right: the ring on the shield; Down: on Continue Blocking; Left: on Options. Reached within the notice's 10 s. |
+| 92b | Fail | Select on Continue Blocking: it turned green (Hover) and the notice was still there 8 s later. In the simulator close and the shield did nothing either. With Trusted Clicks on, the same Select removed the notice at once (and in the simulator close and the shield worked). Trusted Clicks is on by default since that day: [`popup-blocker-notice-ignores-remote`](bugs/2026-12-17-popup-blocker-notice-ignores-remote.md). |
+| 92c | Fail | Show `http://<mac-lan-ip>:8620/popups?n=1&hijacked=1` chosen in the browser's list: the menu showed it, no tab opened, and the server never got the address. |
+| 92d | Fail | Allow popups chosen: no toast, the notice stayed, and after a reload the click was blocked again (`returned=object`). Nothing was stored, so the reload and relaunch parts could not be checked. Same in the simulator with Trusted Clicks on: a menu choice is the script's `change`, and tvOS 27.2's WebKit has no trusted one (see the bug). |
+| 92e | Not run | Same `change` handler as c and d. |
+
+Things that got in the way:
+
+- `key:menu:hold` (held Back), meant to reach the Home Screen, showed the
+  same full-screen Apple TV logo as `key:home` did in items 88 and 89;
+  the TV was put to sleep from there.
+- `crashes.sh` found no new crash report. Afterwards the app was launched
+  normally, with no flags, which dropped the private tab.
+
+Later the same day Trusted Clicks became the default, and a click WebKit
+sends on a link now tells the pop-up guard whether the page cancelled it.
+Both were checked in the simulator only (`TrustedClickTests`,
+`PopupGuardTests`); 92b with the new default, and a cancelled link
+(`/popup-guard?kind=ad-cancel`) with it, were not run on the TV (owner
+away).
+
 Still open: 8 (a real purge needs the TV's storage filled), and the parts
 marked "in part" above. 18 waits for an explicit App ID. From the
 2026-11-15 run: 22b with a person's thumb, 66 after a sleep and a
 restart, 67, the swipe-after-click rule in 68, and 69's five-minute
 default. From item 83: 83a's presses (clickpad, scrubbing, subtitle menu,
 Picture in Picture), 83b, and source B's stall. From item 84: the test
-launch on 47801, and the Shortcut.
+launch on 47801, and the Shortcut. From items 88 and 89: the Subtitles
+menu in 88b and 88c, where 88c's `BR` comes from, and 89c. Item 92b with
+the new default, and 92c to 92e once tvOS has a trusted menu choice.
 
 ## Not on this TV
 

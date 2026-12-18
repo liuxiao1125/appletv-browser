@@ -4,6 +4,8 @@
 // values of its own: everything it draws is in the description, in the TV's language.
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { OwnEdits } from './edits';
+import { act } from './profilesData';
 import { listen, send, useStore } from './store';
 import type { Message } from './types';
 
@@ -23,6 +25,8 @@ export interface SettingItem {
   hidden?: boolean;
   /** False where the TV dims it. */
   enabled?: boolean;
+  /** Behind the profile's PIN while it is on (Allowed Websites): a change goes through `act`. */
+  locked?: boolean;
 }
 
 export interface SettingSection {
@@ -55,13 +59,35 @@ export interface Description {
 }
 
 let description: Description | null = null;
+/** The description as the TV sent it last, and this phone's engine edits it does not show yet. */
+let tvDescription: Description | null = null;
+const ownEdits = new OwnEdits<Engine>((engine) => engine.id);
 const listeners = new Set<() => void>();
 
-listen((message: Message) => {
-  if (message.t !== 'set' || message.op !== 'get' || !Array.isArray(message.sections)) return;
-  description = { sections: message.sections as SettingSection[], engines: message.engines as Engines };
+function show(): void {
+  const engines = tvDescription?.engines;
+  description = tvDescription && engines?.list ? { ...tvDescription, engines: { ...engines, list: ownEdits.over(engines.list) } } : tvDescription;
   for (const listener of listeners) listener();
+}
+
+listen((message: Message) => {
+  if (message.t === 'notice' && message.warn !== false) {
+    ownEdits.clear();
+    if (tvDescription) show();
+    return;
+  }
+  if (message.t !== 'set' || message.op !== 'get' || !Array.isArray(message.sections)) return;
+  tvDescription = { sections: message.sections as SettingSection[], engines: message.engines as Engines };
+  show();
 });
+
+/** An engine's Edit: only the fields the user changed go to the TV, which keeps the rest as it has
+ *  them, and the list here shows them at once (edits.ts). */
+export function editEngine(engine: Engine, fields: Partial<Pick<Engine, 'name' | 'url' | 'keyword'>>): void {
+  if (!Object.keys(fields).length || !send({ t: 'engine', op: 'edit', id: engine.id, ...fields })) return;
+  ownEdits.put(engine, fields);
+  show();
+}
 
 export function useSettings(): Description | null {
   return useSyncExternalStore((listener) => {
@@ -80,6 +106,8 @@ export function useSettingsList(): void {
   }, [revision, profile, status]);
 }
 
-export function setValue(id: string, value: boolean | string): void {
-  send({ t: 'set', op: 'set', id, value });
+/** A change; one the TV may answer with `prof pin` (a `locked` item) waits for the PIN and goes again. */
+export function setValue(id: string, value: boolean | string, locked = false): void {
+  const message = { t: 'set', op: 'set', id, value };
+  if (locked) act(message); else send(message);
 }

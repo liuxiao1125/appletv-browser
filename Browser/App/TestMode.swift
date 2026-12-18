@@ -59,6 +59,12 @@ enum TestMode {
     /// (`ToolbarDownCatcher`): XCUIRemote cannot swipe.
     static let downAsSwipe = LaunchArguments.current.bool("WBTestDownAsSwipe")
 
+    /// `-WBThirdPartyProbe YES`: at the first web view, compiles the two ways of Third-Party
+    /// Requests (a small list per choice, and one list for every site with `if-domain`) at a few
+    /// sizes in a store of its own, logs each compile time, and deletes the store (C26's numbers,
+    /// docs/engine.md, Third-party requests).
+    static let thirdPartyProbe = LaunchArguments.current.bool("WBThirdPartyProbe")
+
     /// `-WBTestTabs <n>`: at launch, new tabs (start pages) until the side the launch opened on has
     /// n, the last one current; private ones with `-WBTestPrivate`. For UI tests of a long All Tabs
     /// (`AllTabsTests`): XCUIRemote opens a few tabs a minute. 0 without the flag.
@@ -77,10 +83,23 @@ enum TestMode {
         return value > 0 ? value : nil
     }()
 
+    /// `-WBPointerIdleSeconds <n>`: Hide Pointer When Idle fades the pointer after `n` seconds,
+    /// instead of five (`PointerIdle.delay`), so a check need not wait.
+    static let pointerIdleSeconds: TimeInterval? = {
+        let value = LaunchArguments.current.double("WBPointerIdleSeconds")
+        return value > 0 ? value : nil
+    }()
+
     /// `-WBTestFreshUpdates YES`: the update check starts this launch from nothing (no request
     /// made, nothing shown or skipped), as on a new install, so each UI test of it starts the same
     /// (`UpdateCheckTests`).
     static let freshUpdates = LaunchArguments.current.bool("WBTestFreshUpdates")
+
+    /// `-WBTestNoRemoteGuide YES`: the first launch's guide to the remote (`FirstLaunchGuide`) does
+    /// not show and is not marked shown. Every test launch passes it (BrowserUITests/TestLaunch.swift,
+    /// scripts/test-launch.mts), since the guide would take a fresh install's first press; the test
+    /// of the guide passes `NO` after them, and the last value wins.
+    static let noRemoteGuide = LaunchArguments.current.bool("WBTestNoRemoteGuide")
 
     /// `-WBWebGPU YES`: WebKit's WebGPU feature on in every web view of this launch, a probe of
     /// whether pages can draw with it on tvOS (C53; docs/engine.md, WebGPU).
@@ -163,6 +182,15 @@ enum TestMode {
     /// (`https://bookmark<i>.example/`, 1 to n) are added where missing, so Bookmarks' own section
     /// has tiles to move. 0 without the flag.
     static let bookmarks = LaunchArguments.current.integer("WBTestBookmarks")
+
+    /// `-WBTestWebApp <address>`: at launch, a favourite of the address marked Open as App is put
+    /// first where missing (C32), as the tile's held menu would mark it: XCUIRemote's long press
+    /// does not open a held menu. Nil without the flag.
+    static let webApp = LaunchArguments.current.string("WBTestWebApp").flatMap(URL.init(string:))
+
+    /// `-WBTestLaunchWebApp YES`: with `-WBTestWebApp`, On Launch is set to that app, so the next
+    /// launch opens it in front of the session's tabs.
+    static let launchWebApp = LaunchArguments.current.bool("WBTestLaunchWebApp")
 
     /// `-WBTestHistory YES`: at launch, a visit to `https://visit<i>.example/` now and 1, 3, 6, 30
     /// and 200 days ago, so History has a row in each of its groups (`HistoryPeriod`). Not older:

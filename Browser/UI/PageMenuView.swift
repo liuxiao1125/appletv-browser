@@ -4,7 +4,7 @@
 //
 //  The page menu (DESIGN.md, The page menu; design stage 5): one glass menu, 560 points wide, under
 //  where the toolbar's address field starts, with what can be changed about the page and its site.
-//  Eleven rows in a fixed order, Zoom first (`PageMenuRow`). An adjustment (Zoom, Reader, Dark,
+//  Twelve rows in a fixed order, Zoom first (`PageMenuRow`). An adjustment (Zoom, Reader, Dark,
 //  Block Ads, Request Desktop Website) keeps the menu open with focus on it; the other rows close
 //  it (`MenuBehavior`). It opens on Zoom, or on the button last adjusted on this page in the last
 //  five minutes (`MenuFocusMemory`). Dark and Pointer Mode open their choices in place, as a system
@@ -36,6 +36,8 @@ struct PageMenuState {
     var readerThemeShown: ReaderTheme = .light
     /// Reader's text size, in percent: the Zoom row's level while Reader shows.
     var readerTextSize = ReaderTextSize.standard
+    /// Reader's typeface, chosen under the looks in Theme's choices.
+    var readerFont = ReaderFont.system
     /// The page is darkened now.
     var isDark: Bool
     /// The site's own Dark Pages, nil for Default.
@@ -52,6 +54,10 @@ struct PageMenuState {
     var requestsDesktop: Bool
     /// The Pointer Mode the site's pages get: its own, else what Default gives.
     var pointer: PointerMode
+    /// The lens beside the pointer is on in this tab (C6), and whether it can be: not under
+    /// VoiceOver, where nobody aims the pointer.
+    var isMagnifying = false
+    var canMagnify = true
     /// What the page offers right now, above Zoom (`PageOffer`): the site's Skip Intro and Next
     /// Episode, a stopped redirect, Open in YouTube, Open in Infuse.
     var offers: [PageOfferRow] = []
@@ -258,7 +264,7 @@ struct PageMenuView: View {
     }
 
     @ViewBuilder private var pageRows: some View {
-        // What the page offers comes first, over the eleven rows, which keep their order under it.
+        // What the page offers comes first, over the twelve rows, which keep their order under it.
         if !state.offers.isEmpty {
             ForEach(state.offers, id: \.offer) { row in
                 offerRow(row)
@@ -306,6 +312,7 @@ struct PageMenuView: View {
             isEnabled: state.siteBlocking != nil)
         row(.siteRequestDesktop, "Request Desktop Website", "desktopcomputer", isOn: state.requestsDesktop)
         submenuRow(.pointerMode, "Pointer Mode", "cursorarrow.rays", value: state.pointer.localizedName)
+        row(.magnifier, "Magnifier", "plus.magnifyingglass", isOn: state.isMagnifying, isEnabled: state.canMagnify)
         divider
         row(.siteSettings, "Website Settings", "gearshape", disclosure: true)
     }
@@ -516,6 +523,13 @@ struct PageMenuView: View {
                     "circle.lefthalf.filled", isOn: theme == state.readerTheme,
                     swatch: theme == .automatic ? nil : theme.palette.background.color)
             }
+            divider
+            // A typeface is shown in its own letters, as a look is by its colour.
+            ForEach(ReaderFont.allCases, id: \.self) { font in
+                row(
+                    .readerFont(font), LocalizedStringKey(font.localizedName), "textformat",
+                    isOn: font == state.readerFont, face: font)
+            }
             submenuNote(
                 state.isPrivate
                     ? "For Reader in private tabs, until they are closed."
@@ -548,12 +562,14 @@ struct PageMenuView: View {
 
     private func row(
         _ action: BrowserAction, _ title: LocalizedStringKey, _ systemImage: String, isOn: Bool? = nil,
-        subtitle: String? = nil, isEnabled: Bool = true, disclosure: Bool = false, swatch: Color? = nil
+        subtitle: String? = nil, isEnabled: Bool = true, disclosure: Bool = false, swatch: Color? = nil,
+        face: ReaderFont? = nil
     ) -> some View {
         Button {
             onAction(action)
         } label: {
-            rowLabel(title, systemImage, isOn: isOn, subtitle: subtitle, disclosure: disclosure, swatch: swatch)
+            rowLabel(
+                title, systemImage, isOn: isOn, subtitle: subtitle, disclosure: disclosure, swatch: swatch, face: face)
         }
         .buttonStyle(PageMenuRowStyle(isAvailable: isEnabled))
         .disabled(!isEnabled)
@@ -567,7 +583,7 @@ struct PageMenuView: View {
 
     private func rowLabel(
         _ title: LocalizedStringKey, _ systemImage: String, isOn: Bool? = nil, value: String? = nil,
-        subtitle: String? = nil, disclosure: Bool = false, swatch: Color? = nil
+        subtitle: String? = nil, disclosure: Bool = false, swatch: Color? = nil, face: ReaderFont? = nil
     ) -> some View {
         // As tvOS 27's own menus draw a row: a checkmark column, the symbol, the name, and a
         // chevron for a row that opens more (probe, docs/engine.md, The page menu).
@@ -579,6 +595,11 @@ struct PageMenuView: View {
                 .accessibilityHidden(true)
             if let swatch {
                 ColorDot(color: swatch).frame(width: symbolColumn)
+            } else if let face {
+                Text(verbatim: "Aa")
+                    .font(.system(.body, design: face == .serif ? .serif : .default, weight: .semibold))
+                    .frame(width: symbolColumn)
+                    .accessibilityHidden(true)
             } else {
                 Image(systemName: systemImage)
                     .font(.body)

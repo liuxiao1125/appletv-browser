@@ -16,6 +16,8 @@ public protocol LibraryBookmark: Identifiable, Encodable where ID == UUID {
     var title: String { get set }
     var url: URL { get set }
     var isFavorite: Bool { get set }
+    /// Open as App (C32): true or nil (`BackupBookmark.opensAsApp`).
+    var opensAsApp: Bool? { get set }
 }
 
 public enum BookmarkBatch {
@@ -88,19 +90,25 @@ public enum BookmarkBatch {
         return result
     }
 
-    /// A bookmark's new title and address. The address must stay unique among the bookmarks (by
+    /// What an edit changes of a bookmark: its title, its address, Open as App's new state; nil
+    /// leaves that field as the bookmark has it, so an edit made from an older copy of the list
+    /// writes back only what it changed. The address must stay unique among the bookmarks (by
     /// `URL.normalizedForComparison`, as the TV's Favorite compares); a change that makes the
-    /// bookmarks larger must still fit `share`.
+    /// bookmarks larger must still fit `share`. Only a favourite takes `opensAsApp`, as only a
+    /// favourite opens as an app. An empty title becomes the site's name.
     public static func editing<Record: LibraryBookmark & Equatable>(
-        _ records: [Record], id: UUID, title: String, url: URL,
+        _ records: [Record], id: UUID, title: String? = nil, url: URL? = nil, opensAsApp: Bool? = nil,
         share: DefaultsBudget.Share = DefaultsBudget.bookmarks
     ) -> Change<Record> {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return .gone }
-        let key = url.normalizedForComparison
-        if records.contains(where: { $0.id != id && $0.url.normalizedForComparison == key }) { return .exists }
         var changed = records
-        changed[index].title = BookmarkFile.cleanTitle(title, url: url)
-        changed[index].url = url
+        if let url {
+            let key = url.normalizedForComparison
+            if records.contains(where: { $0.id != id && $0.url.normalizedForComparison == key }) { return .exists }
+            changed[index].url = url
+        }
+        if let title { changed[index].title = BookmarkFile.cleanTitle(title, url: changed[index].url) }
+        if let opensAsApp, changed[index].isFavorite { changed[index].opensAsApp = opensAsApp ? true : nil }
         let grew = sizeOf(changed[index]) > sizeOf(records[index])
         if grew, !DefaultsBudget.fits(changed, in: share) { return .full }
         return .done(changed)
@@ -169,7 +177,7 @@ extension WebsiteSettingsIndex.Kind {
     private static let recordFields: Set<Self> = [
         .requestAs, .dark, .minimumFontSize, .textSize, .boldText, .hideStickyBars, .pointer, .autoplay, .popups,
         .javaScript, .strict, .referrer, .tabSwitch, .fullScreen, .videoStart, .likeIPhone, .clickThrough, .redirects,
-        .reader,
+        .reader, .thirdParty,
     ]
 
     /// What the site's own record holds for this kind, as the protocol names it: `on` and `off`
@@ -197,6 +205,7 @@ extension WebsiteSettingsIndex.Kind {
         case .clickThrough: return word(record.clickThrough)
         case .redirects: return record.redirects?.rawValue
         case .reader: return word(record.reader)
+        case .thirdParty: return record.thirdParty?.rawValue
         case .zoom, .blockingOff, .bannersOff, .parametersKept, .siteRules: return nil
         }
     }
@@ -224,6 +233,9 @@ extension WebsiteSettingsIndex.Kind {
         case .clickThrough: copy.clickThrough = nil
         case .redirects: copy.redirects = nil
         case .reader: copy.reader = nil
+        case .thirdParty:
+            copy.thirdParty = nil
+            copy.allowedHosts = nil
         case .zoom, .blockingOff, .bannersOff, .parametersKept, .siteRules: return nil
         }
         return copy
