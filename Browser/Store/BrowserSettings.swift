@@ -150,6 +150,9 @@ final class BrowserSettings {
     var boldText: Bool { didSet { defaults.set(boldText, forKey: Keys.boldText) } }
     /// Reading: bars fixed to the top scroll away with the page, those at the bottom go.
     var hideStickyBars: Bool { didSet { defaults.set(hideStickyBars, forKey: Keys.hideStickyBars) } }
+    /// Format JSON and Text (`TextViewer`): JSON answers open as a tree and plain text wraps. On by
+    /// default; off shows the raw text WebKit draws. Read as each page loads.
+    var textViewer: Bool { didSet { defaults.set(textViewer, forKey: Keys.textViewer) } }
     /// The phone remote's server runs only while this is on and the app is in front (PhoneRemote).
     var phoneRemote: Bool { didSet { device.set(phoneRemote, forKey: Keys.phoneRemote) } }
     /// This Network: where the pairing code sends the phone (the TV's own page, or the public one).
@@ -225,6 +228,30 @@ final class BrowserSettings {
     }
     var rememberSpeed: RememberSpeed {
         didSet { defaults.set(rememberSpeed.rawValue, forKey: Keys.rememberSpeed) }
+    }
+    /// Skip Sponsored Segments (SponsorBlock), on by default, and the kinds of segment it skips
+    /// (`SponsorCategory.defaultOn` until changed): each kind is a switch of its own, stored
+    /// under its `SettingID`'s key.
+    var sponsorBlock: Bool {
+        didSet { defaults.set(sponsorBlock, forKey: Keys.sponsorBlock) }
+    }
+    var sponsorBlockCategories: Set<SponsorCategory> {
+        didSet {
+            for category in SponsorCategory.allCases {
+                defaults.set(sponsorBlockCategories.contains(category), forKey: category.settingID.key)
+            }
+        }
+    }
+    /// One kind's switch, for Settings and the phone.
+    subscript(skips category: SponsorCategory) -> Bool {
+        get { sponsorBlockCategories.contains(category) }
+        set {
+            if newValue {
+                sponsorBlockCategories.insert(category)
+            } else {
+                sponsorBlockCategories.remove(category)
+            }
+        }
     }
     /// What the native player learned (`PlayerChoices`): written only from a normal tab, only
     /// for what the viewer changed in the player. Clear History empties it.
@@ -360,6 +387,7 @@ final class BrowserSettings {
         static let textSize = "settings.textSize"
         static let boldText = "settings.boldText"
         static let hideStickyBars = "settings.hideStickyBars"
+        static let textViewer = "settings.textViewer"
         static let phoneRemote = "settings.phoneRemote"
         static let phoneRemoteNetwork = "settings.phoneRemoteNetwork"
         static let designToolbar = "settings.designToolbar"
@@ -379,6 +407,17 @@ final class BrowserSettings {
         static let rememberSubtitleLanguage = "settings.rememberSubtitleLanguage"
         static let rememberAudioLanguage = "settings.rememberAudioLanguage"
         static let rememberSpeed = "settings.rememberSpeed"
+        static let sponsorBlock = "settings.sponsorBlock"
+        // Each kind's switch: `SponsorCategory.settingID.key`, listed so the catalog test finds them.
+        static let sponsorBlockSponsor = "settings.sponsorBlockSponsor"
+        static let sponsorBlockSelfPromo = "settings.sponsorBlockSelfPromo"
+        static let sponsorBlockInteraction = "settings.sponsorBlockInteraction"
+        static let sponsorBlockIntro = "settings.sponsorBlockIntro"
+        static let sponsorBlockOutro = "settings.sponsorBlockOutro"
+        static let sponsorBlockPreview = "settings.sponsorBlockPreview"
+        static let sponsorBlockHook = "settings.sponsorBlockHook"
+        static let sponsorBlockFiller = "settings.sponsorBlockFiller"
+        static let sponsorBlockMusic = "settings.sponsorBlockMusic"
         static let playerChoices = "settings.playerChoices"
         static let blockAllCookies = "settings.blockAllCookies"
         static let hideNowPlaying = "settings.hideNowPlaying"
@@ -439,6 +478,7 @@ final class BrowserSettings {
             Keys.textSize: ReadingOptions.standard.textSize,
             Keys.boldText: ReadingOptions.standard.boldText,
             Keys.hideStickyBars: ReadingOptions.standard.hideStickyBars,
+            Keys.textViewer: true,
             Keys.cookieBanners: CookieBannerMode.default.rawValue,
             Keys.pageMargins: PageMargins.fullScreen.rawValue,
             Keys.tabSwitchMedia: TabSwitchMedia.pause.rawValue,
@@ -452,6 +492,16 @@ final class BrowserSettings {
             Keys.rememberSubtitleLanguage: true,
             Keys.rememberAudioLanguage: true,
             Keys.rememberSpeed: RememberSpeed.perSite.rawValue,
+            Keys.sponsorBlock: true,
+            Keys.sponsorBlockSponsor: true,
+            Keys.sponsorBlockSelfPromo: true,
+            Keys.sponsorBlockInteraction: true,
+            Keys.sponsorBlockIntro: false,
+            Keys.sponsorBlockOutro: false,
+            Keys.sponsorBlockPreview: false,
+            Keys.sponsorBlockHook: false,
+            Keys.sponsorBlockFiller: false,
+            Keys.sponsorBlockMusic: false,
             Keys.blockAllCookies: false,
             Keys.trustedClicks: true,
             Keys.pageHover: true,
@@ -503,6 +553,7 @@ final class BrowserSettings {
         textSize = ReadingScale.nearest(defaults.integer(forKey: Keys.textSize), in: ReadingScale.textSizes)
         boldText = defaults.bool(forKey: Keys.boldText)
         hideStickyBars = defaults.bool(forKey: Keys.hideStickyBars)
+        textViewer = defaults.bool(forKey: Keys.textViewer)
         phoneRemote = device.bool(forKey: Keys.phoneRemote)
         phoneRemoteNetwork =
             PhoneRemoteNetwork(rawValue: device.string(forKey: Keys.phoneRemoteNetwork) ?? "") ?? .home
@@ -535,6 +586,8 @@ final class BrowserSettings {
         rememberSubtitleLanguage = defaults.bool(forKey: Keys.rememberSubtitleLanguage)
         rememberAudioLanguage = defaults.bool(forKey: Keys.rememberAudioLanguage)
         rememberSpeed = RememberSpeed(rawValue: defaults.string(forKey: Keys.rememberSpeed) ?? "") ?? .perSite
+        sponsorBlock = defaults.bool(forKey: Keys.sponsorBlock)
+        sponsorBlockCategories = Set(SponsorCategory.allCases.filter { defaults.bool(forKey: $0.settingID.key) })
         playerChoices =
             defaults.string(forKey: Keys.playerChoices).flatMap {
                 try? JSONDecoder().decode(PlayerChoices.self, from: Data($0.utf8))
@@ -618,6 +671,7 @@ final class BrowserSettings {
         take(\.textSize)
         take(\.boldText)
         take(\.hideStickyBars)
+        take(\.textViewer)
         take(\.phoneRemote)
         take(\.phoneRemoteNetwork)
         take(\.askBeforeSharedLinks)
@@ -634,6 +688,8 @@ final class BrowserSettings {
         take(\.rememberSubtitleLanguage)
         take(\.rememberAudioLanguage)
         take(\.rememberSpeed)
+        take(\.sponsorBlock)
+        take(\.sponsorBlockCategories)
         take(\.playerChoices)
         take(\.cookieBanners)
         take(\.blockAllCookies)

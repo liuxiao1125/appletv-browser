@@ -11,7 +11,9 @@ import Testing
 @Suite(.serialized) struct CappedFetchTests {
     private let chunk = 16 * 1024
 
-    private func session(resourceTimeout: TimeInterval = 30) -> URLSession {
+    /// Two minutes, for a machine with no time to spare: on a busy CI runner a stubbed answer took
+    /// longer than 30 s (2026-12-23). Only `resourceTimeout()` tests a timeout, with one of its own.
+    private func session(resourceTimeout: TimeInterval = 120) -> URLSession {
         let configuration = URLSessionConfiguration.browserEphemeral(resourceTimeout: resourceTimeout)
         configuration.protocolClasses = [StubServer.self]
         return URLSession(configuration: configuration)
@@ -95,7 +97,8 @@ import Testing
         }
         #expect(StubServer.sent("/plain") == 0, "the plain-http hop was read")
         // A hop that stays https is followed.
-        StubServer.serve("/up", .init(chunks: 1, chunkSize: 10, redirectTo: "https://other.example/secure"))
+        StubServer.serve(
+            "/up", .init(chunks: 1, chunkSize: 10, redirectTo: "https://other.example/secure", isFollowed: true))
         StubServer.serve("/secure", .init(chunks: 1, chunkSize: 10))
         let (data, _) = try await CappedFetch.data(for: request("/up"), session: session(), maxBytes: 1024)
         #expect(data.count == 10)
@@ -153,6 +156,10 @@ final class StubServer: URLProtocol, @unchecked Sendable {
         var delay: TimeInterval = 0
         var declaresLength = false
         var redirectTo: String?
+        /// The client is to follow `redirectTo`. The redirect's own answer is then left out, which a
+        /// client that refuses the hop needs: sent as well, it could end the request with an empty
+        /// body before the hop was taken (a busy Mac, 2026-12-23).
+        var isFollowed = false
     }
 
     private static let plans = Mutex<[String: Plan]>([:])
@@ -178,6 +185,7 @@ final class StubServer: URLProtocol, @unchecked Sendable {
             let response = HTTPURLResponse(
                 url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": target])!
             client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: to), redirectResponse: response)
+            guard !plan.isFollowed else { return }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
             return

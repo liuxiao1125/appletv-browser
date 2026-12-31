@@ -158,10 +158,16 @@ nonisolated final class ProfileTests: XCTestCase {
         XCUIRemote.shared.press(.select)
         XCTAssertTrue(
             app.buttons["settings.deletedProfile.restore"].firstMatch.waitForExistence(timeout: 5), "no Restore")
+        XCTAssertEqual(
+            app.buttons["settings.deletedProfile.restore"].firstMatch.label, "Restore",
+            "the section's capitals reached the dialog")
         focusInDialog(app, "settings.deletedProfile.restore")
         XCUIRemote.shared.press(.select)
         XCTAssertTrue(app.buttons[identifier].waitForExistence(timeout: 10), "Restore did not bring it back")
         XCTAssertFalse(deleted.exists, "it is still under Recently Deleted")
+        // Left there, it holds one of the five places from the tests after this one.
+        openEditProfile(app, name)
+        deleteOpenedProfile(app, name)
         app.terminate()
     }
 
@@ -283,14 +289,7 @@ nonisolated final class ProfileTests: XCTestCase {
         expectAvatar(app, symbol: 6, color: 5, "the profile after Edit Profile")
 
         // Tidy up: the profile goes to Recently Deleted, which a fresh install clears.
-        XCTAssertTrue(
-            pressDown(
-                app, until: NSPredicate(format: "hasFocus == true AND label CONTAINS 'Delete Profile'"), presses: 30),
-            "Edit Profile has no Delete")
-        XCUIRemote.shared.press(.select)
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Delete asked nothing")
-        focusInDialog(app, "profiles.delete.confirm.destructive")
-        XCUIRemote.shared.press(.select)
+        deleteOpenedProfile(app, name)
         app.terminate()
     }
 
@@ -333,6 +332,33 @@ nonisolated final class ProfileTests: XCTestCase {
         XCUIRemote.shared.press(.select)
         XCTAssertTrue(
             app.buttons["profiles.edit.symbol.0"].firstMatch.waitForExistence(timeout: 5), "Edit Profile did not open")
+    }
+
+    /// Deletes the profile whose Edit Profile is open, and waits until its row is gone. An app ended
+    /// right after the press never ran the delete: on 2026-12-23 the profile stayed, the five places
+    /// were taken, and a later test's own profile could not be made.
+    @MainActor
+    func deleteOpenedProfile(
+        _ app: XCUIApplication, _ name: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertTrue(
+            pressDown(
+                app, until: NSPredicate(format: "hasFocus == true AND label CONTAINS 'Delete Profile'"), presses: 30),
+            "Edit Profile has no Delete", file: file, line: line)
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(
+            app.alerts.firstMatch.waitForExistence(timeout: 5), "Delete asked nothing", file: file, line: line)
+        focusInDialog(app, "profiles.delete.confirm.destructive")
+        XCUIRemote.shared.press(.select)
+        // Settings' list is back, with the other profiles and without this one.
+        XCTAssertTrue(
+            app.buttons["settings.addProfile"].firstMatch.waitForExistence(timeout: 10),
+            "Edit Profile did not close after the delete", file: file, line: line)
+        let row = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'settings.profile.' AND label CONTAINS %@", name)
+        ).firstMatch
+        XCTAssertTrue(
+            row.waitForNonExistence(timeout: 10), "the deleted profile \(name) is still listed", file: file, line: line)
     }
 
     /// Exactly one picture and one colour are marked chosen, and they are these.
@@ -510,6 +536,41 @@ nonisolated final class ProfileTests: XCTestCase {
         app.terminate()
     }
 
+    /// Settings deletes the open profile and a link from outside comes one turn of the main queue
+    /// later (`-WBTestDeleteLink`): it opens in the default profile. It opened in the profile being
+    /// deleted, which kept its address under Recently Deleted
+    /// (docs/bugs/2026-12-23-command-during-a-switch-opens-in-the-old-profile.md).
+    @MainActor
+    func testLinkBehindADeleteInSettingsOpensInTheNextProfile() {
+        let app = launch(
+            profile: Self.gamma, page: "/find", arguments: ["-WBTestDeleteLink", server + "/find?from=link"])
+        expectFocus(app, on: Self.surface, "the test profile's page", timeout: 10)
+        ToolbarPath.openSettings(app)
+        openSettingsPage(app, "Profiles")
+        let row = NSPredicate(format: "hasFocus == true AND label CONTAINS 'Test \(Self.gamma)'")
+        XCTAssertTrue(pressDown(app, until: row, presses: 60), "the open profile is not in Settings")
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(
+            pressDown(
+                app, until: NSPredicate(format: "hasFocus == true AND label CONTAINS 'Delete Profile'"), presses: 30),
+            "Edit Profile has no Delete")
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5), "Delete asked nothing")
+        focusInDialog(app, "profiles.delete.confirm.destructive")
+        XCUIRemote.shared.press(.select)
+        // Nobody chose the profile that opens, so the screen says it
+        // (docs/bugs/2026-12-24-deleting-the-open-profile-says-nothing.md).
+        let said = NSPredicate(
+            format: "label BEGINSWITH 'Test \(Self.gamma) was deleted. ' AND label ENDSWITH ' is open now.'")
+        XCTAssertTrue(
+            app.staticTexts.matching(said).firstMatch.waitForExistence(timeout: 15),
+            "nothing says that another profile is open")
+        // The default profile brings no tab back (`-settings.restoreTabs NO`): without the link it
+        // shows its start page.
+        expectFocus(app, on: Self.surface, "the link's page in the default profile", timeout: 15)
+        app.terminate()
+    }
+
     /// Guest opens from the picker with private tabs only and no favourites; nothing it did is
     /// there when Guest opens again, and the default profile sees none of it.
     @MainActor
@@ -591,7 +652,7 @@ nonisolated final class ProfileTests: XCTestCase {
     }
 
     @MainActor
-    private func fetch(_ path: String) -> Data? {
+    func fetch(_ path: String) -> Data? {
         guard let url = URL(string: server + path) else { return nil }
         let done = XCTestExpectation(description: path)
         nonisolated(unsafe) var result: Data?

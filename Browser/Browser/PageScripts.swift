@@ -186,7 +186,7 @@ enum PageScripts {
             var sources = [], list = v.querySelectorAll('source');
             for (var i = 0; i < list.length; i++) { if (list[i].src) { sources.push(list[i].src); } }
             return {id: idOf(v), src: v.currentSrc || v.src || '', sources: sources, time: v.currentTime || 0,
-                    duration: isFinite(v.duration) ? v.duration : -1, paused: v.paused || v.ended, rate: v.playbackRate || 1,
+                    duration: lengths.of(v), paused: v.paused || v.ended, rate: v.playbackRate || 1,
                     title: document.title || '', tracks: collectTracks(v, Date.now, \#(PageTextTrack.cueBudget)), preload: v.preload || '',
                     pageCaptionsOn: !!document.querySelector(\#(JavaScript.stringLiteral(PageVideo.pageCaptionsSelector))),
                     encrypted: !!(v.mediaKeys || v.webkitKeys) || encrypted.has(v), fetched: fetched.slice(),
@@ -237,6 +237,8 @@ enum PageScripts {
           var rootWatchers = [watchPlayer];
           var restoreEnlarged = \#(PageFunctions.restoreEnlarged), fullscreenEvent = \#(PageFunctions.fullscreenEvent);
           var reattachStep = \#(HandbackReattach.step), collectTracks = \#(PageTextTrack.collect);
+          // How long a video is, from the native player where the element cannot say.
+          var lengths = (\#(PageVideo.lengths))();
           // The videos of `win` and of its same-origin frames, shadow roots included
           // (`deepVideos`), with rectangles in this window's viewport. Another origin's frame
           // throws on access and is left to its own button.
@@ -342,15 +344,16 @@ enum PageScripts {
               for (var i = 0; i < list.length; i++) { shown.push(list[i].mode === 'showing'); }
               return JSON.stringify(shown);
             },
-            // Hands the player's time and speed back; with `like` the page is told its video left
+            // Hands the player's time and speed back, with the length it found; with `like` the page is told its video left
             // full screen. Answers how ('shadow', 'controls', 'none', `PageFunctions.fullscreenEvent`), '1'
             // without `like`, '0' when the video is gone.
-            restore: function(id, time, rate, like) {
+            restore: function(id, time, rate, length, like) {
               var r = route(window, id);
-              if (r && r.win !== window) { return r.win.__wbVideo.restore(r.id, time, rate, like); }
+              if (r && r.win !== window) { return r.win.__wbVideo.restore(r.id, time, rate, length, like); }
               var v = r && byId(r.id);
               if (!v) { return '0'; }
               native.delete(v);
+              lengths.tell(v, length);
               if (time >= 0) { try { v.currentTime = time; } catch (err) {} }
               if (rate > 0) { try { v.playbackRate = rate; } catch (err) {} }
               if (!like) { return '1'; }
@@ -633,6 +636,10 @@ enum PageScripts {
     /// `window.__wbMediaCommand(id, command, value)` plays, pauses, toggles, skips or seeks one
     /// element, for Now Playing's remote commands; it lives in that world too, so only the app can
     /// call it (`BrowserWebView.evaluateVideo`). `channel` is the video shim's (`videoShim`).
+    ///
+    /// `window.__wbVideoTime(on)` has the frame post each video's time as it plays
+    /// (`PageVideoSample`), for Skip Sponsored Segments in YouTube's player (`PageSponsorSkips`,
+    /// which asks only YouTube's frames for it).
     static func mediaState(channel: String) -> String {
         #"""
         (function(){
@@ -641,6 +648,9 @@ enum PageScripts {
           if (!handler) { return; }
           var frame = Math.random().toString(36).slice(2) + Date.now().toString(36);
           var ids = new WeakMap(), elements = {}, next = 1, lastPlayed = null;
+          // How many sources each element has dropped: an ad and the video, or two videos of a site
+          // that changes its address without a load, play in one element.
+          var loads = new WeakMap(), postsTime = null;
           function idOf(m) {
             var id = ids.get(m);
             if (!id) { id = String(next++); ids.set(m, id); elements[id] = new WeakRef(m); }
@@ -656,6 +666,7 @@ enum PageScripts {
           var types = ['play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'volumechange', 'durationchange', 'emptied'];
           var watchMedia = (\#(PageFunctions.mediaEvents))(document, types, function(m, type) {
             if (type === 'play') { lastPlayed = new WeakRef(m); }
+            if (type === 'emptied') { loads.set(m, (loads.get(m) || 0) + 1); }
             report(m, type);
           });
           if (window.__wbVideo && window.__wbVideo.watchRoots) { window.__wbVideo.watchRoots(watchMedia); }
@@ -676,6 +687,26 @@ enum PageScripts {
                 m.currentTime = Math.max(0, value);
               }
             } catch (err) { return '0'; }
+            return '1';
+          };
+          // YouTube's player marks itself with `ad-showing` while an ad plays in the video's element,
+          // and an embed's title links to the video playing.
+          function postTime(m) {
+            if (!postsTime || m.tagName !== 'VIDEO') { return; }
+            var player = m.closest('.html5-video-player'), title = player && player.querySelector('a.ytp-title-link');
+            try {
+              handler.postMessage({frame: frame, id: idOf(m), event: '\#(PageVideoSample.event)', load: loads.get(m) || 0,
+                time: m.currentTime || 0, duration: isFinite(m.duration) ? m.duration : -1,
+                rate: m.paused || m.ended ? 0 : m.playbackRate, page: location.href, link: title ? title.href : '',
+                ad: !!m.closest('.ad-showing, .ad-interrupting')});
+            } catch (err) {}
+          }
+          window.__wbVideoTime = function(on) {
+            if (on && postsTime === null) {
+              (\#(PageFunctions.mediaEvents))(document, ['playing', 'timeupdate'], postTime);
+            }
+            postsTime = !!on;
+            if (on) { document.querySelectorAll('video').forEach(postTime); }
             return '1';
           };
           // Play/Pause over playing media (`MediaDoublePress`): tvOS sends the Siri Remote's press
@@ -771,6 +802,11 @@ enum PageScripts {
           });
         })();
         """#
+    }
+
+    /// Has this frame post its videos' time as they play, or stops it (`mediaState`).
+    static func postVideoTime(_ on: Bool) -> String {
+        "(function(){ return window.__wbVideoTime ? window.__wbVideoTime(\(on)) : '0'; })();"
     }
 
     /// The video full screen shows in this frame, for Left and Right to skip it (`MediaSeek`, C19):
@@ -875,10 +911,11 @@ enum PageScripts {
     static let unfillVideo = "(function(){ return window.__wbVideo ? window.__wbVideo.unfill() : '0'; })();"
 
     /// Moves the video to `time` and sets its `playbackRate` to `rate` after the native player
-    /// closes; nil leaves either as it is. `like` tells the page its video left full screen.
-    static func restoreVideo(id: String, time: Double?, rate: Double?, like: Bool) -> String {
+    /// closes; nil leaves either as it is. `length` is the video's as the player found it, nil for
+    /// none (`PageVideo.lengths`). `like` tells the page its video left full screen.
+    static func restoreVideo(id: String, time: Double?, rate: Double?, length: Double?, like: Bool) -> String {
         let id = JavaScript.stringLiteral(id)
-        let call = "window.__wbVideo.restore(\(id), \(time ?? -1), \(rate ?? -1), \(like))"
+        let call = "window.__wbVideo.restore(\(id), \(time ?? -1), \(rate ?? -1), \(length ?? -1), \(like))"
         return "(function(){ return window.__wbVideo ? \(call) : '0'; })();"
     }
 
@@ -1469,12 +1506,21 @@ enum PageScripts {
     /// (`BrowserTab.evaluateClientWorld`): the query is what the user typed, and in the page's
     /// world the page would read it by replacing `toLowerCase`
     /// (docs/bugs/2026-11-16-page-reads-typed-address.md).
+    ///
+    /// Over the JSON viewer's tree the viewer searches the answer it parsed instead
+    /// (`window.__wbTextViewerFind`, text-viewer.js), folded rows included; `findStep` then opens the
+    /// way to a match and keeps its range.
     static func find(_ query: String) -> String {
         """
         (function(q){
           window.__wbFind = null;
           q = q.toLowerCase();
           if (!q) { return '0'; }
+          var tree = window.__wbTextViewerFind && window.__wbTextViewerFind(q, \(PageFind.maxMatches));
+          if (tree) {
+            window.__wbFind = {ranges: new Array(tree.count).fill(null), index: -1, reveal: tree.reveal};
+            return String(tree.count);
+          }
           var skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEXTAREA:1, INPUT:1, SELECT:1};
           var rendered = \(PageFunctions.isRendered);
           var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
@@ -1508,6 +1554,8 @@ enum PageScripts {
         (function(q){
           q = q.toLowerCase();
           if (!q) { return '0'; }
+          var tree = window.__wbTextViewerFind && window.__wbTextViewerFind(q, \(PageFind.maxMatches));
+          if (tree) { return String(tree.count); }
           var skip = {SCRIPT:1, STYLE:1, NOSCRIPT:1, TEXTAREA:1, INPUT:1, SELECT:1};
           var rendered = \(PageFunctions.isRendered);
           var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
@@ -1529,13 +1577,17 @@ enum PageScripts {
 
     /// Moves to the next (1) or previous (-1) match and scrolls the page's own scrolling boxes
     /// around it to show it (`PageFunctions.revealInside`; the browser scrolls the page itself).
-    /// Answers the match as `PageFind.Match` JSON, or '' with no matches.
+    /// Answers the match as `PageFind.Match` JSON, or '' with no matches; `o` when the JSON
+    /// viewer drew or opened rows to show it, which WebKit's overlay has not marked yet.
     static func findStep(_ delta: Int) -> String {
         """
         (function(d){
           var f = window.__wbFind;
           if (!f || !f.ranges.length) { return ''; }
           f.index = (f.index + d + f.ranges.length) % f.ranges.length;
+          var shown = f.reveal ? f.reveal(f.index) : null;
+          if (shown) { f.ranges[f.index] = shown.range; }
+          var changed = !!(shown && shown.changed);
           var range = f.ranges[f.index], el = range.startContainer.parentElement;
           var box = function() { return (\(PageFunctions.linkBox))(range, null); };
           try { if (el) { (\(PageFunctions.revealInside))(\(PageFunctions.scrollChain), box, el, 24); } } catch (err) {}
@@ -1550,15 +1602,16 @@ enum PageScripts {
         (function(){
           var f = window.__wbFind;
           if (!f || f.index < 0 || !f.ranges[f.index]) { return ''; }
-          var range = f.ranges[f.index];
+          var range = f.ranges[f.index], changed = false;
           \(findAnswer)
         })();
         """
 
-    /// `{i, n}` for `f.index` of `f.ranges`, with the box of `range` in the viewport and the page's
+    /// `{i, n}` (and `o`, `findStep`) for `f.index` of `f.ranges`, with the box of `range` in the viewport and the page's
     /// scroll (`{l, t, r, b, sx, sy}`) while it is drawn (`PageFind.Match`).
     private static let findAnswer = """
         var out = {i: f.index + 1, n: f.ranges.length}, b = null;
+          if (changed) { out.o = 1; }
           try { b = (\(PageFunctions.linkBox))(range, null); } catch (err) {}
           if (b) { out.l = b.l; out.t = b.t; out.r = b.r; out.b = b.b; out.sx = window.scrollX; out.sy = window.scrollY; }
           return JSON.stringify(out);
@@ -1656,6 +1709,13 @@ enum PageScripts {
     /// `isProbablyReaderable` after each load, `Readability` when Reader opens (`ReaderScript`).
     static let readability = bundledScript("Readability")
     static let readerable = bundledScript("Readability-readerable")
+
+    /// The JSON and text viewer (Browser/Resources/TextViewer) and its look, read once
+    /// (`TextViewer`, `BrowserTab.showTextViewer`).
+    static let textViewer = bundledScript("text-viewer")
+    static let textViewerStyle = Bundle.main.url(forResource: "text-viewer", withExtension: "css").flatMap {
+        try? String(contentsOf: $0, encoding: .utf8)
+    }
 
     private static func bundledScript(_ name: String) -> String? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "js") else { return nil }

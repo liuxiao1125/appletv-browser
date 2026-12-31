@@ -232,7 +232,7 @@ final class BrowserViewController: UIViewController {
     /// The newest Now Playing update, so an older answer from WebKit is dropped.
     private var mediaUpdate = 0
     /// Set as the profile is being left (`silenceForLeave`): page full screen is no longer followed.
-    private var isLeavingProfile = false
+    private(set) var isLeavingProfile = false
     /// True while an element of the page is full screen in WebKit's own window and the browser's
     /// window sits over it, clear, so the pointer, the remote and the toolbar keep working.
     private var isOverPageFullscreen = false
@@ -355,12 +355,11 @@ final class BrowserViewController: UIViewController {
     /// moved to, which element that is (with its tab and page), and a number that changes with
     /// each move, so a late answer about an older ring is dropped.
     private let linkRing = LinkRingView()
-    /// Find on Page's ring on the current match, drawn over the page like smart focus's, the tab
-    /// the open find bar searches (nil while it is closed) and where the bar sits. The page sees
-    /// none of them (docs/bugs/2026-11-16-find-on-page-shows-query.md).
+    /// Find on Page's ring on the current match, drawn over the page like smart focus's, and the
+    /// find bar that is open over a page, nil while none is. The page sees neither
+    /// (docs/bugs/2026-11-16-find-on-page-shows-query.md).
     private let findRing = LinkRingView()
-    private weak var findTab: BrowserTab?
-    private var findPlacement: FindBarPlacement?
+    private var openFind: PageFindBar?
     private var linkFocus: (tab: BrowserTab, url: URL?, candidate: BrowserTab.LinkCandidate)?
     private var linkFocusSerial = 0
     /// Text in Pictures (`VisionText`): the last reading of the page's drawn labels, in memory
@@ -1012,6 +1011,10 @@ final class BrowserViewController: UIViewController {
                 }
             }
         case .readSessionStorage:
+            if let hold = TestMode.slowSwitch {
+                if let link = TestMode.switchLink { open(link) }
+                try? await Task.sleep(for: .seconds(hold))
+            }
             // All at once, so a page that never answers costs only its own tab's newest copy.
             let reads = tabManager.tabs.filter { $0.webView != nil && !$0.isPrivate }.map { tab in
                 Task { await tab.refreshSessionStorage() }
@@ -1107,12 +1110,7 @@ final class BrowserViewController: UIViewController {
     }
 
     /// Covers the whole scene with a black window when private content is on screen
-    /// (`PrivacyCover`), so the app switcher's card never shows it. A window of its own, above the
-    /// highest one, and not a view in the browser's window: the native player, presented full
-    /// screen, takes the browser's view out of its window, so the old cover, added to
-    /// `view.window`, was skipped under the player
-    /// (docs/bugs/2026-11-08-app-switcher-private-video.md); and WebKit's page full screen draws in
-    /// a window of its own.
+    /// (`PrivacyCover`), so the app switcher's card never shows it (`SceneCover`).
     func coverIfPrivate(in scene: UIWindowScene) {
         let screen = PrivacyCover.Screen(
             shownTabIsPrivate: currentTab?.isPrivate == true,
@@ -1121,20 +1119,11 @@ final class BrowserViewController: UIViewController {
             hasPrivateTabs: tabManager.tabs.contains(where: \.isPrivate),
             profileIsLocked: Profiles.shared.active?.hasPIN == true)
         guard privacyCover == nil, PrivacyCover.isNeeded(screen) else { return }
-        let levels = scene.windows.map(\.windowLevel.rawValue)
-        let cover = UIWindow(windowScene: scene)
-        cover.windowLevel = UIWindow.Level((levels.max() ?? UIWindow.Level.normal.rawValue) + 1)
-        let content = UIViewController()
-        content.view.backgroundColor = Theme.uiColor(.neutral)
-        content.view.isAccessibilityElement = true
-        content.view.accessibilityIdentifier = "privacy.cover"
-        cover.rootViewController = content
-        // Shown, not made key: the key window keeps focus and the remote's presses.
-        cover.isHidden = false
-        privacyCover = cover
+        let windows = scene.windows.count
+        privacyCover = SceneCover.show(in: scene, identifier: "privacy.cover")
         Diagnostics.log(
             .launch,
-            "Privacy cover over \(levels.count) windows (browser's view in a window: \(view.window != nil ? "yes" : "no"))"
+            "Privacy cover over \(windows) windows (browser's view in a window: \(view.window != nil ? "yes" : "no"))"
         )
     }
 
@@ -1284,7 +1273,8 @@ final class BrowserViewController: UIViewController {
                 self.tabManager.forgetClosed(closed)
                 self.currentTab?.load(closed.url)
             },
-            pageImage: { [weak self] page in self?.pageSnapshot(for: page) }
+            pageImage: { [weak self] page in self?.pageSnapshot(for: page) },
+            onNotice: { [weak self] text in self?.toast.show(text) }
         )
     }
 
@@ -2965,12 +2955,11 @@ final class BrowserViewController: UIViewController {
         visionReading = nil
     }
 
-    /// The hidden pointer goes to the middle of the ring's element (its part on screen), so
+    /// The hidden pointer goes to the middle of the ring's element (`LinkNavigation.aim`), so
     /// Select, Play/Pause held over a video and a held Select's grab all aim at it.
     private func placeLinkPointer(on rect: CGRect) {
-        let visible = rect.intersection(view.bounds.insetBy(dx: 4, dy: 4))
-        guard !visible.isNull, !visible.isEmpty else { return }
-        cursor.hotspot = CGPoint(x: visible.midX, y: visible.midY)
+        guard let point = LinkNavigation.aim(at: rect, screen: view.bounds.insetBy(dx: 4, dy: 4)) else { return }
+        cursor.hotspot = point
     }
 
     /// Page rectangle `rect` (CSS pixels from the page's top left) on screen.
@@ -3884,8 +3873,9 @@ final class BrowserViewController: UIViewController {
                 showUpdateNoticeIfDue()
             }
         }
-        // A site is the tab and its host: another tab shown is a change too.
-        if let url = tab.url, !tab.isStartPage {
+        // A site is the tab and its host: another tab shown is a change too, and so is a page with no
+        // site in place of one.
+        if let url = tab.address.shown, !tab.isStartPage {
             let site = "\(tab.id)|\(url.host ?? url.absoluteString)"
             if site != pillSite {
                 pillSite = site
@@ -4105,7 +4095,8 @@ final class BrowserViewController: UIViewController {
     }
 
     /// What the page offers in the address field's slot, asked each time the toolbar comes up: the
-    /// field being typed into (Send Enter), else a video (Play Video) (`MenuContext.pick`).
+    /// field being typed into (Send Enter), else a part Skip Sponsored Segments just skipped (Undo
+    /// Skip), else a video (Play Video) (`MenuContext.pick`).
     private func refreshOffer() {
         guard let tab = currentTab, !tab.isStartPage, tab.webView != nil else {
             if toolbarModel.context.offer != nil { toolbarModel.context.offer = nil }
@@ -4116,7 +4107,9 @@ final class BrowserViewController: UIViewController {
             let field = await tab.evaluatePointer(ActiveField.offer, fallback: .page).flatMap(OfferField.init)
             let hasVideo = tab.streams.preferred != nil ? true : await tab.pickVideo(at: nil) != nil
             guard let self, tab === self.currentTab else { return }
-            let offer = MenuContext.pick(field: field, hasVideo: hasVideo, isMediaPlaying: tab.isPlayingMedia)
+            let offer = MenuContext.pick(
+                field: field, hasVideo: hasVideo, isMediaPlaying: tab.isPlayingMedia,
+                canUndoSkip: tab.sponsorSkips.offersUndo)
             if offer != self.toolbarModel.context.offer { self.toolbarModel.context.offer = offer }
         }
     }
@@ -4145,6 +4138,9 @@ final class BrowserViewController: UIViewController {
             switch toolbarModel.context.offer {
             case .playVideo?: run(.playVideo)
             case .sendEnter?: run(.sendEnter)
+            case .undoSkip?:
+                tab.sponsorSkips.undo()
+                pageChosen()
             case nil: break
             }
         case .reload: run(tab.isLoading ? .stop : .reload)
@@ -4303,6 +4299,7 @@ final class BrowserViewController: UIViewController {
     /// A new offer adds itself to `offers` here and draws its row in the switch below.
     private func pageOfferRows(for tab: BrowserTab) -> [PageOfferRow] {
         var offers = pageScanOffers
+        if tab.sponsorSkips.offersUndo { offers.append(.undoSkip) }
         if tab.stoppedRedirect != nil { offers += [.allowRedirect, .alwaysAllowRedirects] }
         if tab.failure?.siteToAllow != nil { offers.append(.allowBlockedSite) }
         if StreamChooser.offers(tab.streams) { offers.append(.chooseStream) }
@@ -4310,6 +4307,14 @@ final class BrowserViewController: UIViewController {
         if pageScanFeed != nil, !(tab.isReaderActive && tab.readerShowsFeed) { offers.append(.showFeed) }
         return PageOffer.ordered(offers).map { offer in
             switch offer {
+            case .undoSkip:
+                return PageOfferRow(
+                    offer: offer,
+                    title: String(
+                        localized: "Undo Skip",
+                        comment:
+                            "Native player: the button after a SponsorBlock skip; choosing it plays the part skipped"),
+                    subtitle: String(localized: "Skip Sponsored Segments"), symbol: "arrow.uturn.backward")
             case .pageControl(let kind):
                 let title =
                     switch kind {
@@ -4364,8 +4369,10 @@ final class BrowserViewController: UIViewController {
         let video = await tab.pickVideo(at: nil)
         switch StreamCapture.source(for: video, captured: tab.streams.preferred) {
         case .video(let url): return InfuseLink.play(video: url, position: video?.time)
-        case .stream(let stream): return InfuseLink.play(video: stream.url, position: video?.time)
-        case .inPage, .unavailable: return nil
+        // Whether Infuse opens a DASH manifest is not known, so none is offered.
+        case .stream(let stream) where stream.kind != .dash:
+            return InfuseLink.play(video: stream.url, position: video?.time)
+        case .stream, .inPage, .unavailable: return nil
         }
     }
 
@@ -4378,7 +4385,7 @@ final class BrowserViewController: UIViewController {
 
     /// Opens another app at `url`; with the test opener the address shows in a toast instead.
     func openApp(_ url: URL, failure: String) {
-        AppOpener.open(url) { [weak self] opened in
+        AppOpener.open(url, isPrivate: currentTab?.isPrivate == true) { [weak self] opened in
             guard let self else { return }
             if !opened {
                 self.toast.show(failure)
@@ -4392,6 +4399,8 @@ final class BrowserViewController: UIViewController {
     /// A row the page offers was pressed.
     private func runOffer(_ offer: PageOffer, in tab: BrowserTab) {
         switch offer {
+        case .undoSkip:
+            tab.sponsorSkips.undo()
         case .pageControl(let kind):
             Task {
                 guard let control = await tab.pageControls().first(where: { $0.kind == kind }) else {
@@ -4538,6 +4547,11 @@ final class BrowserViewController: UIViewController {
     /// the player suspends the page itself (`.nativePlayer`). Checked on every frame, so every
     /// way a screen closes is covered.
     private func followCoveringScreen() {
+        // The phone's Back and an opened address close the find bar without its own Done.
+        if let find = openFind, find.host?.presentingViewController == nil {
+            endFind(find)
+            goToMatch(of: find)
+        }
         let covers = coveringScreen?.presentingViewController != nil
         guard covers != isCoveringScreenShown else { return }
         isCoveringScreenShown = covers
@@ -4618,6 +4632,7 @@ final class BrowserViewController: UIViewController {
     /// With `resume` (a Top Shelf video's Play) its video plays once the page has loaded, from
     /// where it stopped, as from the start page's Continue Watching.
     func open(_ url: URL, resume: Bool = false, asApp: Bool = false) {
+        if ProfileSwitch.keepsForNext(url, resume: resume, asApp: asApp, from: self) { return }
         // A userscript or an extension from outside (the phone, a deep link) goes straight to the
         // install sheet, without a tab that would be left empty.
         if UserscriptAddress.isInstallable(url) || ExtensionAddress.opensInstallSheet(url) {
@@ -4626,6 +4641,8 @@ final class BrowserViewController: UIViewController {
         }
         let load = { [weak self] in
             guard let self else { return }
+            // A switch may have begun, or ended, while the screen in front closed.
+            if ProfileSwitch.keepsForNext(url, resume: resume, asApp: asApp, from: self) { return }
             // A Top Shelf tile of a favourite marked Open as App (C32), while the profile still has
             // it so; otherwise the page opens as any other.
             if asApp, let app = self.library.app(at: url) {
@@ -4658,6 +4675,8 @@ final class BrowserViewController: UIViewController {
     func perform(_ command: SiriCommand) {
         if case .open(let url) = command { return open(url) }
         let run = { [weak self] in
+            // A switch began while the screen in front closed: the command is for the next profile.
+            if let self, ProfileSwitch.isLeaving(self) { return SiriRouter.run(command) }
             switch command {
             case .open: break
             case .newPrivateTab: self?.run(.newPrivateTab)
@@ -5120,67 +5139,107 @@ final class BrowserViewController: UIViewController {
     private func presentFind(starting words: String = "") {
         // Over the PDF reader the document's text is searched, page by page.
         if let reader = coverHost as? PDFReaderViewController {
+            var hasMatch = false
             presentPanel(
                 FindBarView(
                     initialText: words,
-                    onFind: { [weak reader] query in await reader?.find(query) ?? 0 },
+                    onFind: { [weak reader] query in
+                        let count = await reader?.find(query) ?? 0
+                        hasMatch = count > 0
+                        return count
+                    },
                     onStep: { [weak reader] delta in await reader?.findStep(delta) ?? "0/0" },
                     dismiss: { [weak self, weak reader] in
                         reader?.endFind()
-                        self?.dismiss(animated: true)
+                        // To the document, which shows the match's page (`goToMatch`).
+                        self?.dismiss(animated: true) { if hasMatch { self?.pageChosen() } }
                     }))
             return
         }
-        let tab = currentTab
-        let placement = FindBarPlacement()
-        findTab = tab
-        findPlacement = placement
-        presentPanel(
+        guard let tab = currentTab else { return }
+        let find = PageFindBar(tab: tab)
+        openFind = find
+        find.host = presentPanel(
             FindBarView(
-                initialText: words, placement: placement,
-                onFind: { [weak self, weak tab] query in await self?.startFind(query, in: tab) ?? 0 },
-                onStep: { [weak self, weak tab] delta in await self?.stepFind(delta, in: tab) ?? "0/0" },
-                dismiss: { [weak self, weak tab] in
-                    self?.endFind(in: tab)
-                    self?.dismiss(animated: true)
+                initialText: words, placement: find.placement,
+                onFind: { [weak self] query in await self?.startFind(query, in: find) ?? 0 },
+                onStep: { [weak self] delta in await self?.stepFind(delta, in: find) ?? "0/0" },
+                dismiss: { [weak self] in
+                    self?.endFind(find)
+                    self?.dismiss(animated: true) { self?.goToMatch(of: find) }
                 }
             ))
+    }
+
+    /// Runs one of Find on Page's scripts in the page `find` is over, and gives its answer, empty when
+    /// the page gave none. Nil once that bar is closed, also when another one is open over the same
+    /// page by then: the answer is of a search nobody waits for, and what it would put on the page
+    /// nobody would take off (docs/bugs/2026-12-23-find-closed-during-a-search-dims-the-page.md).
+    /// Every search and step goes through here.
+    private func ask(_ script: String, for find: PageFindBar) async -> String? {
+        let answer = await find.tab?.evaluateClientWorld(script)
+        return openFind === find ? answer ?? "" : nil
     }
 
     /// Find on Page's search: the client world keeps the matches (`PageScripts.find`) and WebKit
     /// shows them (`BrowserWebView.markFindMatches`); the ring waits for the first step. Returns
     /// how many there are.
-    private func startFind(_ query: String, in tab: BrowserTab?) async -> Int {
+    private func startFind(_ query: String, in find: PageFindBar) async -> Int {
+        guard openFind === find else { return 0 }
         findRing.hide()
-        guard let tab else { return 0 }
-        let count = Int(await tab.evaluateClientWorld(PageScripts.find(query)) ?? "") ?? 0
-        tab.webView?.markFindMatches(count > 0 ? query : nil)
+        guard let answer = await ask(PageScripts.find(query), for: find) else { return 0 }
+        let count = Int(answer) ?? 0
+        find.words = count > 0 ? query : nil
+        find.match = nil
+        find.tab?.webView?.markFindMatches(find.words)
         return count
     }
 
     /// Moves to the next (1) or previous (-1) match and returns "current/total": the page's own
     /// scrolling boxes show it, the browser scrolls the page so it sits in the middle band
     /// (`LinkNavigation.safeArea`, clear of the find bar), and the ring goes on it.
-    private func stepFind(_ delta: Int, in tab: BrowserTab?) async -> String {
-        guard let tab, let match = PageFind.Match(json: await tab.evaluateClientWorld(PageScripts.findStep(delta)))
+    private func stepFind(_ delta: Int, in find: PageFindBar) async -> String {
+        guard let match = PageFind.Match(json: await ask(PageScripts.findStep(delta), for: find)), let tab = find.tab
         else { return "0/0" }
-        showFindMatch(match, in: tab, scrolls: true)
+        if match.openedRows {
+            await waitForPage(toHold: match, in: tab)
+            guard openFind === find else { return match.position }
+            tab.webView?.markFindMatches(find.words)
+        }
+        showFindMatch(match, in: find, scrolls: true)
         return match.position
+    }
+
+    /// Waits, at most 2 s, until the scroll view is as tall as the page has become. The rows a step
+    /// opens are drawn in the page's process, and the scroll view learns of the new height with
+    /// WebKit's next frame; before that a scroll to the match stops at the old end of the page.
+    private func waitForPage(toHold match: PageFind.Match, in tab: BrowserTab) async {
+        guard let rect = match.pageRect else { return }
+        for _ in 0..<40 {
+            guard let webView = tab.webView else { return }
+            let scrollView = webView.scrollView
+            let bottom = scrollView.convert(screenRect(forPage: rect, in: webView), from: view).maxY
+            if bottom <= scrollView.contentSize.height + 1 { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// Puts the ring on `match`. `scrolls`: a step, which also scrolls the page to it and moves the
     /// bar to the top when the match is at the very end of the page (`PageFind.barAtTop`).
-    private func showFindMatch(_ match: PageFind.Match, in tab: BrowserTab, scrolls: Bool) {
-        guard findTab === tab, tab === currentTab, let webView = tab.webView, let rect = match.pageRect else {
+    private func showFindMatch(_ match: PageFind.Match, in find: PageFindBar, scrolls: Bool) {
+        guard let tab = find.tab, tab === currentTab, let webView = tab.webView, let rect = match.pageRect else {
+            find.match = nil
             findRing.hide()
             return
         }
+        find.match = match
         let screen = screenRect(forPage: rect, in: webView)
-        let safe = LinkNavigation.safeArea(in: view.bounds)
+        let safe = PageFind.area(
+            in: LinkNavigation.safeArea(in: view.bounds), barTop: find.placement.bottomBarTop)
         let delta = scrolls ? LinkNavigation.revealDelta(rect: screen, safe: safe) : .zero
         let applied = delta == .zero ? .zero : scrollPageView(by: delta, animated: true)
         let ring = screen.offsetBy(dx: -applied.x, dy: -applied.y)
-        if scrolls { findPlacement?.atTop = PageFind.barAtTop(match: ring, safe: safe) }
+        if scrolls { find.placement.atTop = PageFind.barAtTop(match: ring, safe: safe) }
         guard view.bounds.intersects(ring) else {
             findRing.hide()
             return
@@ -5195,27 +5254,45 @@ final class BrowserViewController: UIViewController {
 
     /// The ring follows its match after a scroll or a change of the page, and goes with it.
     private func refreshFindRing() {
-        guard let tab = findTab, tab === currentTab else { return }
+        guard let find = openFind, find.tab === currentTab else { return }
         Task {
-            let match = PageFind.Match(json: await tab.evaluateClientWorld(PageScripts.findRect))
-            guard findTab === tab else { return }
-            guard let match else {
+            guard let answer = await ask(PageScripts.findRect, for: find) else { return }
+            guard let match = PageFind.Match(json: answer) else {
                 findRing.hide()
                 return
             }
-            showFindMatch(match, in: tab, scrolls: false)
+            showFindMatch(match, in: find, scrolls: false)
         }
     }
 
     /// The find bar closed: WebKit's overlay and the ring go, and the client world forgets the
-    /// matches.
-    private func endFind(in tab: BrowserTab?) {
-        findTab = nil
-        findPlacement = nil
+    /// matches. A search that still runs is dropped as it answers (`ask`).
+    private func endFind(_ find: PageFindBar) {
+        guard openFind === find else { return }
+        openFind = nil
         findRing.hide()
-        guard let tab else { return }
+        guard let tab = find.tab else { return }
         tab.webView?.markFindMatches(nil)
         Task { _ = await tab.evaluateClientWorld(PageScripts.findClear) }
+    }
+
+    /// The find bar has closed on a match: the focus goes to the page, there. It went back to the
+    /// toolbar button Find was opened from, and the highlight to the top of the screen, so the
+    /// match just found was the one place the remote was not. The pointer goes to the match, and
+    /// smart focus's highlight to what is nearest it. Without a match nothing was found to go to, and
+    /// the bar closes onto its button, as any screen does.
+    private func goToMatch(of find: PageFindBar) {
+        guard openFind == nil, presentedViewController == nil, let tab = find.tab, tab === currentTab,
+            let webView = tab.webView, let rect = find.match?.pageRect
+        else { return }
+        pageChosen()
+        let shown = screenRect(forPage: rect, in: webView).intersection(view.bounds.insetBy(dx: 4, dy: 4))
+        guard !shown.isNull, !shown.isEmpty else { return }
+        cursor.hotspot = CGPoint(x: shown.midX, y: shown.midY)
+        hoverNeedsCheck = true
+        guard isSmartFocus else { return }
+        clearLinkFocus()
+        moveLinkFocus(nil)
     }
 
     // MARK: Native video
@@ -5370,7 +5447,10 @@ final class BrowserViewController: UIViewController {
     func playStreamAddress(_ url: URL) -> String? {
         guard let tab = currentTab, presentedViewController == nil, nativePlayer == nil else { return "busy" }
         let stream = CapturedStream(url: url, kind: StreamCapture.requestKind(url) ?? .element, date: Date())
-        Task { await startNativePlayback(of: nil, in: tab, frame: nil, trigger: .userRequest, stream: stream) }
+        Task {
+            await startNativePlayback(
+                of: nil, in: tab, frame: nil, trigger: .userRequest, stream: stream, isFromPhone: true)
+        }
         return nil
     }
 
@@ -5381,10 +5461,12 @@ final class BrowserViewController: UIViewController {
     /// request, a page's request right after a click (`NativePlayback`), or a video the viewer
     /// started on a site whose videos open here (`NativeOnPlay`) gets here. `stream`, when given,
     /// is played instead of what the page has: a stream address from the phone, or one the viewer
-    /// chose of those the page loaded.
+    /// chose of those the page loaded. `isFromPhone`: a stream address, which goes by its own name
+    /// and site (`CapturedStream.names`), not by those of the page that happens to be on screen
+    /// (docs/bugs/2026-12-24-sent-stream-named-after-the-page.md).
     private func startNativePlayback(
         of video: PageVideo?, in tab: BrowserTab, frame: WebKitFrameInfo?, trigger: NativePlaybackTrigger,
-        stream chosen: CapturedStream? = nil
+        stream chosen: CapturedStream? = nil, isFromPhone: Bool = false
     ) async {
         let requestedAt = ContinuousClock.now
         // A session whose player left the screen without ending it would block every later one.
@@ -5477,8 +5559,9 @@ final class BrowserViewController: UIViewController {
         // for (`PlaybackLoader`) and finds out itself whether the address holds a playlist, before
         // the player is made: AVFoundation must be told so before it asks (`PlaybackLoader.prepare`).
         // Off, AVFoundation loads them, and a playlist behind an address that does not say so
-        // needs its type given (`PlaylistSniff`).
-        let checksStreams = settings.checkVideoStreams
+        // needs its type given (`PlaylistSniff`). A DASH film always goes through the loader:
+        // AVFoundation cannot read its manifest, and the loader turns it into HLS (`DashStream`).
+        let checksStreams = settings.checkVideoStreams || PlaylistSniff.isDASH(url)
         // AVPlayer would carry the Referer through a redirect to another host (`MediaRedirects`):
         // without the loader, that host's address is played instead, without it. The loader
         // follows every hop itself with the same rule and keeps the page's address, so a counted
@@ -5503,6 +5586,13 @@ final class BrowserViewController: UIViewController {
                 rules: PlaybackRequestRules(
                     headers: headers, cookies: cookies, userAgent: userAgent,
                     logsAddresses: TestMode.mediaAddressLog)) : nil
+        // A DASH manifest the browser cannot convert: the video stays with the site, and the
+        // viewer reads why instead of meeting a player with nothing to show.
+        if let loader, let reason = loader.refusedDash {
+            loader.close()
+            toast.show(reason.text)
+            return
+        }
         // AVFoundation sends the asset's headers with the segments it fetches itself: when the
         // address answered from another host, they take the redirect rule there, as the hop did.
         if let answered = loader?.rootAddress, !RedirectRule.staysOnHost(from: url, to: answered) {
@@ -5591,7 +5681,11 @@ final class BrowserViewController: UIViewController {
         let subtitleDelay = delayKey.map {
             isPrivate ? PrivateSession.subtitleDelays.delay(forKey: $0) : BrowserStore.shared.subtitleDelay(forKey: $0)
         }
-        let title = video.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
+        let sent = isFromPhone ? CapturedStream.names(for: url) : nil
+        let title = sent?.title ?? video.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? tab.displayTitle
+        // Continue Watching opens a page, and no page holds a stream the phone sent: its position is
+        // kept for the next time the address comes, without a page to list.
+        let watchedPage = isFromPhone ? nil : pageURL
         // Remembered player choices (`PlayerChoices`): read in a private tab too, written only from
         // a normal one. A track the page shows, or captions its own button shows on, win over a
         // remembered subtitle choice: the viewer turned them on in the page. A track the page shows
@@ -5680,7 +5774,8 @@ final class BrowserViewController: UIViewController {
             "Native player audio session: \(session.category.rawValue), \(session.mode.rawValue), options \(session.categoryOptions.rawValue)\(session.isOtherAudioPlaying ? ", other audio playing" : "")"
         )
         let hidesNowPlaying = settings.hidesNowPlaying
-        let player = NativeVideoPlayer(source: source, session: playerSession, hidesNowPlaying: hidesNowPlaying)
+        let player = NativeVideoPlayer(
+            source: source, session: playerSession, isPrivate: tab.isPrivate, hidesNowPlaying: hidesNowPlaying)
         // Full Screen from the small window. A menu or panel over the page gives way, as the
         // viewer asked for the video; a locked profile gets nothing back (the lock ended it).
         player.restoreUserInterface = { [weak self, weak tab] controller, completion in
@@ -5723,10 +5818,22 @@ final class BrowserViewController: UIViewController {
         if let resumeKey {
             player.onCheckpoint = { position, duration in
                 BrowserStore.shared.setPlaybackPosition(
-                    position, forKey: resumeKey, page: pageURL, title: title, duration: duration)
+                    position, forKey: resumeKey, page: watchedPage, title: title, duration: duration)
             }
         }
         player.onOpenInInfuse = { [weak self] link in self?.openInInfuse(link) }
+        // Skip Sponsored Segments: a YouTube video's marked parts, asked for by a hash prefix of its
+        // id (`SponsorBlock`). A stream the viewer chose may be another video, so it asks nothing.
+        if profileSettings.sponsorBlock, !profileSettings.sponsorBlockCategories.isEmpty, chosen == nil,
+            let videoID = SponsorBlockLookup.videoID(onPage: pageURL)
+        {
+            let categories = profileSettings.sponsorBlockCategories
+            Task { [weak player] in
+                guard let segments = await SponsorBlockLookup.segments(for: videoID, isPrivate: isPrivate), let player
+                else { return }
+                player.skipSponsorSegments(segments, categories: categories)
+            }
+        }
         // Video Streams (C20) in the transport bar, when the page loaded another stream to pick.
         if StreamChooser.offers(tab.streams, playing: url) {
             player.onChooseStream = { [weak self, weak tab] in
@@ -5742,7 +5849,7 @@ final class BrowserViewController: UIViewController {
             self?.updateMedia()
             if pageGoesFullscreen { tab?.webView?.exitFullscreen() }
             if let view = tab?.webView { UserscriptHost.playerFullscreen(false, in: view, frame: frame) }
-            if let resumeKey { Self.rememberPosition(ending, forKey: resumeKey, page: pageURL, title: title) }
+            if let resumeKey { Self.rememberPosition(ending, forKey: resumeKey, page: watchedPage, title: title) }
             // What the viewer changed in the player is kept for the next video (`PlayerChoices`);
             // a private tab keeps nothing.
             profileSettings.remember(
@@ -5755,7 +5862,8 @@ final class BrowserViewController: UIViewController {
             // page's stream to its live edge instead (`HandbackReattach`).
             let time = ending.isLive ? nil : ending.handbackTime
             Task {
-                let told = await tab.restoreVideo(video, time: time, rate: rate, like: likeIPhone, in: frame)
+                let told = await tab.restoreVideo(
+                    video, time: time, rate: rate, length: ending.duration, like: likeIPhone, in: frame)
                 if likeIPhone {
                     Diagnostics.log(
                         .video, "Hand-back: the page was told its video left full screen (\(told ?? "no answer"))")
@@ -5796,7 +5904,9 @@ final class BrowserViewController: UIViewController {
         nativePlayerDocument = tab.documentCount
         updateMedia()
         // The site and the page's image only reach Now Playing; with it hidden nothing is fetched.
-        if !tab.isPrivate, !hidesNowPlaying {
+        if !tab.isPrivate, !hidesNowPlaying, let sent {
+            player.setNowPlaying(site: sent.site, artwork: nil)
+        } else if !tab.isPrivate, !hidesNowPlaying {
             let site = URLResolver.displayHost(pageURL)
             player.setNowPlaying(site: site, artwork: pageURL.flatMap { FaviconStore.shared.cachedImage(for: $0) })
             Task { [weak player, weak tab] in
@@ -5977,7 +6087,8 @@ final class BrowserViewController: UIViewController {
             if result.hidden > 0 {
                 toast.show(
                     String(
-                        localized: "Cleared \(result.hidden) overlays. This Site > Hide an Element hides one for good.")
+                        localized:
+                            "Cleared \(result.hidden) overlays. Website Settings > Hide an Element hides one for good.")
                 )
             } else if result.unlocked {
                 toast.show(String(localized: "No overlays found. Scrolling unlocked."))
@@ -6305,6 +6416,15 @@ extension BrowserViewController: BrowserTabDelegate {
         nativePlayerLateSubtitles?(video)
     }
 
+    /// The viewer drew the page after its load: the highlight placed then goes, and smart focus
+    /// places it again on what is there now.
+    func tabDidRedrawPage(_ tab: BrowserTab) {
+        guard tab === currentTab else { return }
+        clearLinkFocus()
+        needsFirstHighlight = true
+        syncContent()
+    }
+
     /// A new page starts in its site's Pointer Mode, or the profile's (smart focus unless
     /// changed): the old page's highlight goes, and once the page has loaded
     /// smart focus puts the highlight on it (`syncContent`). Drag mode is left alone: something
@@ -6470,7 +6590,7 @@ extension BrowserViewController: BrowserTabDelegate {
             return
         }
         guard await tab.seekScreenVideo(to: target, in: found.frame), tab === currentTab else { return }
-        Diagnostics.log(.video, "Skip \(Int(seconds)) s in full screen")
+        Diagnostics.log(.video, "Skip \(Int(saturating: seconds)) s in full screen")
         showMediaPosition(target, in: found.state)
     }
 
@@ -6479,6 +6599,26 @@ extension BrowserViewController: BrowserTabDelegate {
     func tab(_ tab: BrowserTab, remoteSought time: Double, in state: MediaSeek.State) {
         guard tab === currentTab else { return }
         showMediaPosition(time, in: state)
+    }
+
+    /// Skip Sponsored Segments skipped a part in the page's player: a toast names it and says where
+    /// Undo Skip is. The toast takes no focus and no press, which over a page may be meant for the
+    /// page; the toolbar's offer slot and the page menu hold the button.
+    func tab(_ tab: BrowserTab, skippedInPage segment: SponsorSegment) {
+        guard tab === currentTab else { return }
+        let skipped = String(
+            localized: "Skipped: \(segment.category.localizedName)",
+            comment: "Native player: what a SponsorBlock skip left out, shown beside Undo Skip")
+        let undo = String(
+            localized: "Undo Skip is in the toolbar",
+            comment: "The second line of the toast after a SponsorBlock skip in a web page's own video player")
+        toast.show(skipped + "\n" + undo, for: PageSponsorSkipper.noticeShown)
+        // A raised toolbar offers it at once, but never under the finger that is on Play Video.
+        if toolbar.state.isExpanded, toolbarModel.focused != .pageOffer { refreshOffer() }
+    }
+
+    func tabIsUnderToolbar(_ tab: BrowserTab) -> Bool {
+        tab === currentTab && (toolbar.state.isExpanded || presentedViewController != nil)
     }
 
     /// "0:52 / 3:00", or for a live stream how far behind live, or "Live".
@@ -6591,6 +6731,11 @@ extension BrowserViewController: BrowserTabDelegate {
             closed?(installed)
         }
         let present = { [weak self] () -> Void in
+            // A switch began while the screen in front closed: nothing is installed for the next profile.
+            guard self.map({ !ProfileSwitch.isLeaving($0) }) == true else {
+                closed?(nil)
+                return
+            }
             self?.installSheet = self?.presentPanel(
                 PanelContainer(title: sheet.title, width: .list, dismiss: { close(nil) }) { sheet.content(done: close) }
             )

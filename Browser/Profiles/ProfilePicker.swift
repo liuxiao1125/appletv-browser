@@ -303,7 +303,9 @@ final class ProfilePickerHost: UIHostingController<AnyView> {
             ProfilePickerView(
                 mode: .launch(focus: focus),
                 onChoose: { [weak host] id in
-                    guard let window = host?.view.window else { return }
+                    // Deleted while its PIN pad was up: the picker stays, without its card.
+                    guard let window = host?.view.window, ProfileOpening.mayOpen(id, in: Profiles.shared.list)
+                    else { return }
                     // The picker asked for the PIN of a profile with one.
                     ProfileSwitch.show(id, in: window, locked: false)
                 },
@@ -317,16 +319,18 @@ final class ProfilePickerHost: UIHostingController<AnyView> {
 enum ProfileActions {
     static var window: UIWindow? { SceneDelegate.window }
 
-    /// Opens profile `id` from the picker over a page or from a locked picker.
-    static func open(_ id: String) {
-        guard let window else { return }
+    /// Opens profile `id` from the picker over a page or from a locked picker. False when it does not
+    /// open: another switch runs, or the profile was deleted meanwhile. The locked picker then stays, and
+    /// so does the lock, which ends only as the next profile opens (`ProfileSwitch.show`).
+    @discardableResult
+    static func open(_ id: String) -> Bool {
+        guard let window, !ProfileSwitch.isSwitching else { return false }
         if ProfileLockState.isLocked, id == ProfileContext.current.id {
             unlock()
-            return
+            return true
         }
-        ProfileLockState.isLocked = false
         // Chosen on the picker (after its PIN) or from the phone (after the TV's pad).
-        Task { await ProfileSwitch.open(id, in: window, locked: false) }
+        return ProfileSwitch.start(id, in: window, locked: false) != nil
     }
 
     /// The right PIN over a locked profile: the picker goes and its pages are there again.
@@ -339,12 +343,7 @@ enum ProfileActions {
         browser.profileDidUnlock()
         browser.dismiss(animated: true) {
             browser.removePrivacyCover()
-            if let target = ProfileSwitch.pendingTarget {
-                ProfileSwitch.pendingTarget = nil
-                browser.open(target, resume: ProfileSwitch.pendingResume, asApp: ProfileSwitch.pendingAsApp)
-                ProfileSwitch.pendingResume = false
-                ProfileSwitch.pendingAsApp = false
-            }
+            ProfileSwitch.openPending(in: browser)
             SiriRouter.profileDidOpen(browser)
             // What waited behind the picker: restored add-ons, a list's trusted rules.
             TVQuestions.shared.ask(in: browser)
@@ -354,19 +353,17 @@ enum ProfileActions {
     /// Deletes profile `id` (Settings > Profiles, the picker's Edit, or the phone): it goes to
     /// Recently Deleted with its data, and from every Apple TV that syncs. The active profile is
     /// left for the default one first, so its store is closed; a default profile with a PIN opens
-    /// behind the locked picker (`ProfileOpening.afterDeleting`).
-    static func delete(_ id: String) async {
-        await leave(id)
-        Profiles.shared.delete(id)
-        BlocklistLibrary.shared.profilesChanged()
+    /// behind the locked picker (`ProfileOpening.afterDeleting`). The task ends with the deletion.
+    @discardableResult
+    static func delete(_ id: String) -> Task<Void, Never> {
+        remove(id) { Profiles.shared.delete(id) }
     }
 
     /// Deletes profile `id` for good, keeping nothing: another Apple TV deleted it, or Delete Now
     /// in Recently Deleted.
-    static func deleteForGood(_ id: String) async {
-        await leave(id)
-        _ = await Profiles.shared.deleteForGood(id)
-        BlocklistLibrary.shared.profilesChanged()
+    @discardableResult
+    static func deleteForGood(_ id: String) -> Task<Void, Never> {
+        remove(id) { _ = await Profiles.shared.deleteForGood(id) }
     }
 
     /// Restores profile `id` from Recently Deleted (its PIN, if it has one, was typed first).
@@ -376,9 +373,69 @@ enum ProfileActions {
         return result
     }
 
-    private static func leave(_ id: String) async {
-        guard id == ProfileContext.current.id, let window else { return }
+    /// Leaves profile `id` if it is open, then deletes it with `delete`. The leave starts before this
+    /// returns: a page that came in the task's place, one turn of the main queue later, went into the
+    /// profile being deleted (docs/bugs/2026-12-23-command-during-a-switch-opens-in-the-old-profile.md).
+    private static func remove(_ id: String, _ delete: @escaping () async -> Void) -> Task<Void, Never> {
+        if let link = TestMode.deleteLink {
+            DispatchQueue.main.async { (window?.rootViewController as? BrowserViewController)?.open(link) }
+        }
+        let asked = place(of: id)
+        let leaving = leave(id)
+        return Task {
+            await leaving?.value
+            // It may be open all the same: a switch that ran already was on its way to it, or the
+            // launch was opening it while iCloud's pass asked for this.
+            while true {
+                switch ProfileDeletion.next(
+                    asked: asked, now: place(of: id), isOpen: id == ProfileContext.current.id,
+                    isSwitching: ProfileSwitch.isSwitching)
+                {
+                case .wait:
+                    await ProfileSwitch.settled()
+                case .leave:
+                    guard let again = leave(id) else { return }
+                    await again.value
+                case .delete:
+                    await delete()
+                    BlocklistLibrary.shared.profilesChanged()
+                    return
+                case .drop:
+                    Diagnostics.log(.storage, "A profile's deletion was dropped: it was deleted or restored meanwhile")
+                    return
+                }
+            }
+        }
+    }
+
+    private static func place(of id: String) -> ProfileDeletion.Place {
+        let profiles = Profiles.shared
+        return .init(
+            isListed: profiles.list.profile(id) != nil, isRecentlyDeleted: profiles.recentlyDeleted.entry(id) != nil)
+    }
+
+    /// Starts leaving profile `id`, which is being deleted; nil when it is not open, or another switch
+    /// runs. The next profile says whose pages these are now, since nobody chose it; behind the
+    /// locked picker the picker says it.
+    private static func leave(_ id: String) -> Task<Void, Never>? {
+        guard id == ProfileContext.current.id, let window else { return nil }
         let next = ProfileOpening.afterDeleting(id, in: Profiles.shared.list)
-        await ProfileSwitch.open(next.id, in: window, locked: next.locked)
+        // Only the default profile alone has no other to open, and it is never deleted.
+        guard next.id != id else { return nil }
+        let names = [id, next.id].compactMap { Profiles.shared.list.profile($0)?.name }
+        guard let leaving = ProfileSwitch.start(next.id, in: window, locked: next.locked) else { return nil }
+        return Task {
+            await leaving.value
+            guard !next.locked, names.count == 2, ProfileContext.current.id == next.id,
+                let browser = window.rootViewController as? BrowserViewController
+            else { return }
+            browser.toast.show(
+                String(
+                    localized: "profiles.deletedOpen",
+                    defaultValue: "\(names[0]) was deleted. \(names[1]) is open now.",
+                    comment:
+                        "Toast after the open profile was deleted: another profile opened by itself. The arguments are the two profiles' names"
+                ), for: MotionToken.hintVisible.value)
+        }
     }
 }

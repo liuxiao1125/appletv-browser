@@ -527,7 +527,10 @@ one, and for the profile's own only while the owner has none; the phone
 asks for the same PIN, and the setting's footer names whose. A child's
 profile is fenced by the owner's PIN, with or without a PIN of its own,
 so a child who knows their own PIN cannot change the list. Guest is
-outside the fence.
+outside the fence, and so are a new profile (Add Profile asks for no PIN),
+another profile without a PIN and Play Stream Address from a paired phone.
+The setting stays on the Apple TV it was made on: neither iCloud nor a
+backup carries it ([`privacy.md`](../privacy.md#allowed-websites)).
 
 ## Guest
 
@@ -554,7 +557,11 @@ What a switch does, in order:
 1. The picker comes up over the page. The page's media is suspended under
    it, as under any panel ([`engine.md`](../engine.md#page-media),
    "Suspended, not paused"), and plays on if Menu backs out.
-2. On a choice (and a right PIN), before anything waits, everything of the
+2. On a choice (and a right PIN) a plain screen in the picker's colour covers
+   everything until the next profile's browser is in place, so the page left
+   does not come back between the two, a locked profile's least of all
+   ([bug](../bugs/2026-12-23-locked-page-shows-during-a-switch.md)). It takes
+   neither focus nor the remote's presses. Then, before anything waits, everything of the
    old profile goes silent (`ProfileLeave` in BrowserCore,
    `BrowserViewController.silenceForLeave`): every tab's media is suspended
    for a reason nothing lifts, a page's element full screen ends, Read
@@ -579,9 +586,16 @@ What a switch does, in order:
    Until 2026-12-01 a page played on after the switch, for a moment after
    the picker and for seconds after a switch from the phone
    ([bug](../bugs/2026-12-01-profile-switch-old-audio.md)).
+   From the moment the switch is asked for until the next browser is up, a
+   phone's commands answer `busy`, and a link from outside or a Siri command
+   waits for the next profile
+   ([bug](../bugs/2026-12-23-command-during-a-switch-opens-in-the-old-profile.md)).
+   A browser that was left opens and saves nothing any more, also when a
+   command that waited for a screen to close comes after the switch
+   ([bug](../bugs/2026-12-23-waiting-phone-command-runs-in-the-left-browser.md)).
 5. Userscript and extension background pages of the old profile stop.
-   Then WebKit's web content processes are told to end, so its GPU
-   process ends with them and its shader cache can be removed
+   Then WebKit's web content processes are told to end, and its GPU
+   process after them, so its shader cache can be removed
    (`WebKitProcesses`, the leave's last step): every profile shares that
    cache, and a page could time what the previous person's pages compiled.
    The switch goes on at once; the new profile's first web view waits for
@@ -628,18 +642,26 @@ From the picker's long press or Settings > Profiles, with a confirmation:
 can't be undone." The default profile cannot be deleted; Reset Everything
 covers it.
 
-1. If it is the active one, switch to the default first.
-2. Make its store (not loaded otherwise), remove every data type with
-   `removeDataOfTypes:modifiedSince:distantPast`, and drop it.
+1. If it is the active one, switch to the default first. Then it leaves
+   `profiles.list` and Recently Deleted, and its id goes on
+   `profiles.pendingDelete`, before anything waits: the next step takes a
+   second or more, and a card still there could open the profile meanwhile
+   ([bug](../bugs/2026-12-23-profile-opens-while-it-is-deleted.md)). A
+   switch opens only a profile that is on the list.
+2. Make its store (not loaded otherwise), remove every data type, WebKit's
+   private ones too, with `removeDataOfTypes:modifiedSince:distantPast`, and
+   drop it.
 3. Delete `Caches/WebKit/Profiles/<id>`, its cookie file, `Caches/Store/<id>.store`
    with `-wal` and `-shm`, the code of its userscripts and extensions, its
-   `p.<id>.` keys, its Keychain items (cookie copy, PIN) and its row in
-   `profiles.list`.
+   `p.<id>.` keys and its Keychain items (cookie copy, PIN). The id stays on
+   `profiles.pendingDelete` until the next launch.
 
 Measured in the simulator: after step 2 the folder could be deleted at
 once, and a store made again on the same folders read nothing. Should a
-file still be in use, the id goes on a `profiles.pendingDelete` list and
-the next launch deletes its folders before any store is made.
+file still be in use, or the app end in between, the next launch deletes
+the folders of what is on `profiles.pendingDelete`, before any store is made.
+So does it with a file WebKit writes after step 3
+([bug](../bugs/2026-12-24-deleted-profiles-folder-comes-back.md)).
 
 ## Limits
 

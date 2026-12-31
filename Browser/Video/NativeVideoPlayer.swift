@@ -85,6 +85,9 @@ final class NativeVideoPlayer: NSObject {
         var freshLink: FreshLink?
     }
 
+    /// The video is a private tab's: the log gets no line that names it.
+    private let isPrivate: Bool
+
     /// How the session ended, reported once when the player closes for good.
     struct Ending {
         /// Where the player stopped, in seconds; NaN when it never learned a time.
@@ -206,6 +209,21 @@ final class NativeVideoPlayer: NSObject {
     /// Called every 10 s of playback with the position to keep (`PlaybackResume.Checkpoints`) and
     /// the duration when known, so a crash or a kill of the app does not lose it.
     var onCheckpoint: ((Double, Double?) -> Void)?
+    /// Skip Sponsored Segments: which marked segment to skip as the time moves. It sees the time
+    /// from the start, so segments that arrive late (`skipSponsorSegments`) are judged by how
+    /// playback reached them.
+    private var sponsorSkipper = SponsorSkipper()
+    /// The skip notice and the lines over the picture, and the end that waits for Undo Skip alone.
+    private var notices = PlayerNotices()
+    /// Follows `notices` as each one's time ends (`refreshNotices`).
+    private var noticeTask: Task<Void, Never>?
+    /// Undo Skip while it is offered.
+    private var undoAction: UIAction?
+    /// SponsorBlock's answer until the video's length, which tells its cut, is known.
+    private var arrivedSegments: (segments: [SponsorSegment], categories: Set<SponsorCategory>)?
+    /// What the last skip left out ("Skipped: Sponsor"), shown with the notice: AVKit's contextual
+    /// action fits about 210 points of title and cuts the rest, so the action says only Undo Skip.
+    private let skipBadge = PaddedLabel()
     private var checkpoints = PlaybackResume.Checkpoints()
     /// A failure waiting for the player to be on screen (`PlaybackFailure.Pending`).
     private var failures = PlaybackFailure.Pending()
@@ -255,7 +273,8 @@ final class NativeVideoPlayer: NSObject {
     /// docs/bugs/2026-11-08-kvc-now-playing-crash.md), so
     /// the item carries only a neutral title, the app's name, and no site or picture
     /// (docs/privacy.md, Now Playing, says what still shows).
-    init(source: Source, session: NativePlayerSession, hidesNowPlaying: Bool = false) {
+    init(source: Source, session: NativePlayerSession, isPrivate: Bool, hidesNowPlaying: Bool = false) {
+        self.isPrivate = isPrivate
         var options: [String: Any] = [:]
         if !source.headers.isEmpty {
             // Not a documented key, but AVFoundation has honoured it since iOS 7; without it
@@ -281,6 +300,10 @@ final class NativeVideoPlayer: NSObject {
         title.extendedLanguageTag = "und"
         item.externalMetadata = [title]
         player = AVPlayer(playerItem: item)
+        if TestMode.muteMedia {
+            player.isMuted = true
+            Diagnostics.log(.video, "Mute flag: muted the native player")
+        }
         subtitles = source.subtitles
         if let file = source.subtitleFile {
             subtitles.append(Subtitles(name: file.name, cues: SubtitleTimeline(cues: file.cues), isFromPhone: true))
@@ -307,6 +330,7 @@ final class NativeVideoPlayer: NSObject {
         controller.delegate = self
         installSubtitleView()
         installSpeedHold()
+        installSkipBadge()
         // A file sent from the phone for this video was chosen for it: it wins over the page's.
         selectSubtitles(source.subtitleFile != nil ? subtitles.count - 1 : source.initialSubtitles)
         startedSubtitles = selectedSubtitles
@@ -340,6 +364,15 @@ final class NativeVideoPlayer: NSObject {
                     elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
                 let loads = self.loader == nil ? "by AVFoundation" : "through the browser"
                 Diagnostics.log(.video, "Native player: first picture after \(milliseconds) ms, loaded \(loads)")
+                if self.loader?.lacksSubtitles == true {
+                    Diagnostics.log(.video, "Native player: none of the film's subtitles can be shown")
+                    self.showLine(
+                        String(
+                            localized: "This video's subtitles are in a format Apple TV can't show.",
+                            comment:
+                                "A line shown for a few seconds over a video as it starts: it has subtitles, but none the player can show"
+                        ))
+                }
                 if TestMode.playerPause > 0 { self.pauseForTest(TestMode.playerPause) }
             }
         }
@@ -454,15 +487,18 @@ final class NativeVideoPlayer: NSObject {
         // the end both report it).
         guard item === player.currentItem, item !== recoveringItem else { return }
         let nsError = error as NSError
-        Diagnostics.log(
-            .video, "Native player failed: \(nsError.domain) \(nsError.code) \(nsError.localizedDescription)")
+        Diagnostics.log(.video, "Native player failed: \(DiagnosticsLog.failure(nsError, isPrivate: isPrivate))")
         let answer = Self.serverAnswer(to: nsError, in: item, loaderStatus: loader?.lastStatus)
         if let status = answer.status {
             Diagnostics.log(.video, "Native player: the server answered \(status) for a \(answer.kind)")
         }
-        let failure =
+        let failure: PlaybackRecovery.Failure =
             loader?.isProtected == true
-            ? .drm : PlaybackRecovery.classify(Self.chain(of: nsError), status: answer.status)
+            ? .drm
+            // A fresh address from the page can be a manifest the browser cannot convert.
+            : loader?.refusedDash != nil
+                ? .format
+                : PlaybackRecovery.classify(Self.chain(of: nsError), status: answer.status)
         recover(from: failure, item: item, error: nsError, answer: answer)
     }
 
@@ -488,7 +524,9 @@ final class NativeVideoPlayer: NSObject {
         let otherHost = answer.url.map { loader?.segmentFailed($0, status: answer.status) ?? false } ?? false
         let context = PlaybackRecovery.Context(
             usesLoader: loader != nil, otherHostMayWork: otherHost, canAskPage: freshLink != nil,
-            networkUp: NetworkPath.shared.isSatisfied, canPlayDirectly: loader != nil && loader?.hasRefused != true)
+            networkUp: NetworkPath.shared.isSatisfied,
+            // AVFoundation cannot read a DASH manifest by itself.
+            canPlayDirectly: loader.map { !$0.hasRefused && !$0.isDASH } ?? false)
         if failure == .format { formatFailed = true }
         let step = ladder.next(failure, context, now: CACurrentMediaTime())
         Diagnostics.log(.video, "Native player: failure (\(failure.rawValue)); next step \(step)")
@@ -585,9 +623,10 @@ final class NativeVideoPlayer: NSObject {
         let waited = CACurrentMediaTime() - started
         ladder.waitedForNetwork(waited)
         if isBack {
-            recreateItem(because: "after the network came back in \(Int(waited.rounded())) s")
+            recreateItem(because: "after the network came back in \(Int(saturating: waited.rounded())) s")
         } else {
-            Diagnostics.log(.video, "Native player: the network did not come back in \(Int(waited.rounded())) s")
+            Diagnostics.log(
+                .video, "Native player: the network did not come back in \(Int(saturating: waited.rounded())) s")
             reportFailure(nsError, answer: answer, as: .network)
         }
     }
@@ -673,7 +712,7 @@ final class NativeVideoPlayer: NSObject {
         let kind = formatFailed && kind != .network ? .format : kind
         let reason =
             switch kind {
-            case .format: VideoReason.format.text
+            case .format: (loader?.refusedDash ?? .format).text
             case .network: VideoReason.network.text
             default: nsError.localizedDescription
             }
@@ -743,7 +782,7 @@ final class NativeVideoPlayer: NSObject {
     /// said "later" has had its wait, or the old item stalled. `reason` ends the log line.
     private func recreateItem(because reason: String, from position: Double? = nil) {
         let start = position ?? resumePosition
-        Diagnostics.log(.video, "Native player: playing on from \(Int(start)) s \(reason)")
+        Diagnostics.log(.video, "Native player: playing on from \(Int(saturating: start)) s \(reason)")
         let (asset, _) = PlaybackLoader.makeAsset(url: sourceURL, options: assetOptions, loader: loader)
         replaceItem(with: asset, from: start)
     }
@@ -764,7 +803,7 @@ final class NativeVideoPlayer: NSObject {
     /// the old one plays nothing (Apple's forum threads 695621 and 700853).
     private func replacePlayer() {
         let start = resumePosition
-        Diagnostics.log(.video, "Native player: a new player from \(Int(start)) s")
+        Diagnostics.log(.video, "Native player: a new player from \(Int(saturating: start)) s")
         let old = player
         if let timeObserver { old.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -772,6 +811,7 @@ final class NativeVideoPlayer: NSObject {
         let (asset, _) = PlaybackLoader.makeAsset(url: sourceURL, options: assetOptions, loader: loader)
         let fresh = AVPlayer()
         fresh.defaultRate = old.defaultRate
+        fresh.isMuted = old.isMuted
         player = fresh
         controller.player = fresh
         observeTime()
@@ -801,14 +841,18 @@ final class NativeVideoPlayer: NSObject {
     }
 
     private func watchdogTick() {
+        // The bound on a held end, if nothing else let it go (`PlayerNotices.longestHold`).
+        releaseEnd()
         guard let item = player.currentItem, item !== recoveringItem else { return }
         let now = CACurrentMediaTime()
         let time = player.currentTime().seconds
         // Waiting to play counts as wanting to: a seek that never lands sits there with rate 0.
         // An item still opening counts too, so one that never gets ready is found.
+        // Held before its end for Undo Skip it does not: the clock nearly stands still on purpose.
         let wantsToPlay =
-            player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-            || (item.status == .unknown && autoplays)
+            !notices.isHoldingEnd
+            && (player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                || (item.status == .unknown && autoplays))
         if player.timeControlStatus == .playing { ladder.playing(at: now) }
         if !wantsToPlay {
             pausedSince = pausedSince ?? now
@@ -826,7 +870,7 @@ final class NativeVideoPlayer: NSObject {
         guard watchdog.observe(sample) else { return }
         Diagnostics.log(
             .video,
-            "Native player: stalled at \(Int(time)) s (\(player.timeControlStatus == .playing ? "the clock ran past the buffer" : "the clock stopped"))"
+            "Native player: stalled at \(Int(saturating: time)) s (\(player.timeControlStatus == .playing ? "the clock ran past the buffer" : "the clock stopped"))"
         )
         // A stall with the video's host silent is the network's: waiting for it beats new items
         // that stall the same way.
@@ -888,11 +932,12 @@ final class NativeVideoPlayer: NSObject {
         else { return }
         Diagnostics.log(
             .video,
-            "Native player: a live stream played again after \(Int(seconds)) s at \(Int(state.time)) s, "
-                + "its window \(Int(start)) to \(Int(edge)) s")
+            "Native player: a live stream played again after \(Int(saturating: seconds)) s at \(Int(saturating: state.time)) s, "
+                + "its window \(Int(saturating: start)) to \(Int(saturating: edge)) s")
         guard let target = MediaSeek.liveResume(state) else { return }
         Diagnostics.log(
-            .video, "Native player: the live window moved on in a \(Int(seconds)) s pause; to the live edge")
+            .video,
+            "Native player: the live window moved on in a \(Int(saturating: seconds)) s pause; to the live edge")
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
     }
 
@@ -1030,8 +1075,152 @@ final class NativeVideoPlayer: NSObject {
         controller.contextualActions = [startOver]
         Task { [weak self] in
             try? await Task.sleep(for: Self.startOverDuration)
+            // An Undo Skip that took its place stays.
+            guard self?.controller.contextualActions.first === startOver else { return }
             self?.controller.contextualActions = []
         }
+    }
+
+    // MARK: Skip Sponsored Segments
+
+    /// SponsorBlock's segments for this video arrived: those of `categories` are skipped from
+    /// now on (`SponsorSkipper`).
+    func skipSponsorSegments(_ segments: [SponsorSegment], categories: Set<SponsorCategory>) {
+        arrivedSegments = (segments, categories)
+    }
+
+    private func skipSponsorSegment(at time: Double) {
+        // The segments of this cut of the video, once its length is known.
+        if let arrived = arrivedSegments, let duration = knownDuration {
+            arrivedSegments = nil
+            sponsorSkipper.set(
+                segments: SponsorBlock.segments(arrived.segments, markedIn: duration) ?? [],
+                categories: arrived.categories)
+            Diagnostics.log(
+                .video, isPrivate: isPrivate,
+                "SponsorBlock: \(sponsorSkipper.segments.count) of \(arrived.segments.count) segment(s) to skip")
+        }
+        guard !sponsorSkipper.isMoving else { return }
+        // The viewer moved the held video back.
+        if let duration = knownDuration, time < duration - SponsorSkipper.lastSecond - 0.5 {
+            releaseEnd(movedBack: true)
+        }
+        guard let skip = sponsorSkipper.observe(time: time, wall: CACurrentMediaTime(), rate: Double(player.rate))
+        else {
+            holdEnd(at: time)
+            return
+        }
+        Diagnostics.log(
+            .video, isPrivate: isPrivate,
+            "SponsorBlock: skipped \(skip.segment.category.rawValue) from \(Int(saturating: time)) s to \(Int(saturating: skip.to.rounded())) s"
+        )
+        // The old time comes once more before the seek lands: taken for the viewer moving back, it
+        // let the held end run on, and Undo Skip was lost (docs/bugs/2026-12-23-undo-skip-lost-at-the-end.md).
+        sponsorSkipper.moving()
+        player.seek(
+            to: CMTime(seconds: skip.to, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero
+        ) { [weak self] _ in
+            Task { @MainActor in self?.sponsorSkipper.moved() }
+        }
+        offerUndo(of: skip.segment)
+        holdEnd(at: skip.to)
+    }
+
+    /// A video that is about to end (`time`) while Undo Skip shows waits for it, nearly still
+    /// (`PlayerNotices.holdEnd`). The small window shows no Undo Skip, so nothing waits there.
+    private func holdEnd(at time: Double) {
+        guard !session.isInPictureInPicture, let duration = knownDuration,
+            notices.holdEnd(time: time, duration: duration, rate: player.rate, at: CACurrentMediaTime())
+        else { return }
+        player.rate = PlayerNotices.holdRate
+        Diagnostics.log(.video, isPrivate: isPrivate, "SponsorBlock: the end waits for Undo Skip")
+    }
+
+    /// The held video plays on at its speed, to its end, once nothing holds it; one the viewer paused
+    /// stays paused. The watchdog asks every second too, so the hold's speed never outlives the hold,
+    /// also when the player went back to it after a pause.
+    private func releaseEnd(movedBack: Bool = false) {
+        let rate = notices.releaseEnd(movedBack: movedBack, at: CACurrentMediaTime())
+        guard !notices.isHoldingEnd, player.rate == PlayerNotices.holdRate else { return }
+        player.rate = rate ?? player.defaultRate
+    }
+
+    /// The notice of a skip, as the system's contextual action (the "Skip Intro" control): it
+    /// names what was skipped, and choosing it goes back to the segment's start and plays it.
+    private func offerUndo(of segment: SponsorSegment) {
+        let undo = UIAction(
+            title: String(
+                localized: "Undo Skip",
+                comment: "Native player: the button after a SponsorBlock skip; choosing it plays the part skipped"),
+            image: UIImage(systemName: "arrow.uturn.backward")
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.notices.undone()
+            let start = self.sponsorSkipper.undo(segment)
+            Diagnostics.log(.video, isPrivate: isPrivate, "SponsorBlock: undone, back to \(Int(saturating: start)) s")
+            self.player.seek(
+                to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            self.refreshNotices()
+        }
+        controller.contextualActions = [undo]
+        undoAction = undo
+        notices.offerUndo(
+            String(
+                localized: "Skipped: \(segment.category.localizedName)",
+                comment: "Native player: what a SponsorBlock skip left out, shown beside Undo Skip"),
+            at: CACurrentMediaTime())
+        refreshNotices()
+    }
+
+    /// A line in the skip badge's place for a few seconds.
+    private func showLine(_ text: String) {
+        notices.show(line: text, at: CACurrentMediaTime())
+        refreshNotices()
+    }
+
+    /// Shows what `notices` has for now, takes down what is over, and does so again when the next one
+    /// ends. The one place that ends a notice, whichever it is.
+    private func refreshNotices() {
+        let now = CACurrentMediaTime()
+        let badge = notices.badge(at: now)
+        if let badge { skipBadge.text = badge }
+        // A speed hold has the place.
+        skipBadge.isHidden = badge == nil || !speedBadge.isHidden
+        if !notices.offersUndo(at: now) {
+            if let undoAction, controller.contextualActions.first === undoAction { controller.contextualActions = [] }
+            undoAction = nil
+        }
+        releaseEnd()
+        noticeTask?.cancel()
+        noticeTask = notices.nextChange(after: now).map { change in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(change - now))
+                guard !Task.isCancelled else { return }
+                self?.refreshNotices()
+            }
+        }
+    }
+
+    /// The badge that names what a skip left out, in the speed badge's place and style (top right,
+    /// on `badge-disc`). A speed hold takes the place: it hides this badge as it starts.
+    private func installSkipBadge() {
+        guard let overlay = controller.contentOverlayView else { return }
+        skipBadge.font = .preferredFont(forTextStyle: .headline)
+        skipBadge.adjustsFontForContentSizeCategory = true
+        skipBadge.textColor = UIColor(Theme.color(.primary, in: .dark))
+        skipBadge.backgroundColor = Theme.uiColor(.badgeDisc)
+        skipBadge.layer.cornerCurve = .continuous
+        skipBadge.clipsToBounds = true
+        skipBadge.isHidden = true
+        // Agent access and the UI tests find the badge by this; XCUI does not list AVKit's
+        // contextual actions.
+        skipBadge.accessibilityIdentifier = "player.skipBadge"
+        skipBadge.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(skipBadge)
+        NSLayoutConstraint.activate([
+            skipBadge.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 20),
+            skipBadge.trailingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -20),
+        ])
     }
 
     /// The item's duration, nil while unknown and for a live stream.
@@ -1095,6 +1284,7 @@ final class NativeVideoPlayer: NSObject {
         statusObservation = nil
         readyObservation = nil
         watchdogTask?.cancel()
+        noticeTask?.cancel()
         if let mediaServicesObserver { NotificationCenter.default.removeObserver(mediaServicesObserver) }
         mediaServicesObserver = nil
         loader?.close()
@@ -1262,8 +1452,11 @@ extension NativeVideoPlayer {
         switch hold.state {
         case .began:
             let canPlayFast = player.currentItem?.canPlayFastForward ?? false
-            guard let rate = heldSpeed.began(rate: player.rate, canPlayFast: canPlayFast) else { return }
+            guard !notices.isHoldingEnd, let rate = heldSpeed.began(rate: player.rate, canPlayFast: canPlayFast) else {
+                return
+            }
             player.rate = rate
+            skipBadge.isHidden = true
             speedBadge.isHidden = false
             Diagnostics.log(.video, "Native player: \(PlaybackSpeed.name(of: rate)) while Select is held")
         case .ended, .cancelled, .failed:
@@ -1299,6 +1492,7 @@ extension NativeVideoPlayer {
     /// finished video again, say), which shows AVKit's short progress bar without a report.
     private func playbackTimeChanged(to time: Double) {
         if let itemStart, time.isFinite, time >= itemStart - 1 { self.itemStart = nil }
+        skipSponsorSegment(at: time)
         showSubtitles(at: time)
         if let position = checkpoints.position(
             at: CACurrentMediaTime(), time: time, duration: knownDuration, isPlaying: player.rate != 0)
@@ -1409,7 +1603,7 @@ extension NativeVideoPlayer {
         guard let item = player.currentItem, let target = MediaSeek.target(seekState(of: item), by: seconds) else {
             return
         }
-        Diagnostics.log(.video, "Native player: skip \(Int(seconds)) s")
+        Diagnostics.log(.video, "Native player: skip \(Int(saturating: seconds)) s")
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }

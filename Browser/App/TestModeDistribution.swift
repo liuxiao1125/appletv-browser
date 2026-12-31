@@ -21,6 +21,11 @@ enum TestMode {
     static let playerPause: Double = 0
     static let appearance: AppearanceChoice? = nil
     static let siriOnReturn: SiriCommand? = nil
+    static let slowSwitch: Double? = nil
+    static let switchLink: URL? = nil
+    static let deleteLink: URL? = nil
+    static let iCloudDelete: String? = nil
+    static let slowDeletion: Double? = nil
     static let downAsSwipe = false
     static let thirdPartyProbe = false
     static let tabs = 0
@@ -51,6 +56,7 @@ enum TestMode {
     static let advancedRules: [String] = []
     static let openURL: URL? = nil
     static let fakeAppOpener = false
+    static let sponsorBlockServer: String? = nil
     static let scriptMediaPause = false
     static let scaleZoom = false
     static let pageProbe: String? = nil
@@ -74,6 +80,7 @@ enum TestMode {
     static let remotePortBase: Int? = nil
     static let frameProbe = false
     static let mediaAddressLog = false
+    static let muteMedia = false
     static let webKitFullscreen = false
     static let inspectable = false
 }

@@ -177,6 +177,13 @@ enum SettingsDescription {
                 id, String(localized: "Hide Sticky Bars"), s, \.hideStickyBars,
                 about: String(
                     localized: "Headers scroll away and bars along the bottom hide. Dialogs and players stay."))
+        case .textViewer:
+            return toggle(
+                id, String(localized: "Format JSON and Text"), s, \.textViewer,
+                about: String(
+                    localized:
+                        "JSON opens as a tree and plain text wraps at a readable size. Off shows the text as the website sent it. Takes effect when a page loads."
+                ))
         case .readAloudSpeed:
             var item = choice(
                 id, String(localized: "Read Aloud Speed"), s, \.readAloudSpeed,
@@ -217,7 +224,8 @@ enum SettingsDescription {
                 OnLaunch.choices(apps: LibraryStore.shared.apps.map(\.id)).map { ($0.localizedName, $0) },
                 wire: \.rawValue)
             item.about = String(
-                localized: "A favorite set to Open as App can open at launch, in front of the last session's tabs.")
+                localized:
+                    "A favorite set to Always Open as App can open at launch, in front of the last session's tabs.")
             return item
         case .pageMargins:
             var item = choice(
@@ -295,6 +303,16 @@ enum SettingsDescription {
                 localized:
                     "Per Site starts videos on a site at the speed you chose there last. All Sites uses the last speed everywhere."
             )
+            return item
+        case .sponsorBlock:
+            return toggle(
+                id, String(localized: "Skip Sponsored Segments"), s, \.sponsorBlock,
+                about: SponsorCategory.settingAbout)
+        case .sponsorBlockSponsor, .sponsorBlockSelfPromo, .sponsorBlockInteraction, .sponsorBlockIntro,
+            .sponsorBlockOutro, .sponsorBlockPreview, .sponsorBlockHook, .sponsorBlockFiller, .sponsorBlockMusic:
+            let category = SponsorCategory.allCases.first { $0.settingID == id } ?? .sponsor
+            var item = toggle(id, category.localizedName, s, \.[skips: category], about: category.about)
+            item.enabled = s.sponsorBlock
             return item
         case .blockRedirects:
             return toggle(
@@ -406,9 +424,17 @@ enum SettingsDescription {
         case .clearHistoryOnExit:
             return toggle(id, String(localized: "Clear History On Exit"), s, \.clearHistoryOnExit)
         case .httpsOnly:
-            return toggle(id, String(localized: "HTTPS-Only"), s, \.httpsOnly)
+            return toggle(
+                id, String(localized: "HTTPS-Only"), s, \.httpsOnly,
+                about: String(
+                    localized:
+                        "Pages open only over HTTPS. A site without it shows an error, with a choice to open it over HTTP once."
+                ))
         case .globalPrivacyControl:
-            var item = toggle(id, String(localized: "Global Privacy Control"), s, \.globalPrivacyControl)
+            var item = toggle(
+                id, String(localized: "Global Privacy Control"), s, \.globalPrivacyControl,
+                about: String(
+                    localized: "Sites are asked not to sell or share your data. Some laws make them honour it."))
             item.hidden = !WebKitRuntime.canSendGlobalPrivacyControl
             return item
         case .hideNowPlaying:

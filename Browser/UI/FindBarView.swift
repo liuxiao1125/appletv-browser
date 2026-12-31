@@ -13,6 +13,24 @@ import SwiftUI
 @Observable
 final class FindBarPlacement {
     var atTop = false
+    /// The bar's top edge on screen while it is at the bottom (`PageFind.area`).
+    @ObservationIgnored var bottomBarTop: CGFloat?
+}
+
+/// One opening of the find bar over a page. What a search left waiting belongs to this opening, not
+/// only to its tab: the bar can be closed, and opened again over the same page, before a large page
+/// has answered (`BrowserViewController.ask`).
+final class PageFindBar {
+    private(set) weak var tab: BrowserTab?
+    let placement = FindBarPlacement()
+    /// The words its matches were found with, nil without a match.
+    var words: String?
+    /// The match the ring was last put on, where the focus goes when the bar closes; nil without one.
+    var match: PageFind.Match?
+    /// The panel on screen.
+    weak var host: UIViewController?
+
+    init(tab: BrowserTab) { self.tab = tab }
 }
 
 struct FindBarView: View {
@@ -85,6 +103,11 @@ struct FindBarView: View {
             .glassEffect(
                 .regular.tint(Theme.color(.chromeTint)), in: RadiusToken.xl.shape
             )
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .global).minY
+            } action: { top in
+                if placement?.atTop == false { placement?.bottomBarTop = top }
+            }
             .padding(.horizontal, 80)
             // At the top it sits below the toolbar, which stays raised after the page menu opened Find.
             .padding(atTop ? .top : .bottom, atTop ? 110 : 50)

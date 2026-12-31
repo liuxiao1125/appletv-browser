@@ -776,15 +776,15 @@ app.js was 1.27 MB.
 
 **Dependencies** (`PhonePanel/package.json`, exact versions;
 `PhonePanel/bunfig.toml` refuses a release younger than seven days and
-runs no install scripts): react and react-dom 19.3.1,
-react-aria-components 1.22.1, lucide-react 1.82.0, and the types
-@types/react 19.3.3 and @types/react-dom 19.3.0. With their dependencies, 20
-packages. Read before they came in (2026-11-08): no install scripts, no
+runs no install scripts): react and react-dom, react-aria-components,
+lucide-react, and the types @types/react and @types/react-dom. With their
+dependencies, 20 packages. The versions, and what was read of each update,
+are in [the dependency note](research/2026-12-08-dependencies.md). Read
+before they came in (2026-11-08): no install scripts, no
 network, `eval` or storage access in any of them; react, react-dom and
 lucide-react carry npm provenance pointing at their release tags, and
 react-aria-components' published sourcemaps match its release tag file
-for file. lucide-react 1.82.0 and @types/react 19.3.3 were read as diffs
-from the versions before them (2026-12-04). Licences in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+for file. Licences in [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
 
 ## Protocol
 
@@ -894,7 +894,7 @@ Phone to TV (`t`), over either transport:
 | `fav` | `id` | opens a favorite in the tab on screen |
 | `fav` | `op`: `add`; `rename` with `id` and `title` (1 to 200 characters once white space is collapsed); `move` with `id` and `to` (0 to 10,000, a place among the favourites); `delete` with `id` | changes the active profile's favourites ([Bookmarks on the phone](#bookmarks-on-the-phone)); the panel sends `add` and `move`, the Library's Edit and Delete replaced `rename` and `delete` |
 | `lib` | `op`: `bookmarks`; `history` with `q` (the search, may be empty), `from` (0 to 1,000,000) and `count` (1 to 500, default 50); `websites` | reads one of the Library's lists, answered to this phone only ([The Library on the phone](#the-library-on-the-phone)) |
-| `bm` | `op`: `add` with `url`, `title` (may be empty) and `fav`; `edit` with `id` and one or more of `title`, `url` and, for a favourite, `app` (Open as App): only what the phone changed, as a field left out stays as the TV has it; `delete` with `ids`; `favorite` with `ids` and `on`; `sort`; `deleteAll` with `scope` (`favorites` or `all`) | changes the bookmarks; `ids` holds 1 to 300 ids, applied together |
+| `bm` | `op`: `add` with `url`, `title` (may be empty) and `fav`; `edit` with `id` and one or more of `title`, `url` and, for a favourite, `app` (Always Open as App): only what the phone changed, as a field left out stays as the TV has it; `delete` with `ids`; `favorite` with `ids` and `on`; `sort`; `deleteAll` with `scope` (`favorites` or `all`) | changes the bookmarks; `ids` holds 1 to 300 ids, applied together |
 | `hist` | `op`: `delete` with `ids`; `site` with `id` (an entry of the site); `clear` with `range` (`hour`, `today`, `yesterday`, `all`) | deletes from the profile's history |
 | `web` | `op: reset` with `sites` (1 to 200), or with `site` and `kind` (a `WebsiteSettingsIndex.Kind` name) | resets whole sites, or one setting of one site |
 | `set` | `op`: `get`; `set` with `id` (at most 64 ASCII letters, digits, `.`, `-`, `_`) and `value` (a JSON boolean for a switch, else a string of one line) | reads the settings' description for this phone only, or changes one setting ([Settings on the phone](#settings-on-the-phone)) |
@@ -1032,7 +1032,9 @@ answers anything, so the phone learns of a PIN only from the pad itself;
 the refusals come before the profile is looked at (`busy` while a switch
 runs or a pad is already up) or do not depend on it (`profile-gone` for
 an id the TV does not have). The active profile asks for nothing unless
-it is locked.
+it is locked. While a switch runs, every other command that would act
+answers `busy` too: it would act in the profile being left
+([bug](bugs/2026-12-23-command-during-a-switch-opens-in-the-old-profile.md)).
 
 `{"t":"pin","digit":7}`, `{"t":"pin","dir":"U"}` (a pattern's step: `U`,
 `D`, `L` or `R`), `{"t":"pin","delete":true}` and
@@ -1339,8 +1341,8 @@ Favorites, and Delete (after a question).
   bookmark larger must leave the bookmarks within their share
   (`bookmarks-full`). Another site drops the favourite's large icon; a
   new name replaces the site's short name on its tile. A favourite's Edit
-  also has Open as App (C32): full screen in a tab of its own on the TV,
-  without the toolbar.
+  also has Always Open as App (C32): full screen in a tab of its own on
+  the TV, without the toolbar.
 - **Select** (both pages): Delete, after one question with the count;
   Make Favorite and Remove from Favorites. A bookmark keeps its place, so
   a new favourite takes the place among the favourites that its bookmark
@@ -1858,8 +1860,9 @@ simulator's player and reads the line back off its screen
 ## Play Stream Address
 
 C22 of the comparison. Media > Play Stream Address takes an address
-pasted on the phone, a video file or an HLS playlist, and plays it in the
-TV's native player. Its button stays off until the field holds an http
+pasted on the phone, a video file, an HLS playlist or a DASH manifest
+(`.mpd`, [on demand only](engine.md#video)), and plays it in the TV's
+native player. Its button stays off until the field holds an http
 or https address. The TV checks it again as it checks a shared link
 (`SharedLink.url`: http or https, a host, no spaces, at most 2,048
 characters); anything else never reaches the app, and the phone hears
@@ -1870,7 +1873,10 @@ The player asks for the address as the page on screen would ask for a
 alone for another site), its cookies only for its own site, and Check
 Video Streams' loader when that is on (`playStreamAddress`, then
 `startNativePlayback`). So a stream that needs the page's Referer plays,
-and the phone cannot make the TV send one site's cookies to another. It
+and the phone cannot make the TV send one site's cookies to another. The
+player shows the address's own file name and host, not the page's title
+and site, and Continue Watching does not list it, since no page holds it
+([bug](bugs/2026-12-24-sent-stream-named-after-the-page.md)). It
 opens only with nothing covering the browser and no player open; the
 phone hears `busy` otherwise.
 
@@ -1966,6 +1972,10 @@ the log names profiles by place, never by name). Before the log leaves
 the TV, `DiagnosticsReader` replaces each address a phone may not see:
 
 - another profile's line: "(another profile)";
+- a line that tells the site without an address (`DiagnosticsReader.tellsSite`:
+  SponsorBlock's and those about the YouTube app) carries the tag too, and
+  the whole message is replaced, since a skip's times name the video
+  ([bug](bugs/2026-12-24-log-tells-another-profiles-video.md));
 - a line from before the tags: shown when no profile has a PIN, else
   "(address hidden)";
 - Guest: every address, its own lines' included;

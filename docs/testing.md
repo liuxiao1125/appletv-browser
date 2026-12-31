@@ -161,6 +161,13 @@ repository's: `[env] WB_WORK_ROOT = "/Volumes/<disk>/appletv-browser"` in
 mise applies it to `mise run` tasks, for example `mise run blocklists`;
 a script started without mise falls back to `build/`.
 
+Builds go into `DerivedData/<checkout folder>` and `swiftpm/<checkout folder>`
+there, and stay when the worktree is removed. `mise run prune-builds` lists
+those whose worktree is gone, with their sizes, and
+`mise run prune-builds -- --yes` deletes them. It keeps every checkout
+`git worktree list` names and the merge gate's own (`merge*`). The gate
+says so at its end when there is more than 20 GB of them.
+
 ### Compile cache
 
 `scripts/xcodebuild.sh` runs `xcodebuild` with the arguments you give it,
@@ -282,8 +289,10 @@ mise run sim -- release "$udid"
   ([`2026-11-15-ui-failed-pin-test-locks-later-classes.md`](bugs/2026-11-15-ui-failed-pin-test-locks-later-classes.md)).
   Every class runs after one failed; the exit status says whether any did.
   `--keep-install` runs them all in one xcodebuild run on the app as it is
-  installed, the old behaviour. `WB_UI_TIMEOUT` (seconds, default 1800)
-  bounds each class's run. It starts this checkout's test
+  installed, the old behaviour. A minute for each test of the class, at
+  least 1800 s, bounds a class's run, or `WB_UI_TIMEOUT` (seconds). A test
+  that skipped itself or never ran (a renamed one) fails the run and is
+  named, as in [the milestone check](#the-milestone-check). It starts this checkout's test
   server for the run on a free port from 8300 (HTTPS on the next one) and
   passes it as `TEST_RUNNER_WB_SERVER`. It used to reuse whatever answered
   on 8200, often another worktree's server, which lacked the branch's new
@@ -492,8 +501,17 @@ A release-please PR merges through the gate too
 ([`CONTRIBUTING.md`](../CONTRIBUTING.md#releases)):
 `mise run gate -- origin/release-please--branches--main`.
 
-On conflicts it stops and names the files. Resolve them in the worktree,
-commit, and run it again with `--continue`, which starts at the lint. The
+On conflicts it stops and names the files. The stopped merge moves to a
+worktree of its own branch, `$WB_WORK_ROOT/merge-held/<branch>` (slashes
+become dashes), so a gate queued behind it cannot start over it. Resolve
+them there, commit, and run it again with `--continue`, which moves the
+merge back and starts at the lint. `--continue` also picks up a merge
+whose lint or tests failed. It stops when that worktree holds another
+branch's merge, when the branch has moved on since, or when anything there
+is not committed: the steps read the files, and the push sends a commit.
+At the end the gate pushes the commit it started with, and stops when the
+worktree changed meanwhile
+([bug](bugs/2026-12-22-merge-gate-continue-pushes-other-than-it-tested.md)). The
 logs are in `$WB_WORK_ROOT/merge-logs`, and the gate prints each step's
 time (lock waits included). Every run writes the same log files, so a failed
 step's log is also kept as `merge-logs/failed/<time>-<branch>-<step>.log`,
@@ -529,9 +547,11 @@ on 2026-11-08.
 `mise run full-check` (`scripts/full-check.sh`) runs everything the
 repository can test without the Apple TV: `mise run lint`, every package
 test, the distribution build and its binary check (`lint:distribution`,
-[The distribution build](#the-distribution-build)), a Release build of the app and the UI tests for a pool simulator,
-every UI test class but `Monkey` and `RemotePresses`, each on a fresh
-install (`ui:only`, below), then the phone remote's full `e2e` and
+[The distribution build](#the-distribution-build)), a Release build of the app and the UI tests,
+every UI test class but `Monkey`, `RemotePresses` and `ReadmeScreenshots`,
+each on a fresh install (`ui:only`, below), half of them in each of two pool
+simulators at the same time (`WB_UI_SIMS=1` for one), then the phone
+remote's full `e2e` and
 `e2e-secure` on that build. The script reads the classes from
 `BrowserUITests/`, so a new class joins the check without an edit. Each step
 runs under its own lock, every step runs even after one failed, and it ends
@@ -539,6 +559,21 @@ with one line per step and its time; the exit status is non-zero when any
 failed. Logs: `$WB_WORK_ROOT/full-check/<checkout folder>/`; a failed step's
 log is also kept in its `failed/` folder under the time and commit, so the
 next run cannot overwrite it.
+
+A test that skipped itself or never ran does not pass. xcodebuild ends with
+0 for both, so the log of each run is read again (`scripts/ui/results.py`):
+every declared test must have run, and a skipped one must be on the short
+list in `scripts/ui/known-skips.txt`, with the reason it gave. The summary
+names each test left out and why, the allowed ones too
+([bug](bugs/2026-12-23-full-check-passes-with-skipped-tests.md)). A line in
+that list needs a limit of the simulator that no code can change.
+
+A run in which every step passed is recorded, and the merge gate merges a
+release PR only when `main`'s code has such a record
+([Releases](../CONTRIBUTING.md#releases),
+`scripts/gate/full-check-passed.sh`). The record is for a commit, so a
+checkout with anything else in it is not recorded, a new file nobody added to
+git included; the check says so as it starts and at its end.
 
 ```bash
 DEVLOCK_TOKEN=<your-task> mise run full-check
@@ -564,8 +599,13 @@ From that day's logs, the ten classes take about 58 minutes of test time
 390 s, `ProfileTests` 192 s, `SidebarTests` 167 s, `TabHistoryTests` 164 s,
 `PlayerAndSignIn` 105 s, `StorageSurvivalTests` 86 s, `AllTabsTests` 22 s,
 `TrustedClickTests` 14 s), the seven added classes about 21 of them, plus
-a reinstall and an xcodebuild start for each class. `WB_UI_TIMEOUT=2700`
-bounds each class's run.
+a reinstall and an xcodebuild start for each class.
+
+On 2026-12-23 the classes took 3 h 40 min in one simulator, and the fixed
+bound of 2700 s a class ended `PlaybackHardening` with 28 of its 124 tests
+never run. So the bound now follows the number of tests, a run it ends says
+so in the summary, and the classes are split over two simulators by
+`scripts/ui/classes.py`.
 
 ### The fresh-clone check
 
@@ -1217,6 +1257,11 @@ ads:
 `-WBPageProbeDelay <seconds>` waits that long after the load before it
 evaluates the probe, for what a page or a userscript adds later (YouTube's
 player, a script at `document-idle` that waits for an element).
+A UI test's probe takes no single quotes: on the way from
+`XCUIApplication.launchArguments` to the app they are dropped (seen in the
+running app's arguments on 2026-12-18), so `querySelector('.a')` arrives as
+`querySelector(.a)`, a syntax error the log shows as `no value`. Write
+strings with double quotes (`TextViewerTests`).
 
 `-WBTestPrivate YES` is for checks on the owner's TV that must leave nothing
 behind: every `appletvbrowser://open` page opens in a new private tab,
@@ -1315,6 +1360,37 @@ What the signals did on the owner's TV (tvOS 27.2, 2026-11-08):
   tell when the owner last pressed a button.
 - Installing a build wakes the TV from the screen saver (the launch does).
 
+## Silent by default
+
+The TV stands in someone's home, so every check on it launches with
+`-WBMuteMedia YES` (owner, 2026-12-22, after a test tone played there). Read
+playback from the position, the log and screenshots. Before the first video,
+read the log: a `Mute flag: this WebKit has no page mute` line, or no `Mute
+flag: muted` line at all, means the launch is not silent, so stop there.
+`wb launch` passes flags after `--`:
+
+```bash
+mise run wb -- launch --device <udid> --host <tv-ip> -- -WBTestPrivate YES -WBMuteMedia YES
+```
+
+In a simulator, WebKit's own log shows the mute reach its player before it
+plays (`setMuted(…) true`, `updateIsAudible(…) false`, then `play`; seen on
+2026-12-22, tvOS 27.2). `_isPlayingAudio` stays true on a muted page, so it
+is no check:
+
+```bash
+xcrun simctl spawn <sim-udid> log show --last 5m --info --style compact --predicate \
+  'subsystem == "com.apple.WebKit" AND category == "Media" AND eventMessage CONTAINS "uted"'
+```
+
+The flag covers this app only. The Home Screen's navigation clicks and other
+apps (YouTube, Infuse) keep their sound. The TV's volume keys are no way
+round it: they change the owner's volume.
+
+Leave a check to the owner when muting changes what it measures: Now
+Playing, Control Center, the audio session, or anything judged by ear. A
+muted page may not count as playing to tvOS.
+
 ## After every device run: crashes
 
 Read the TV's crash reports of the app after every run on it, under the
@@ -1405,10 +1481,16 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBTestTabs <n>` | at launch, new tabs (start pages) until the side the launch opened on has n, the last one current; private ones with `-WBTestPrivate` (`AllTabsTests`) |
 | `-WBTestTabPages icons`, `pictures` | with `-WBTestTabs`: the added tabs hold a page each (`site<n>.example`, not loaded until chosen), as restored tabs do, the current one still the start page; `icons` shows the site's colour and icon on their cards, `pictures` gives each a 640 × 360 page picture, as a tab shown since launch has (measuring All Tabs, [`engine.md`](engine.md#all-tabs)) |
 | `-WBThirdPartyProbe YES` | at the first web view, compiles Third-Party Requests' list both ways (one small list per choice; one list for every site with `if-domain`) at a few sizes, logs each compile time and deletes the probe's store (C26, [`engine.md`](engine.md#third-party-requests)) |
+| `-WBTestSlowSwitch <seconds>` | a profile switch waits that long before it saves the old profile's tabs (below 3, that step's limit), so a UI test can send a command or a link while a profile is left (`SwitchCommandTests`, `ProfileCoverTests.swift`) |
+| `-WBTestSwitchLink <address>` | with `-WBTestSlowSwitch`: opens the address during that wait, as a Top Shelf tile does |
+| `-WBTestDeleteLink <address>` | when a profile's deletion is asked for, opens the address one turn of the main queue later, as a Top Shelf tile does: where what a phone sent right behind its Delete runs too (`SwitchCommandTests`) |
+| `-WBTestICloudDelete YES`, `<profile id>` | each return to the front acts as if iCloud said that another Apple TV deleted the open profile, or that one (`SwitchCommandTests`). It deletes that profile for good, so never in a real one |
+| `-WBTestSlowDeletion <seconds>` | deleting a profile for good waits that long before WebKit removes its website data, so a UI test can choose the profile meanwhile (`SwitchCommandTests`) |
 | `-WBTestDownAsSwipe YES` | the Down press over the raised toolbar goes to the focus engine, as a touch-surface swipe down does, so a UI test reaches the strip under the toolbar (`ToolbarDownCatcher`; `testSwipeDownLeavesTheToolbar`) |
 | `-WBPageProbe <expression>`, `-WBPageProbeDelay <seconds>` | evaluates the expression in each loaded page and logs the result |
 | `-WBLogPresses YES` | logs every remote press the window sees (button, began, ended or cancelled, and how long it was down), the Siri Remote's Play/Pause and Select as GameController reports them, and what the browser did with Play/Pause (tap, hold, menu opened), as `input` lines; buttons and times only ([`bugs/2026-11-08-held-play-pause-missed.md`](bugs/2026-11-08-held-play-pause-missed.md)) |
 | `-WBFrameProbe YES` | logs what every frame does with media ([`privacy.md`](privacy.md)) |
+| `-WBMuteMedia YES` | a silent launch: WebKit's page mute on every web view before its first load (the page still sees its media unmuted), the native player muted, Read Aloud at volume 0. The `Mute flag:` log lines say what was muted. TV checks pass it by default ([Silent by default](#silent-by-default)) |
 | `-WBPlayerPause N` | the native player pauses itself 8 s after its first picture for N seconds, then plays again: the simulator's remote cannot pause a live stream in AVKit's player |
 | `-WBMediaAddressLog YES` | the native player's loader (Check Video Streams) logs every address it handles, what the video's own address answered, each playlist's first 600 bytes before and after the rewrite, and every failure, in full: addresses carry the site's tokens, so the log is for the Mac it is copied to |
 | `-WBWebKitFullscreen YES` | the probe of WebKit's own video full screen: a video's `webkitEnterFullscreen` goes to WebKit, and the log says what the runtime offers and what WebKit builds ([`2026-12-13-webkit-video-fullscreen.md`](research/2026-12-13-webkit-video-fullscreen.md)) |
@@ -1440,10 +1522,11 @@ the owner's TV (which runs Release builds) can be tested with agent access:
 | `-WBReducedResourceUsage YES` | the app behaves as while tvOS 27 prefers reduced resource usage: no tab snapshots, idle extension pages stop sooner, a slower Let Clicks Through sweep, block-list conversions held ([`engine.md`](engine.md#doing-less-when-the-system-asks)) |
 | `-WBTestAdvancedRules <rule>` | adds a filter rule (uBO or AdGuard syntax, once per rule) to the advanced rules for this launch ([`engine.md`](engine.md#advanced-rules)) |
 | `-WBTestAppOpener YES` | a fake stands in for opening another app (Infuse, YouTube): every app counts as installed, nothing opens, and the address goes to a toast and the diagnostics log, scheme only (`AppOpener`; `PlaybackHardening`) |
+| `-WBTestSponsorBlock <address>` | Skip Sponsored Segments asks this server's stub API (the test server's `/api/skipSegments/<prefix>`) instead of `sponsor.ajay.app`, and a page on its host and port with `?v=<id>` counts as a YouTube video page, in the main frame or in an embed's frame (`SponsorBlockLookup`; `PlaybackHardening`, test pages 57 and 59) |
 | `-WBTestSidebar narrow`, `wide` | the sidebar opens at that width (`wide` is the default), to compare the two on the TV ([`engine.md`](engine.md#the-sidebar)) |
 | `-WBTestMove favorites`, `bookmarks`, `sidebar` | Move starts on the start page's first favourite, on the first tile of Bookmarks' own section, or on the current tab's row in the sidebar, as its held menu would: XCUIRemote cannot open a held menu (`RearrangeTests`) |
 | `-WBTestHistory YES` | at launch, a visit to `https://visit<i>.example/` now and 1, 3, 6, 30 and 200 days ago, so History has a row in each group (`FocusTransitions.testHistoryRowsSayTheDay`) |
-| `-WBTestWebApp <address>`, `-WBTestLaunchWebApp YES` | at launch, a favourite of the address marked Open as App, first, where missing (C32); with the second flag On Launch is set to it, so the next launch opens it (`WebAppTests`): XCUIRemote cannot open the tile's held menu |
+| `-WBTestWebApp <address>`, `-WBTestLaunchWebApp YES` | at launch, a favourite of the address marked Always Open as App, first, where missing (C32); with the second flag On Launch is set to it, so the next launch opens it (`WebAppTests`) |
 | `-WBTestBookmarks <n>` | at launch, bookmarks that are not favourites (`https://bookmark<i>.example/`, 1 to n) where missing, so Bookmarks' own section has tiles to move (`RearrangeTests`) |
 | `-WBAppNowPlaying YES` | the trial of the app's own Now Playing: while the shown tab, or one playing behind it, has a page element that played sound, the app publishes Now Playing itself (title and site, "Private Tab" only in a private tab) and sends play and pause to the element ([`bugs/2026-11-08-control-center-no-audio.md`](bugs/2026-11-08-control-center-no-audio.md)) |
 | `-WBNowPlayingSession YES` | with `-WBAppNowPlaying`: publishes through an `MPNowPlayingSession` around a silent player instead (the same bug's third variant) |
@@ -1915,7 +1998,8 @@ MediaRemote answers a process without its entitlement nothing (tried
 `mediaremoted`'s Now Playing log of that simulator and keeps, per player
 of the app, whether it may be the now playing app, whether it has an item,
 and the item's title and artist, with every change, in `/test-state`'s
-`now-playing`. `ClosedPagesTests` reads it after a profile switch and a
+`now-playing`. A player whose process ends goes with it: `mediaremoted`
+removes the client without clearing its item. `ClosedPagesTests` reads it after a profile switch and a
 lock; a test run against a server without it skips those checks and says
 why.
 

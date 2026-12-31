@@ -13,6 +13,7 @@
 //  (TEST_RUNNER_WB_SERVER overrides the address). Simulator only, like PlayerAndSignIn.
 //
 
+import BrowserRemote
 import XCTest
 
 nonisolated final class PlaybackHardening: XCTestCase {
@@ -543,6 +544,293 @@ nonisolated final class PlaybackHardening: XCTestCase {
         XCTAssertEqual(playlist["session"], "", "AVFoundation loaded the subtitle playlist itself: \(playlist)")
     }
 
+    /// A stream laid out as a DASH on-demand packager stores it, one fMP4 file per track whose
+    /// segments are byte ranges (`#EXT-X-BYTERANGE`, `#EXT-X-MAP` with `BYTERANGE`), plays
+    /// through the loader with every range intact. AVFoundation takes a segment from the loader
+    /// only as a redirect; if the redirect lost the segment's range, AVFoundation would fetch the
+    /// whole file for each segment, and a DASH-to-HLS converter could not name segments as ranges
+    /// of one file (docs/research/2026-12-18-videos-the-native-player-cannot-take.md).
+    @MainActor
+    func testByteRangeSegmentsKeepTheirRangesThroughTheRedirect() throws {
+        var maps: [String: String] = [:]
+        var segments: [String: [String]] = [:]
+        for (track, file) in [("v", "/schemes/br/v.mp4"), ("a", "/schemes/br/a.mp4")] {
+            let url = try XCTUnwrap(URL(string: server + "/schemes/br/\(track).m3u8"))
+            let playlist = try String(contentsOf: url, encoding: .utf8)
+            maps[file] = Self.rangeHeader(playlist.firstMatch(of: /BYTERANGE="(\d+)@(\d+)"/)?.output)
+            segments[file] = playlist.matches(of: /#EXT-X-BYTERANGE:(\d+)@(\d+)/).map { Self.rangeHeader($0.output) }
+            XCTAssertGreaterThan(segments[file]?.count ?? 0, 1, "\(track).m3u8 has no byte-range segments: \(playlist)")
+        }
+        let app = launch(page: "/playlist-schemes?kind=byterange")
+        resetState()
+        openNativePlayer(app)
+        // AVFoundation's own requests carry its session header; the loader's do not.
+        let seen = try waitForMedia(timeout: 30) { requests in
+            segments.allSatisfy { file, ranges in
+                ranges.allSatisfy { range in
+                    requests.contains { $0["path"] == file && $0["range"] == range && $0["session"] != "" }
+                }
+            }
+        }
+        Thread.sleep(forTimeInterval: 4)
+        pressMenu(app, until: [Self.surface])
+        for (file, map) in maps {
+            XCTAssertTrue(
+                seen.contains { $0["path"] == file && $0["range"] == map && $0["session"] == "" },
+                "the loader did not fetch \(file)'s initialization range \(map): \(seen)")
+        }
+        let whole = seen.filter { request in
+            let path = request["path"] ?? ""
+            return path.hasPrefix("/schemes/br/") && path.hasSuffix(".mp4") && request["range"] == ""
+        }
+        XCTAssertEqual(whole, [], "a segment was fetched without its range")
+        let back = waitForReport("playlist-schemes") { (Double($0["t"] ?? "") ?? 0) >= 2 }
+        XCTAssertNotNil(back, "the byte-range stream did not play: \(state()?["playlist-schemes"] ?? "nothing")")
+    }
+
+    // MARK: DASH (docs/research/2026-12-18-videos-the-native-player-cannot-take.md)
+
+    /// AVFoundation cannot read a DASH manifest, so the browser writes it as HLS. Each way a
+    /// manifest names its segments plays, seeks and ends: 20 of the film's 30 seconds are skipped,
+    /// so the player closing by itself well before 30 s says that the seek landed and the length is
+    /// right.
+    @MainActor
+    func testDashFilmsPlaySeekAndEnd() throws {
+        for kind in ["number", "time", "list", "base", "bare"] {
+            let app = launch(page: "/dash?kind=\(kind)")
+            let container = clearAppLog()
+            resetState()
+            openNativePlayer(app)
+            let log = waitForAppLog(container, containing: "first picture after", timeout: 30)
+            XCTAssertTrue(log.contains("first picture after"), "\(kind): no picture: \(log)")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "\(kind): Can't Play This Video")
+            let started = Date()
+            for _ in 0..<2 {
+                XCUIRemote.shared.press(.right)
+                Thread.sleep(forTimeInterval: 0.7)
+            }
+            FocusLook.wait(app, "\(kind): the browser after the film's end", timeout: 24) {
+                $0 == Self.surface || $0.hasPrefix("toolbar.")
+            }
+            XCTAssertLessThan(Date().timeIntervalSince(started), 24, "\(kind): the seek did not land")
+            let seen = try waitForMedia { !$0.isEmpty }
+            let manifests = seen.filter { ($0["path"] ?? "").hasSuffix(".mpd") }
+            XCTAssertFalse(manifests.isEmpty)
+            XCTAssertTrue(
+                manifests.allSatisfy { $0["session"] == "" },
+                "\(kind): AVFoundation asked for the manifest: \(manifests)")
+            XCTAssertTrue(
+                seen.contains { ($0["path"] ?? "").contains("/dash/v") && $0["session"] != "" },
+                "\(kind): the picture's segments did not come from AVFoundation: \(seen)")
+            app.terminate()
+        }
+    }
+
+    /// A film that has ended plays again from its start, as an MP4 does. The page's own video cannot
+    /// open a manifest and so has no length: the film's last second, handed back to it, did not read
+    /// as an end, and Play Video opened the player there, which closed at once
+    /// (docs/bugs/2026-12-23-dash-film-ends-at-once-when-played-again.md).
+    @MainActor
+    func testADashFilmPlaysAgainAfterItsEnd() {
+        for via in ["video", "source"] {
+            let app = launch(page: "/dash?kind=number&via=\(via)")
+            let container = clearAppLog()
+            openNativePlayer(app)
+            let first = waitForAppLog(container, containing: "first picture after", timeout: 30)
+            XCTAssertTrue(first.contains("first picture after"), "\(via): no picture")
+            for _ in 0..<2 {
+                XCUIRemote.shared.press(.right)
+                Thread.sleep(forTimeInterval: 0.7)
+            }
+            XCTAssertTrue(
+                waitForAppLog(container, containing: "playedToEnd", timeout: 30).contains("playedToEnd"),
+                "\(via): the film did not end")
+            FocusLook.wait(app, "\(via): the browser after the film's end", timeout: 10) {
+                $0 == Self.surface || $0.hasPrefix("toolbar.")
+            }
+            // Before the page's video is loaded again (1.5 s) and after its last try (12 s).
+            for wait in [0.0, 13] {
+                Thread.sleep(forTimeInterval: wait)
+                let again = clearAppLog()
+                openNativePlayer(app)
+                XCTAssertTrue(
+                    waitForAppLog(again, containing: "first picture after", timeout: 30)
+                        .contains("first picture after"), "\(via): no picture the second time")
+                Thread.sleep(forTimeInterval: 6)
+                XCTAssertFalse(appLog(again).contains("playedToEnd"), "\(via): the film ended at once")
+                pressMenu(app, until: [Self.surface])
+                if wait == 0 {
+                    // Left in the middle, it goes on there; the next round plays it to its end again.
+                    openNativePlayer(app)
+                    for _ in 0..<2 {
+                        XCUIRemote.shared.press(.right)
+                        Thread.sleep(forTimeInterval: 0.7)
+                    }
+                    XCTAssertTrue(
+                        waitForAppLog(again, containing: "playedToEnd", timeout: 30).contains("playedToEnd"),
+                        "\(via): the film did not end the second time")
+                    FocusLook.wait(app, "\(via): the browser after the second end", timeout: 10) {
+                        $0 == Self.surface || $0.hasPrefix("toolbar.")
+                    }
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    /// Select on a video with the system's controls plays and pauses it, also when the video runs past
+    /// the screen's foot. The play button is in the video's middle, and Select went to the middle of the
+    /// part on screen: it only hid the controls, and a paused video stayed paused
+    /// (docs/bugs/2026-12-24-select-misses-a-videos-play-button.md). Page 59's video starts by itself
+    /// and reports its state.
+    @MainActor
+    func testSelectPausesAndPlaysAVideoThatRunsPastTheScreen() {
+        let app = launch(page: "/sponsorblock-page?v=none", arguments: ["-settings.pointerMode", "smartFocus"])
+        let page = "sponsorblock-page"
+        XCTAssertNotNil(waitForReport(page) { (Double($0["t"] ?? "") ?? 0) > 1 }, "the video did not start")
+        let ring = app.descendants(matching: .any)["browser.linkRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 5), "the highlight is not on the video")
+        XCTAssertGreaterThan(ring.frame.maxY, 1080, "the whole video is on screen, so this proves nothing")
+        // The first press on a playing video may only bring its controls up.
+        for _ in 0..<3 where report(page)?["paused"] != "1" {
+            XCUIRemote.shared.press(.select)
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        XCTAssertEqual(report(page)?["paused"], "1", "Select never paused the video")
+        XCUIRemote.shared.press(.select)
+        XCTAssertNotNil(waitForReport(page, timeout: 4) { $0["paused"] == "0" }, "Select did not play it again")
+    }
+
+    /// A DASH film opened by its own address: WebKit draws the manifest as a run of file names, so the
+    /// toolbar offers Play Video, as over the page it gives an HLS address
+    /// (docs/bugs/2026-12-24-typed-dash-address-shows-file-names.md).
+    @MainActor
+    func testADashAddressOpenedByItselfOffersPlayVideo() throws {
+        let app = launch(page: "/schemes/dash/number.mpd")
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let log = waitForAppLog(container, containing: "first picture after", timeout: 30)
+        XCTAssertTrue(log.contains("first picture after"), "no picture: \(log)")
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// A stream a phone sends has nothing to do with the page on screen, so it plays under its own
+    /// name, not the page's (docs/bugs/2026-12-24-sent-stream-named-after-the-page.md).
+    @MainActor
+    func testAStreamFromThePhoneGoesByItsOwnName() async throws {
+        let pairing = RemotePairing.generate()
+        let app = launch(
+            page: "/dash?via=none",
+            arguments: ["-WBPhoneRemoteSecret", Base64URL.encode(pairing.secret)] + PhoneClient.portArguments)
+        var connected: PhoneClient?
+        for _ in 0..<20 where connected == nil {
+            connected = await PhoneClient.connect(pairing)
+            if connected == nil { try await Task.sleep(for: .milliseconds(500)) }
+        }
+        let phone = try XCTUnwrap(connected, "no phone could connect")
+        await phone.send(["t": "media", "op": "play", "url": server + "/schemes/dash/number.mpd"])
+        var media: [String: Any]?
+        for _ in 0..<40 where media?["native"] as? Bool != true {
+            media = await phone.next("state", timeout: 15)?["media"] as? [String: Any]
+        }
+        XCTAssertEqual(media?["native"] as? Bool, true, "the stream did not open")
+        XCTAssertEqual(media?["title"] as? String, "number.mpd", "the stream took the page's title")
+        phone.close()
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// What the browser cannot convert stays with the site, with the reason on screen and no player
+    /// that opens to fail.
+    @MainActor
+    func testDashTheBrowserCannotConvertSaysWhy() throws {
+        for (kind, reason) in [
+            ("live", "Apple TV can't play this live stream's format."),
+            ("periods", "This video comes in several parts, which the player can't join."),
+            ("protected", "This video is protected, so only the site's player can play it."),
+        ] {
+            let app = launch(page: "/dash?kind=\(kind)&via=source")
+            ToolbarPath.raise(app)
+            let offer = app.buttons["toolbar.pageOffer"].firstMatch
+            XCTAssertTrue(offer.waitForExistence(timeout: 5), "\(kind): no Play Video in the toolbar")
+            moveFocus(app, to: offer)
+            XCUIRemote.shared.press(.select)
+            let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", reason))
+                .firstMatch
+            XCTAssertTrue(line.waitForExistence(timeout: 8), "\(kind): the reason is not on screen")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "\(kind): a player opened to fail")
+            app.terminate()
+        }
+    }
+
+    /// TTML subtitles have no form in the player yet: the film plays and a line says they are
+    /// missing, so the viewer does not look for them.
+    @MainActor
+    func testDashSubtitlesThatCannotShowAreTold() throws {
+        let app = launch(page: "/dash?kind=ttml&via=fetch")
+        openNativePlayer(app)
+        let badge = app.staticTexts["player.skipBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 20), "no line over the film")
+        XCTAssertEqual(badge.label, "This video's subtitles are in a format Apple TV can't show.")
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// That film ends like any other. The end waits for Undo Skip, and the line about the subtitles
+    /// was taken for it: the last second played at 0.01 times the speed, a minute and a half of a
+    /// still picture (docs/bugs/2026-12-23-film-stands-still-before-its-end.md).
+    @MainActor
+    func testAFilmWithSubtitlesThatCannotShowEnds() throws {
+        let app = launch(page: "/dash?kind=ttml&via=fetch")
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let badge = app.staticTexts["player.skipBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 20), "no line over the film")
+        XCTAssertTrue(badge.waitForNonExistence(timeout: 12), "the line stayed")
+        // From about 9 s to well before the 30 s end, which it then plays to.
+        XCUIRemote.shared.press(.right)
+        let log = waitForAppLog(container, containing: "playedToEnd", timeout: 25)
+        XCTAssertTrue(log.contains("playedToEnd"), "the film did not end")
+        XCTAssertFalse(log.contains("the end waits"), "the end waited, with no Undo Skip to wait for")
+        FocusLook.wait(app, "the browser after the film's end", timeout: 10) {
+            $0 == Self.surface || $0.hasPrefix("toolbar.")
+        }
+    }
+
+    /// A manifest's `file:` and `data:` addresses reach AVFoundation no more than a playlist's do
+    /// (docs/bugs/2026-12-04-playlist-file-addresses.md): the film fails, and the log says why.
+    @MainActor
+    func testDashFileAddressesAreRefused() throws {
+        let app = launch(page: "/dash?kind=hostile")
+        let container = clearAppLog()
+        openNativePlayer(app)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 45), "no Can't Play This Video")
+        let log = appLog(container)
+        XCTAssertTrue(log.contains("addresses the browser does not load (data, file)"), "nothing was refused")
+        XCTAssertFalse(log.contains("playing without the browser's loader"), "the manifest was played unchecked")
+        XCUIRemote.shared.press(.select)
+    }
+
+    /// Video Streams lists a DASH film beside the page's other video, with its length and size from
+    /// the manifest.
+    @MainActor
+    func testVideoStreamsListsADashFilm() throws {
+        let app = launch(page: "/dash?kind=long&via=fetch&film=1")
+        openPageMenu(app)
+        let offer = app.buttons["page.offer.chooseStream"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 4), "the page menu does not offer Video Streams")
+        moveFocus(app, to: offer)
+        XCUIRemote.shared.press(.select)
+        let film = streamRow(app, "1:35")
+        XCTAssertTrue(film.waitForExistence(timeout: 8), "the DASH film is not listed: \(sheetRows(app))")
+        XCTAssertTrue(film.label.contains("720p"), "its size is missing: \(film.label)")
+        XCTAssertTrue(streamRow(app, "3:00").exists, "the page's other video is not listed: \(sheetRows(app))")
+    }
+
+    /// `bytes=<first>-<last>` for an HLS byte range's length and offset.
+    private static func rangeHeader(_ match: (Substring, Substring, Substring)?) -> String {
+        guard let match, let length = Int(match.1), let offset = Int(match.2) else { return "" }
+        return "bytes=\(offset)-\(offset + length - 1)"
+    }
+
     /// A live playlist grows: the player loads it again and again, each time through the browser,
     /// and moves on to newer segments.
     @MainActor
@@ -656,13 +944,15 @@ nonisolated final class PlaybackHardening: XCTestCase {
     /// moment, with Retry-After, the player waits that long and plays on from where it stopped. The
     /// host refuses seg002 for two seconds from the native player's first request for it, so the
     /// first request fails and the one after the wait is served; both a start at 0 and a seek into
-    /// the refused segment play on.
+    /// the refused segment play on. The picture waits on the refused segment, from 16.7 s; run dry
+    /// there, AVFoundation can go back to the start of the segment before it by itself and play
+    /// those 8.3 s again (its log, 2026-12-23), so the time handed back may be that much less.
     @MainActor
     func testOneHostThatSaysLaterPlaysOnAfterItsWait() throws {
         for mode in ["429-once", "503-once"] {
             for start in [nil, 17.0] {
                 let page = "/mirrors?bad=\(mode)" + (start.map { "&start=\(Int($0))" } ?? "")
-                try expectMirrorsPlay(page, past: 26, waitForPage: start.map { $0 - 0.5 })
+                try expectMirrorsPlay(page, past: 26, replaying: 8.4, waitForPage: start.map { $0 - 0.5 })
                 let media = state()?["media"] as? [[String: Any]] ?? []
                 let asked = media.filter { ($0["path"] as? String ?? "").hasPrefix("/mirrors/seg/seg002.ts") }
                 XCTAssertGreaterThanOrEqual(
@@ -714,6 +1004,20 @@ nonisolated final class PlaybackHardening: XCTestCase {
     func testStallWithoutAnErrorPlaysOn() throws {
         let log = try expectFaultPlays("/faults?mode=hang", past: 20, within: 48)
         XCTAssertTrue(appLog(log).contains("Native player: stalled at"), "the watchdog did not find the stall")
+    }
+
+    /// The same stall on a page whose script moved its empty video to 1e300 s, which WebKit gives
+    /// back: the film starts at its beginning, meets the stall and plays on past it. The player used
+    /// to take the number and never met the stall, and a log line for a new item at that position
+    /// stops the app
+    /// (docs/bugs/2026-12-22-numbers-from-outside-stop-native-player.md).
+    @MainActor
+    func testAPositionNoVideoHasStartsAtTheBeginning() throws {
+        let log = try expectFaultPlays("/faults?mode=hang&far=1", past: 20, within: 48)
+        XCTAssertNotNil(
+            waitForReport("faults") { (20...60).contains(Double($0["t"] ?? "") ?? 0) },
+            "the film's own position did not come back: \(state()?["faults"] ?? "nothing")")
+        XCTAssertTrue(appLog(log).contains("Native player: playing on from"), "no new item was made")
     }
 
     /// The network gone for 45 s, playlists and segments alike. AVFoundation alone gives up after
@@ -911,18 +1215,284 @@ nonisolated final class PlaybackHardening: XCTestCase {
         return container
     }
 
+    // MARK: Skip Sponsored Segments (test page 57)
+
+    /// A sponsor read the SponsorBlock community marked is skipped in the native player, the
+    /// lookup sends only the hash prefix (never the video's id), and the notice's Undo plays the
+    /// read: a viewer who wanted it must get it back with one press. The stub marks 8 s to 16 s.
+    @MainActor
+    func testSponsorSegmentIsSkippedAndCanBeUndone() throws {
+        let app = launch(page: "/sponsorblock?v=dQw4w9WgXcQ", arguments: ["-WBTestSponsorBlock", server])
+        resetState()
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let skipped = "SponsorBlock: skipped sponsor from 8 s to 16 s"
+        var text = waitForAppLog(container, containing: skipped, timeout: 20)
+        XCTAssertTrue(text.contains(skipped), "the sponsor read was not skipped")
+        let asked = (state()?["sponsorblock"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+        XCTAssertEqual(asked.map { $0["path"] ?? "" }, ["/api/skipSegments/5f6b"], "not one lookup by the prefix")
+        XCTAssertFalse(
+            asked.contains {
+                ($0["query"] ?? "").contains("dQw4w9WgXcQ") || ($0["path"] ?? "").contains("dQw4w9WgXcQ")
+            },
+            "the video's id reached the server")
+        // AVKit cuts a long action title, so the kind skipped is named in the badge, not in Undo Skip.
+        let badge = app.staticTexts["player.skipBadge"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 3), "no badge names what was skipped")
+        XCTAssertEqual(badge.label, "Skipped: Sponsor")
+        // Undo Skip is the player's contextual action, which takes focus as it shows (seen in a
+        // screenshot; XCUI does not list AVKit's contextual actions), so Select chooses it.
+        Thread.sleep(forTimeInterval: 1)
+        XCUIRemote.shared.press(.select)
+        text = waitForAppLog(container, containing: "SponsorBlock: undone, back to 8 s", timeout: 5)
+        XCTAssertTrue(text.contains("SponsorBlock: undone, back to 8 s"), "Undo did not play the read")
+        XCTAssertFalse(badge.exists, "the badge outlived Undo Skip")
+        // Played again from 8 s, the read is not skipped a second time.
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertEqual(appLog(container).components(separatedBy: "SponsorBlock: skipped").count - 1, 1)
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// With Skip Sponsored Segments off nothing is asked and nothing skipped: the switch is the
+    /// viewer's way to keep every request to a third party away.
+    @MainActor
+    func testSponsorSegmentsOffAsksNothing() throws {
+        let app = launch(
+            page: "/sponsorblock?v=dQw4w9WgXcQ",
+            arguments: ["-WBTestSponsorBlock", server, "-settings.sponsorBlock", "NO"])
+        resetState()
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let text = waitForAppLog(container, containing: "SponsorBlock: skipped", timeout: 15)
+        XCTAssertFalse(text.contains("SponsorBlock: skipped"), "a segment was skipped with the switch off")
+        XCTAssertNil(state()?["sponsorblock"], "the switch was off, yet SponsorBlock was asked")
+        pressMenu(app, until: [Self.surface])
+    }
+
+    /// The page's own player (YouTube's site plays inline) skips the read too. An ad that plays
+    /// first in the same element, over the marked times, is left alone and shifts nothing; the page
+    /// sees no name and no request; the notice takes no focus, so the next press is still the
+    /// page's; and Undo Skip, in the toolbar, plays the read and keeps it.
+    @MainActor
+    func testSponsorSegmentIsSkippedInThePagesPlayer() throws {
+        resetState()
+        let app = launch(
+            page: "/sponsorblock-page?v=dQw4w9WgXcQ&ad=1", arguments: ["-WBTestSponsorBlock", server])
+        let report = waitForReport("sponsorblock-page", timeout: 40) {
+            (Double($0["adEnd"] ?? "") ?? 0) > 0 && !($0["seeks"] ?? "").isEmpty
+        }
+        XCTAssertEqual(report?["adSeeks"], "0>6", "something was skipped in the ad")
+        XCTAssertEqual(report?["seeks"], "8>16", "the read was not skipped once, from its start")
+        XCTAssertEqual(report?["names"], "0", "the page sees a name of the browser's")
+        XCTAssertEqual(report?["asked"], "0", "the page sees the lookup")
+        expectOneLookup()
+        let notice = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Skipped: Sponsor'")).firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3), "no notice names what was skipped")
+        XCTAssertEqual(FocusLook.focused(app)?.identifier, Self.surface, "the notice took the page's focus")
+
+        let container = clearAppLog()
+        undoSkipInToolbar(app)
+        let text = waitForAppLog(container, containing: "SponsorBlock: undone in the page, back to 8 s", timeout: 5)
+        XCTAssertTrue(text.contains("SponsorBlock: undone in the page, back to 8 s"), "Undo Skip did nothing")
+        expectFocus(app, on: Self.surface, "the page after Undo Skip")
+        // Played from 8 s to past its end, the read is not skipped a second time.
+        let played = waitForReport("sponsorblock-page", timeout: 20) { (Double($0["t"] ?? "") ?? 0) > 17 }
+        let seeks = (played?["seeks"] ?? "").split(separator: " ")
+        XCTAssertEqual(seeks.count, 2, "\(seeks)")
+        XCTAssertTrue(seeks.last?.hasSuffix(">8") == true, "\(seeks)")
+    }
+
+    /// The same in a private tab: the read is skipped and Undo Skip works, and the log keeps no word of
+    /// it. Only YouTube has segments, and their times name the video
+    /// (docs/bugs/2026-12-23-log-names-a-private-tabs-video.md).
+    @MainActor
+    func testASponsorSkipInAPrivateTabIsNotInTheLog() throws {
+        resetState()
+        let app = launch(
+            page: "/sponsorblock-page?v=dQw4w9WgXcQ",
+            arguments: ["-WBTestSponsorBlock", server, "-WBTestPrivate", "YES"])
+        let report = waitForReport("sponsorblock-page", timeout: 40) { !($0["seeks"] ?? "").isEmpty }
+        XCTAssertEqual(report?["seeks"], "8>16", "the read was not skipped once, from its start")
+        undoSkipInToolbar(app)
+        let back = waitForReport("sponsorblock-page", timeout: 10) { ($0["seeks"] ?? "").hasSuffix(">8") }
+        XCTAssertNotNil(back, "Undo Skip did nothing in a private tab")
+        Thread.sleep(forTimeInterval: 1)
+        let page = appLog(appContainer())
+        XCTAssertTrue(page.contains("Launch "), "the app's log was not found")
+        XCTAssertFalse(page.contains("SponsorBlock"), "the log tells what the private tab played")
+        app.terminate()
+
+        // The native player, over a private tab's YouTube page.
+        let player = launch(
+            page: "/sponsorblock?v=dQw4w9WgXcQ",
+            arguments: ["-WBTestSponsorBlock", server, "-WBTestPrivate", "YES"])
+        openNativePlayer(player)
+        XCTAssertTrue(player.staticTexts["player.skipBadge"].waitForExistence(timeout: 20), "nothing was skipped")
+        Thread.sleep(forTimeInterval: 1)
+        XCUIRemote.shared.press(.select)
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(appLog(appContainer()).contains("SponsorBlock"), "the log tells what the private tab played")
+        pressMenu(player, until: [Self.surface])
+    }
+
+    /// A YouTube embed in another site's page, a frame from another origin: the read is skipped and
+    /// can be undone there too, and the site around it gets no message, name or request.
+    @MainActor
+    func testSponsorSegmentIsSkippedInAnEmbed() throws {
+        resetState()
+        // The page is on the server's own name and its frame on the other one, the only one that
+        // counts as YouTube here.
+        let frameServer = server.replacingOccurrences(of: "127.0.0.1", with: "localhost")
+        XCTAssertNotEqual(frameServer, server, "the test server must be named 127.0.0.1")
+        let app = launch(
+            page: "/sponsorblock-page?v=dQw4w9WgXcQ&framed=1", arguments: ["-WBTestSponsorBlock", frameServer])
+        let report = waitForReport("sponsorblock-page", timeout: 30) { !($0["seeks"] ?? "").isEmpty }
+        XCTAssertEqual(report?["seeks"], "8>16", "the embed's read was not skipped once, from its start")
+        expectOneLookup()
+        let top = waitForReport("sponsorblock-top") { _ in true }
+        XCTAssertEqual(
+            [top?["messages"], top?["names"], top?["asked"]], ["0", "0", "0"], "the site around the embed learned of it"
+        )
+        let container = clearAppLog()
+        undoSkipInToolbar(app)
+        let text = waitForAppLog(container, containing: "SponsorBlock: undone in the page, back to 8 s", timeout: 5)
+        XCTAssertTrue(text.contains("SponsorBlock: undone in the page, back to 8 s"), "Undo Skip did nothing")
+    }
+
+    /// The switch off keeps the page's player and its embeds from asking or skipping, as it does the
+    /// native player.
+    @MainActor
+    func testSponsorSegmentsOffAsksNothingForThePagesPlayer() throws {
+        resetState()
+        _ = launch(
+            page: "/sponsorblock-page?v=dQw4w9WgXcQ",
+            arguments: ["-WBTestSponsorBlock", server, "-settings.sponsorBlock", "NO"])
+        let report = waitForReport("sponsorblock-page", timeout: 30) { (Double($0["t"] ?? "") ?? 0) > 17 }
+        XCTAssertNotNil(report, "the video did not play on")
+        // The server leaves out an empty value.
+        XCTAssertNil(report?["seeks"], "a segment was skipped with the switch off")
+        XCTAssertNil(state()?["sponsorblock"], "the switch was off, yet SponsorBlock was asked")
+    }
+
+    /// A read that runs to the video's end: the player used to close in the second of the skip, so
+    /// nobody saw Undo Skip (docs/bugs/2026-12-22-sponsor-skip-to-the-end-has-no-undo.md). It waits
+    /// for the notice now, and then closes as at any end. Parts marked in a longer cut play.
+    @MainActor
+    func testSponsorSegmentAtTheEndCanBeUndone() throws {
+        // From 12 s: the transport bar the player opens with has gone by 24 s.
+        let app = launch(page: "/sponsorblock?v=aqz-KE-bpKQ&t=12", arguments: ["-WBTestSponsorBlock", server])
+        let container = clearAppLog()
+        openNativePlayer(app)
+        let skip = "SponsorBlock: skipped sponsor from "
+        var text = waitForAppLog(container, containing: skip, timeout: 35)
+        XCTAssertTrue(text.contains(skip + "24 s to 29 s"), "a part of another cut was skipped, or the read was not")
+        XCTAssertTrue(app.staticTexts["player.skipBadge"].waitForExistence(timeout: 3), "no badge at the end")
+        Thread.sleep(forTimeInterval: 1)
+        XCUIRemote.shared.press(.select)
+        text = waitForAppLog(container, containing: "SponsorBlock: undone, back to 24 s", timeout: 5)
+        XCTAssertTrue(text.contains("SponsorBlock: undone, back to 24 s"), "Undo Skip did not come in time")
+        XCTAssertFalse(text.contains("playedToEnd"), "the player closed under the notice")
+        // The read plays, and its end closes the player, with no notice to wait for.
+        text = waitForAppLog(container, containing: "playedToEnd", timeout: 15)
+        XCTAssertTrue(text.contains("playedToEnd"), "the player did not close at the end")
+        XCTAssertEqual(text.components(separatedBy: skip).count - 1, 1)
+        // Back on the browser: the toolbar the player was opened from, or the page.
+        FocusLook.wait(app, "the browser after the end", timeout: 10) {
+            $0 == Self.surface || $0.hasPrefix("toolbar.")
+        }
+    }
+
+    /// Without Undo the player closes by itself once the notice has gone.
+    @MainActor
+    func testPlayerClosesAfterTheNoticeOfASkipToTheEnd() throws {
+        let app = launch(page: "/sponsorblock?v=aqz-KE-bpKQ&t=12", arguments: ["-WBTestSponsorBlock", server])
+        let container = clearAppLog()
+        openNativePlayer(app)
+        XCTAssertTrue(app.staticTexts["player.skipBadge"].waitForExistence(timeout: 35), "no badge at the end")
+        let text = waitForAppLog(container, containing: "playedToEnd", timeout: 15)
+        XCTAssertTrue(text.contains("playedToEnd"), "the player stayed open after the notice")
+        // Back on the browser: the toolbar the player was opened from, or the page.
+        FocusLook.wait(app, "the browser after the end", timeout: 10) {
+            $0 == Self.surface || $0.hasPrefix("toolbar.")
+        }
+    }
+
+    /// In the page's player the site plays its next video the moment this one ends, and Undo Skip
+    /// goes with it. The video waits just before its end while the notice shows; Undo Skip plays the
+    /// read, and the next video starts after it.
+    @MainActor
+    func testSponsorSegmentAtTheEndCanBeUndoneInThePagesPlayer() throws {
+        resetState()
+        let app = launch(page: "/sponsorblock-page?v=aqz-KE-bpKQ&t=18", arguments: ["-WBTestSponsorBlock", server])
+        let held = waitForReport("sponsorblock-page", timeout: 30) { ($0["seeks"] ?? "").contains("24>") }
+        XCTAssertEqual(held?["seeks"]?.hasSuffix("24>29"), true, "\(held ?? [:])")
+        let container = clearAppLog()
+        undoSkipInToolbar(app)
+        let text = waitForAppLog(container, containing: "SponsorBlock: undone in the page, back to 24 s", timeout: 5)
+        XCTAssertTrue(text.contains("SponsorBlock: undone in the page, back to 24 s"), "Undo Skip did nothing")
+        let next = waitForReport("sponsorblock-page", timeout: 20) { $0["ended"] == "1" }
+        XCTAssertEqual(next?["seeks"]?.hasSuffix("24>29 29>24 ended"), true, "\(next ?? [:])")
+    }
+
+    /// Without Undo the page's video plays on to its end after the notice, so the site's next video
+    /// starts by itself, as it would have.
+    @MainActor
+    func testThePagesNextVideoStartsAfterASkipToTheEnd() throws {
+        resetState()
+        _ = launch(page: "/sponsorblock-page?v=aqz-KE-bpKQ&t=18", arguments: ["-WBTestSponsorBlock", server])
+        let held = waitForReport("sponsorblock-page", timeout: 30) { ($0["seeks"] ?? "").contains("24>29") }
+        XCTAssertEqual(held?["ended"], "0", "the video ended with the skip")
+        let next = waitForReport("sponsorblock-page", timeout: 20) {
+            $0["ended"] == "1" && (Double($0["t"] ?? "") ?? 0) > 1 && $0["paused"] == "0"
+        }
+        XCTAssertNotNil(next, "the site's next video did not start: \(state()?["sponsorblock-page"] ?? "")")
+    }
+
+    /// One lookup reached the stub, by the hash prefix, with no video id in it.
+    private func expectOneLookup() {
+        let asked = (state()?["sponsorblock"] as? [[String: Any]] ?? []).map { $0.compactMapValues { $0 as? String } }
+        XCTAssertEqual(asked.map { $0["path"] ?? "" }, ["/api/skipSegments/5f6b"], "not one lookup by the prefix")
+        XCTAssertFalse(asked.contains { ($0["query"] ?? "").contains("dQw4w9WgXcQ") }, "the video's id left the TV")
+    }
+
+    @MainActor
+    private func undoSkipInToolbar(_ app: XCUIApplication) {
+        ToolbarPath.raise(app)
+        let offer = app.buttons["toolbar.pageOffer"].firstMatch
+        XCTAssertTrue(offer.waitForExistence(timeout: 5), "nothing offered in the toolbar")
+        XCTAssertEqual(offer.label, "Undo Skip")
+        moveFocus(app, to: offer)
+        XCUIRemote.shared.press(.select)
+    }
+
+    /// The app's log once it holds `text`, or after `timeout`.
+    private func waitForAppLog(_ container: URL?, containing text: String, timeout: TimeInterval) -> String {
+        let deadline = Date().addingTimeInterval(timeout)
+        var log = ""
+        repeat {
+            Thread.sleep(forTimeInterval: 0.5)
+            log = logFiles(container).compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+        } while !log.contains(text) && Date() < deadline
+        return log
+    }
+
     // MARK: The app's diagnostics log, as ClosedPagesTests reads it
 
-    /// The app's data container, found from the test runner's own, and its log emptied.
-    private func clearAppLog() -> URL? {
+    /// The app's data container, found from the test runner's own; nil before its first launch.
+    private func appContainer() -> URL? {
         let bundle = (Bundle(for: Self.self).bundleIdentifier ?? "").replacingOccurrences(of: ".uitests", with: "")
         let applications = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
         let folders =
             (try? FileManager.default.contentsOfDirectory(at: applications, includingPropertiesForKeys: nil)) ?? []
-        let container = folders.first { folder in
+        return folders.first { folder in
             let metadata = folder.appending(path: ".com.apple.mobile_container_manager.metadata.plist")
             return NSDictionary(contentsOf: metadata)?["MCMMetadataIdentifier"] as? String == bundle
         }
+    }
+
+    /// The app's data container, its log emptied.
+    private func clearAppLog() -> URL? {
+        let container = appContainer()
         for file in logFiles(container) { try? FileManager.default.removeItem(at: file) }
         return container
     }
@@ -939,6 +1509,52 @@ nonisolated final class PlaybackHardening: XCTestCase {
             "WB-LOG-BEGIN\n\(text.split(separator: "\n").filter { $0.contains("Native player") }.joined(separator: "\n"))\nWB-LOG-END"
         )
         return text
+    }
+
+    // MARK: Silent launches
+
+    /// Checks on an Apple TV in someone's home run with `-WBMuteMedia YES` (docs/testing.md, Silent by
+    /// default). The page is muted before its audio starts, WebKit confirms it (state 1), and the
+    /// native player is muted too, while both play on. That a muted page's player makes no sound is
+    /// WebKit's part: its own log shows it (docs/testing.md has the command).
+    @MainActor
+    func testMuteFlagMutesThePageAndTheNativePlayer() throws {
+        let text = try soundLog(["-WBMuteMedia", "YES"])
+        let muted = try XCTUnwrap(text.range(of: "Mute flag: muted a tab (WebKit's state 1)"), text)
+        let playing = try XCTUnwrap(text.range(of: "Page media playing"), text)
+        XCTAssertLessThan(muted.lowerBound, playing.lowerBound, "the page played before it was muted: \(text)")
+        XCTAssertTrue(text.contains("Mute flag: muted the native player"), text)
+    }
+
+    /// Without the flag nothing is muted: a mute left on would silence the browser for its owner.
+    @MainActor
+    func testWithoutTheMuteFlagNothingIsMuted() throws {
+        let text = try soundLog([])
+        XCTAssertTrue(text.contains("Page media playing"), text)
+        XCTAssertFalse(text.contains("Mute flag"), text)
+    }
+
+    /// The log's lines on media after a page's audio played for some seconds, then a page's video in
+    /// the native player.
+    @MainActor
+    private func soundLog(_ arguments: [String]) throws -> String {
+        // The log's lines carry the time in whole seconds; a fresh install has no container to
+        // clear a log in before the first launch.
+        let start = ISO8601DateFormatter().string(from: Date())
+        resetState()
+        let audio = launch(page: "/audio?autoplay=1&report=mute", arguments: arguments)
+        XCTAssertNotNil(
+            waitForReport("audio", timeout: 20) { Double($0["t"] ?? "") ?? 0 > 4 }, "the page's audio does not play")
+        audio.terminate()
+        let video = launch(page: "/video", arguments: arguments)
+        openNativePlayer(video)
+        Thread.sleep(forTimeInterval: 2)
+        pressMenu(video, until: [Self.surface])
+        return logFiles(appContainer()).compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+            .split(separator: "\n").filter {
+                $0.prefix(start.count) >= start && ($0.contains("Mute flag") || $0.contains("Page media"))
+            }
+            .joined(separator: "\n")
     }
 
     // MARK: The hand-off's own requests
@@ -1156,8 +1772,11 @@ nonisolated final class PlaybackHardening: XCTestCase {
 
     /// Plays `page` in the native player for long enough to pass `seconds`, then checks the time
     /// handed back, that no alert came, and that the refused host's segments came from this one.
+    /// `replayed` seconds may have played twice.
     @MainActor
-    private func expectMirrorsPlay(_ page: String, past seconds: Double, waitForPage start: Double? = nil) throws {
+    private func expectMirrorsPlay(
+        _ page: String, past seconds: Double, replaying replayed: Double = 0, waitForPage start: Double? = nil
+    ) throws {
         let app = launch(page: page)
         if let start {
             XCTAssertNotNil(
@@ -1179,8 +1798,9 @@ nonisolated final class PlaybackHardening: XCTestCase {
         Thread.sleep(forTimeInterval: max(14, playing - Date().timeIntervalSince(opened)))
         XCTAssertFalse(app.buttons["OK"].exists, "Can't Play This Video for \(page): \(moved)")
         pressMenu(app, until: [Self.surface])
-        let back = waitForReport("mirrors") { (Double($0["t"] ?? "") ?? 0) >= seconds }
-        XCTAssertNotNil(back, "\(page) did not play past \(seconds) s: \(state()?["mirrors"] ?? "nothing"), \(moved)")
+        let least = seconds - replayed
+        let back = waitForReport("mirrors") { (Double($0["t"] ?? "") ?? 0) >= least }
+        XCTAssertNotNil(back, "\(page) did not play past \(least) s: \(state()?["mirrors"] ?? "nothing"), \(moved)")
     }
 
     // MARK: Playing without the loader

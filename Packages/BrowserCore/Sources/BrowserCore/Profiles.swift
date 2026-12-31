@@ -424,8 +424,18 @@ public enum ProfileLock {
 /// store open crashed the app on the TV (WebKit's WebsiteDataStoreIO thread, research note), so
 /// its web views close first, WebKit removes the data, the store is released, and only a store
 /// that is really gone has its folders deleted; otherwise they wait for the next launch.
+///
+/// WebKit takes a second or more. The profile leaves the lists before that wait: its card was still on
+/// the picker, somebody could open it, and what they did was written into new files that nothing removed
+/// (docs/bugs/2026-12-23-profile-opens-while-it-is-deleted.md). It waits for the next launch from then
+/// on too, or an app ended during the wait would keep the files of a profile in no list. That stays so
+/// once its files are gone: WebKit writes from a process of its own and could make one again
+/// (docs/bugs/2026-12-24-deleted-profiles-folder-comes-back.md).
 @MainActor
 public protocol ProfileRemovalHost: AnyObject {
+    /// Takes the profile off the list and out of Recently Deleted, so nothing can open or restore it
+    /// from here on.
+    func takeOffLists(_ id: String)
     /// Closes every web view that uses the profile's store.
     func closeWebViews(of id: String)
     /// Removes every kind of website data through WebKit and drops the app's reference to the
@@ -449,11 +459,10 @@ public enum ProfileRemoval {
     @MainActor
     public static func run(_ id: String, active: String, host: any ProfileRemovalHost) async -> Outcome {
         guard ProfileList.isValidID(id), id != active else { return .refused }
+        host.takeOffLists(id)
+        host.deleteAtNextLaunch(id)
         host.closeWebViews(of: id)
-        guard await host.removeWebsiteDataAndReleaseStore(of: id) else {
-            host.deleteAtNextLaunch(id)
-            return .deferred
-        }
+        guard await host.removeWebsiteDataAndReleaseStore(of: id) else { return .deferred }
         host.deleteFiles(of: id)
         return .deleted
     }

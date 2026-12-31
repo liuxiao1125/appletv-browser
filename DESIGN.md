@@ -705,7 +705,7 @@ the safe area (y 60). One focus row. Leading to trailing:
 | 3 | Forward | Forward in this tab | Tab History |
 | 4 | Page menu (inside the field, leading) | Opens the page menu | |
 | 5 | Address (the field's middle: lock or warning, host, "Private") | Opens the search screen | |
-| 6 | Page offer (inside the field): Play Video, or Send Enter | Does it | |
+| 6 | Page offer (inside the field): Play Video, Send Enter, or Undo Skip for 30 s after a sponsored part was skipped in the page's player | Does it | |
 | 7 | Reload, or Stop while loading (inside the field, trailing) | Reloads or stops | |
 | 8 | Share | Menu: Add Bookmark, Add to Favorites, Save for Later; Send to Phone, QR Code; Open in YouTube, Open in Infuse when they apply | |
 | 9 | New Tab | A new tab on the start page | Menu: New Private Tab, Reopen Closed Tab |
@@ -900,7 +900,8 @@ replaces This Site's quick row and the menu's PAGE and THIS SITE rows.
     JavaScript, the players, site data)
 
 - **What the page offers sits above Zoom** (2026-11-15, the video-site
-  pack): the site's own Skip Intro, Skip Recap, Skip Ad or Next Episode,
+  pack): Undo Skip after a sponsored part was skipped in the page's player
+  (2026-12-22), the site's own Skip Intro, Skip Recap, Skip Ad or Next Episode,
   Video Streams while the page loaded two streams the player can open
   (C20), a redirect the browser stopped (Open, Allow Redirects on This
   Site), and Allow This Website over a page a block list stopped, under a
@@ -1002,7 +1003,13 @@ replaces This Site's quick row and the menu's PAGE and THIS SITE rows.
   pauses a video playing in the page; two presses within half a second
   raise the toolbar with the reading as it was, as over page media.
 - **Adjustments keep the menu open** (rows 1, 2, 8, 9), with focus on
-  the row; the rest close it. This is today's `MenuBehavior`.
+  the row; the rest close it. This is today's `MenuBehavior`. The focus
+  stays also when the press left the button nothing to do: the level back
+  at Default, Larger at the largest zoom, Hide Reader on a page with no
+  article. The button dims (the level reads as it always does at Default),
+  Select on it does nothing, and once the focus has moved off, focus skips
+  it. Until 2026-12-24 the reset gave the focus to the first row, and a
+  second Select opened the site's feed.
 - **The menu opens on Zoom, or on the row you last adjusted** on this page
   in the last five minutes (today's `MenuFocusMemory`, narrowed to this
   menu). On Zoom it is the larger button: Select on the level resets the
@@ -1040,10 +1047,16 @@ replaces This Site's quick row and the menu's PAGE and THIS SITE rows.
   The panel copies the system menu's drawing: a checkmark column, the
   symbol, the name, the light platter (`platter-focus`) on the focused row,
   and Pointer Mode's choices opening beside it as a submenu does.
+- **The menu ends at the safe area, and its rows scroll** when they do not
+  fit (2026-12-24). The twelve fit with 10 pt to spare, so one row the page
+  offers, or Read Aloud, is enough to need it. An edge with rows past it
+  fades over 24 pt and shows a small chevron in the platter's margin. The rejected ways: lower rows for that case (66 pt is the
+  row's height everywhere), and leaving a row out (a row is found where it
+  always is).
 - **At the accessibility text sizes** the menu, and Share with it, is the
   two-column width (860 pt), a name may take two lines, a value goes under
-  its name, the columns grow with the text, and the rows scroll inside the
-  safe area. Pointer Mode's choices open beside the menu's leading edge
+  its name, the columns grow with the text, and Share's rows scroll inside
+  the safe area too. Pointer Mode's choices open beside the menu's leading edge
   where its trailing side has no room (stage 7 audit, T3). The same test
   applies to every held-Select menu (`contextMenu`): a system alert
   needed a private trigger to pass it.
@@ -1213,7 +1226,8 @@ address. Top to bottom:
 3. While you type, in this order: the completed address, when the text
    starts the host of a site you visited or saved (C35); a row that does
    exactly what you typed (opens the address, or searches for the
-   words); a Quick Website Search row; the top hit (a site: icon, title,
+   words; words that can be a spoken address, "cooking with dot art",
+   get both rows, the address first); a Quick Website Search row; the top hit (a site: icon, title,
    host) when nothing completed; Bookmarks and History; the search
    engine's suggestions; "Find on This Page" with the match count, when a
    page is open.
@@ -1281,9 +1295,11 @@ ROADMAP's Later list.
   does nothing special: focus goes to the toolbar and the tile stays
   where it was. The new order is saved when the tile is dropped, so
   iCloud and the phone see it.
-- **Open as App** in a favourite's held menu, checked while on (C32):
-  the favourite opens full screen in a tab of its own, and opened again
-  it shows that tab as it was. The same switch is in the phone's
+- **Always Open as App** in a favourite's held menu, checked while on
+  (C32): the favourite opens full screen in a tab of its own, and opened
+  again it shows that tab as it was. The name says it is a switch, not a
+  command ("Open as App" read as one), and a toast says what a press
+  changed, since the tile looks the same. The same switch is in the phone's
   bookmark editor, and On Launch lists each app favourite by its
   tile's name.
 - **Only the carried tile jiggles**, as on tvOS, where Apple's guide
@@ -1377,7 +1393,10 @@ Profiles and the profile editor. They follow tvOS's own Settings (owner,
   appeared inside a focused row, so a row keeps its height when focus
   moves. VoiceOver still reads the explanation as the row's hint.
 - **What goes where:** text about one row is that row's explanation. Text
-  about a whole section stays under the section as its footer.
+  about a whole section stays under the section as its footer. Rows that
+  belong to a switch, as the kinds under Skip Sponsored Segments, get a
+  section of their own under it, with a header ("Segments to Skip"), and
+  each says what it does.
 
 The picture each page shows:
 
@@ -1533,6 +1552,8 @@ Where focus starts, and where it returns:
 | The search screen opens | The keyboard |
 | A panel opens | Its first row; a list of choices opens on the chosen one |
 | Any layer closes | The control that opened it; if that is gone, its neighbour; else the address |
+| The Find bar closes on a match | The page, at the match |
+| A page menu button's press leaves it nothing to do (the zoom reset, the last zoom step) | It stays there, dimmed, until the viewer moves it |
 | Another tab is shown again | Its page, smart focus's highlight on the element it was on; if that is gone, as a page that opens |
 | A toolbar control dims while it has focus (Back on the first page, Forward on the last) | The nearest control that applies; of two as near, the one toward the address |
 | Down from the toolbar into the start page's shelves, or from All Tabs' header into its cards | The item left, as a tvOS shelf remembers it; the first time, as the table says above |
@@ -1773,6 +1794,10 @@ gets.
   profiles, so live and kept profiles together never pass that. Recently
   Deleted also offers Delete Now, which asks first: a person who deletes
   a profile to remove its data should not have to wait 30 days.
+- **Deleting the open profile opens the default one, and a toast says
+  so** ("Kids was deleted. Me is open now.", 6 s): nobody chose it, and
+  its tabs are another person's. Behind the locked picker there is none;
+  the picker shows who is asked for.
 - The picker ("Who's browsing?") is a centred row of circles with names
   in Callout under them, on `neutral`; a locked profile has a lock badge.
 - The PIN pad's keys sit on one grid, bottom row included. They are the
@@ -1813,13 +1838,18 @@ gets.
   one-time hint; they never ask. They grow in as they fade in, and only
   fade under Reduce Motion. The update notice ("Version 0.3.0 is out.
   Settings > About shows how to update.") is a report and stays 6 s, as
-  the hints do, with no button.
+  the hints do, with no button. So is "Skipped: Sponsor", over a page's own
+  player: it stays 6 s and its second line says Undo Skip is in the
+  toolbar, since a notice that took focus over a page would take the next
+  press from the page (2026-12-22).
 - **The Find bar** is a glass capsule at the bottom: the term, the match
   count, previous and next. It moves to the top while the current match is
   at the very end of the page, where it would cover it. WebKit's find
   overlay dims the page and leaves every match clear, in the page's own
   colours, so a match reads on a dark page and under Dark Pages too; the
-  current one has the smart-focus ring, in the accent.
+  current one has the smart-focus ring, in the accent. Closed on a match,
+  it leaves the viewer there: the focus goes to the page, with the pointer
+  or the highlight at the match.
 - **A page that cannot load gets a native error screen**: a symbol, the
   reason in Title 3, one Body sentence that says what happened or what to
   try, the address in `secondary`, and Reload and Edit Address.
@@ -1861,6 +1891,10 @@ phone presses a system sheet's rows, and one sheet serves both places.
 An AVKit menu of the streams would need every length read before the
 player opens, for each video, and AVKit shows no line under an item.
 Turkish: Video Akışları.
+
+**What the player calls a video:** the video's own title or the page's,
+with the site under it. A stream address sent from a phone has no page:
+it goes by its file's name and its own host.
 
 **A page's video in full screen** (its own, or enlarged in the page) skips
 10 s with Left and Right, as a click on the clickpad's edge does in the TV

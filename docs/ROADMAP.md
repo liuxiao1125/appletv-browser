@@ -98,19 +98,68 @@ These are choices or platform limits, not planned work:
 - WebKit's shader cache is one for the app: within a profile, a normal
   tab's page can time what the profile's private tabs compiled while
   WebKit's GPU process lives, and a WebKit without the process control
-  the leave uses keeps the cache until its GPU process ends. Across
+  the leave uses (`WKContextTerminateGPUProcess` among it) keeps the cache
+  until its GPU process ends. Across
   profiles a switch ends the process and removes the cache
   ([bug](bugs/2026-12-01-profile-switch-old-audio.md), "What is left").
 
 ## In progress
 
 The latest release is
+[0.9.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.9.0)
+(2026-12-23, `24505b35`), after
 [0.8.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.8.0)
-(2026-12-18, `ae254764`), after
+(2026-12-18) and
 [0.7.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.7.0)
-(2026-12-17) and
-[0.6.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.6.0)
-(2026-12-14); each release's notes list what it brought. Earlier:
+(2026-12-17); each release's notes list what it brought. From 0.9.0 on, a
+release needs a green `mise run full-check` of the same code
+([Releases](../CONTRIBUTING.md#releases)).
+
+Merged since, for the next one: a page opened in the moment the open profile
+is deleted stays out of it
+([bug](bugs/2026-12-23-command-during-a-switch-opens-in-the-old-profile.md)),
+and Dark Pages styles a light page once
+([bug](bugs/2026-12-23-dark-pages-longest-frame-on-a-heavy-page.md)).
+
+**The round of 2026-12-22** (owner: "list everything and do it all"),
+released in 0.9.0, each with its done entry under
+[`roadmap/done/`](roadmap/done/) or its bug file:
+
+- The [review of everything since 2026-12-03](audits/2026-12-22-review-since-1203.md):
+  one high finding, a pop-up named for a site it never loaded
+  ([bug](bugs/2026-12-22-window-names-uncommitted-address.md), in 0.7.0 and
+  0.8.0), and eight low ones, all fixed.
+- [On-demand DASH films](roadmap/done/2026-12-22-dash-films.md) in the native
+  player. Live streams, several periods and TTML subtitles are phases 2 to 4
+  of the
+  [plan](research/2026-12-18-videos-the-native-player-cannot-take.md) and are
+  not built.
+- Sponsored segments in
+  [YouTube's own player and in embeds](roadmap/done/2026-12-22-sponsorblock-in-page.md),
+  with an Undo Skip at the end of a video.
+- [`$removeparam` rules](roadmap/done/2026-12-22-removeparam-rules.md), the
+  [JSON viewer's leftovers](roadmap/done/2026-12-22-json-viewer-leftovers.md)
+  with two fixes to Find on Page, and the
+  [dependency round](research/2026-12-08-dependencies.md).
+- An Apple TV round, recorded in [`device-checklist.md`](device-checklist.md).
+
+Left from it:
+
+- **On the Apple TV:** device checklist 80 (now with media before the
+  switch), 121 to 126, and the owner's part of the 2026-12-22 round, which
+  the checklist lists.
+- **For the owner to decide:** whether iCloud carries Allowed Websites Only,
+  whether Add Profile and Play Stream Address respect it, and which of
+  Translating pages, the start page items, C54, C56, C57 and Arabic and
+  Hebrew come next.
+- **Dark Pages** no longer styles a light page more than once
+  ([bug](bugs/2026-12-23-dark-pages-longest-frame-on-a-heavy-page.md)). It
+  added a second to a heavy page's longest frame on the TV; device checklist
+  24b says whether that second is gone.
+- **Xcode 27.3** (released 2026-12-14) and **AdGuard Extra 1.1.44** (seven
+  days old on 2026-12-29) wait for a look.
+
+Earlier:
 
 Released as [0.5.1](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.5.1)
 on 2026-12-08 (`4e4f2dd4`): the Webby fixes below, with the dependency
@@ -133,15 +182,19 @@ swift-psl 1.1.219, SafariConverterLib 4.3.4 (merged by hand, with a third
 local change), uv 0.13.14, `@types/node` 26.6.12, `@adguard/scriptlets`
 3.0.0 with `cxense` left out and a test that fails on the next scriptlet
 that fetches by itself, and `@google/design.md` 0.5.0, which takes zod
-past its advisory. Still waiting, with the time each passes (UTC): idna
-3.22 (2026-12-17 23:00), lucide-react 1.90.0 (2026-12-18 06:13), acorn
-8.19.2 (2026-12-18 09:56), `@adguard/scriptlets` 3.0.1 (2026-12-18
-11:39), autoconsent 18.23.0 (2026-12-18 13:41), swift-psl 1.1.220, uv
-0.13.15, mise 2026.12.7 in CI, ClearURLs `dd46755` and tinytag 2.3.3
-(2026-12-19), release-please-action 5.0.3, Xcode 27.3 and `@types/react`
-19.3.4 (2026-12-21), Python 3.14.11 (2026-12-22, when its standalone
-build is seven days old), multidict 7.3.0 and urllib3 2.8.1 (2026-12-22)
-and jdx/mise-action 5.6.2 (2026-12-23); the rest in the note. Released as
+past its advisory. The late round of that day took lucide-react 1.90.0,
+acorn 8.19.2, `@adguard/scriptlets` 3.0.1, autoconsent 18.23.0 and idna
+3.22. On 2026-12-22
+([note](research/2026-12-08-dependencies.md#2026-12-22-updates-taken)):
+jdx/mise-action 5.6.1, release-please-action 5.0.3 and mise 2026.12.9 in
+CI, uv 0.13.15, urllib3 2.8.1, multidict 7.3.0, tinytag 2.3.3,
+`@types/react` 19.3.4, lucide-react 1.92.0, ClearURLs `dd46755`, swift-psl
+1.1.222 and autoconsent 19.1.0. Still waiting, with the time each passes
+(UTC): Python 3.14.11 (2026-12-22 21:46, when its standalone build is
+seven days old), jdx/mise-action 5.6.2 (2026-12-23), Bun 1.5.0
+(2026-12-25) and AdGuard Extra 1.1.44, which needs a read (2026-12-29).
+Xcode 27.3 has passed and waits for the owner; the note says what it
+takes and lists the rest. Released as
 [0.5.0](https://github.com/emindeniz99/appletv-browser/releases/tag/v0.5.0)
 on 2026-12-06 (`8522640a`), everything below up to the 2026-12-03 round.
 
@@ -652,23 +705,9 @@ Apple TV and pushed before the next starts. Open bugs
 (`mise run bugs -- --open`, [`BUGS.md`](BUGS.md)) come before new features.
 
 1. **Open bugs.** Fix what `mise run bugs -- --open` lists. That command
-   is the list to trust; the ten open on 2026-12-01 (owner: keep them on
-   the roadmap too) were:
-   - privacy, partly fixed on 2026-12-02 (In progress, above):
-     [`video-bridge-names-identify-browser`](bugs/2026-11-21-video-bridge-names-identify-browser.md),
-     [`profile-switch-old-audio`](bugs/2026-12-01-profile-switch-old-audio.md);
-   - on the TV:
-     [`select-lost-after-held-menu`](bugs/2026-11-14-select-lost-after-held-menu.md),
-     [`held-play-pause-missed`](bugs/2026-11-08-held-play-pause-missed.md),
-     [`control-center-no-audio`](bugs/2026-11-08-control-center-no-audio.md),
-     [`source-a-stuck-at-zero`](bugs/2026-11-08-source-a-stuck-at-zero.md),
-     [`page-process-keeps-ending`](bugs/2026-11-07-page-process-keeps-ending.md);
-   - possible, not seen yet:
-     [`safari-drops-pairing`](bugs/2026-11-08-safari-drops-pairing.md);
-   - in the tests:
-     [`player-watchdog-page-stops-reporting`](bugs/2026-11-22-player-watchdog-page-stops-reporting.md),
-     [`e2e-refusal-checks-pass-under-load`](bugs/2026-11-21-e2e-refusal-checks-pass-under-load.md),
-     [`e2e-quick-agent-access-no-answer`](bugs/2026-11-16-e2e-quick-agent-access-no-answer.md).
+   is the list to trust. Of the ones open on 2026-12-23, all but the
+   AdGuard Popup Blocker's Options menu, which waits for a newer WebKit,
+   need the Apple TV or a site only the owner uses.
 2. **Small items.** Done (2026-11-07); see
    [`roadmap/done/2026-11-07-small-items.md`](roadmap/done/2026-11-07-small-items.md). The stray-touch
    bug stays open in [`2026-11-07-stray-thumb-moves-pointer.md`](bugs/2026-11-07-stray-thumb-moves-pointer.md) until the owner's thumb has
@@ -1205,17 +1244,29 @@ key-value store, which needs no container
 Postponed by the owner (2026-11-07), to come back to after the steps above:
 
 - **Reading.** Reader view and Read Aloud are built (`50ef8b5`,
-  [done entry](roadmap/done/2026-11-15-reader-view.md)). Left: dark pages
-  on the Dark Reader engine instead of an invert (owner, 2026-11-15:
-  later), and a text size that scales text rather than the whole page.
-- **SponsorBlock.** Skip sponsor segments of YouTube videos in the native
-  player, asking the SponsorBlock API by a hash prefix of the video id.
+  [done entry](roadmap/done/2026-11-15-reader-view.md)). So is a text size
+  that scales text rather than the whole page
+  ([done entry](roadmap/done/2026-11-07-reading.md), measured against Zoom
+  in [`research/2026-12-22-text-size.md`](research/2026-12-22-text-size.md)).
+  Dark pages are settled:
+  WebKit's colour filter, not Dark Reader (owner, 2026-11-16;
+  [done entry](roadmap/done/2026-11-16-dark-pages-colour-filter.md)).
+- **SponsorBlock.** Skip sponsor segments of YouTube videos, asking the
+  SponsorBlock API by a hash prefix of the video id. Done in the native
+  player (2026-12-18,
+  [done entry](roadmap/done/2026-12-18-sponsorblock.md)) and in YouTube's
+  own player, in its page and in embeds (2026-12-22,
+  [done entry](roadmap/done/2026-12-22-sponsorblock-in-page.md)); left: the
+  Apple TV checks, device checklist items 120 and 122.
 
 Proven JavaScript in the page instead of our own code (owner, 2026-11-15:
 "use what the web view can run"; later, in this order):
 
-- **Dark Pages on Dark Reader** (MIT), the engine of the browser extension
-  of that name, in place of today's invert.
+- **Dark Pages on Dark Reader**: compared and turned down. WebKit's colour
+  filter did better on the measured pages and sites, and the owner chose it
+  (2026-11-16,
+  [`research/2026-11-16-dark-pages-alternatives.md`](research/2026-11-16-dark-pages-alternatives.md),
+  [done entry](roadmap/done/2026-11-16-dark-pages-colour-filter.md)).
 - **Translating pages on the TV.** Apple's `TranslationSession` is
   unavailable on tvOS 27.2. Firefox's local translator (Bergamot, MPL-2.0)
   runs in WebAssembly, which the web view has (threads and SIMD too,
@@ -1226,12 +1277,15 @@ Proven JavaScript in the page instead of our own code (owner, 2026-11-15:
   Plan: [`design/2026-11-21-page-translation-plan.md`](design/2026-11-21-page-translation-plan.md).
 - **Videos the native player can't take.** The web view has no
   MediaSource, so dash.js, Shaka Player and hls.js's MSE path cannot run
-  in a page. Find which sites that leaves out (DASH-only streams, WebM,
-  VP9 and AV1, Widevine-only DRM, WebRTC live streams) and whether the app
-  could turn an unencrypted DASH manifest into an HLS playlist for the
-  native player, which plays fMP4 segments.
+  in a page. Research: [`research/2026-12-18-videos-the-native-player-cannot-take.md`](research/2026-12-18-videos-the-native-player-cannot-take.md).
+  Unencrypted DASH films of one period play since 2026-12-22, written as
+  HLS ([done entry](roadmap/done/2026-12-22-dash-films.md)). Parked until
+  a site needs them: live DASH, several periods, TTML subtitles, and a
+  Media Source stand-in so that dash.js asks for its manifest.
 - **A JSON and text viewer**, as Firefox has, so a large JSON answer opens
-  folded and readable instead of as raw text.
+  folded and readable instead of as raw text: done on 2026-12-18
+  ([`roadmap/done/2026-12-18-json-text-viewer.md`](roadmap/done/2026-12-18-json-text-viewer.md),
+  [`roadmap/done/2026-12-22-json-viewer-leftovers.md`](roadmap/done/2026-12-22-json-viewer-leftovers.md)).
 
 FilterLists.com as a third catalog waits until people ask for it.
 
@@ -1399,9 +1453,6 @@ Open:
   allowed to agents. So do item 84's last two steps: the Open on TV
   Shortcut added again on the owner's iPhone, and a test launch still
   answering on 47801.
-- **The README's plain Xcode path** (its Steps, item 7) probably misses
-  registering a new Apple TV, as `build.sh --device` now does for the
-  distribution build.
 - **The old repository** is deleted once the owner grants the CLI the
   `delete_repo` scope.
 
@@ -1443,27 +1494,10 @@ Proposed by the coordinator on 2026-11-16, for the owner to order:
 
 ### After the 2026-12-05 batch (owner)
 
-- **A first-time user's walkthrough.** An agent installs the app fresh on
-  a slim simulator with no profile and uses it as a new user would: the
-  first launch and the start page, a search with the Siri Remote and with
-  dictation, a video on YouTube and on a site that plays through the
-  native player, pairing a phone and typing from it, Settings, a second
-  profile with a PIN, a private tab. Every place where it had to guess,
-  read a document, or press more than it expected is written down with a
-  screenshot and the steps, in `docs/research/`, and filed as a candidate
-  or a bug. The owner picks what to change. About one to two hours for
-  one agent; run it after this batch merges, so it sees the new defaults
-  (owner, 2026-12-05: later).
-
-### Follow-ups from the 2026-12-17 batch
-
-- **Block Malware & Phishing Sites on the Apple TV** (device checklist 91):
-  the `badware` group now holds 72,566 rules and converts and compiles
-  again up to twice a day, when the phishing list's 12-hour `Expires`
-  passes. If the TV's compile is much over the 2.9 to 4.0 s estimate, use
-  the phishing list's domain-only build (`phishing-filter-agh.txt`, 15,718
-  rules), the comparison's runner-up
-  ([note](research/2026-12-17-malware-phishing-lists.md)).
+- **A first-time user's walkthrough:** done twice, on 2026-12-16
+  ([note](research/2026-12-16-first-time-walkthrough.md)) and 2026-12-17
+  ([note](research/2026-12-17-new-user-walkthrough.md)); its findings became
+  C58 to C62, all built since.
 
 ### Parked by the owner (2026-11-22)
 
@@ -1562,16 +1596,13 @@ Each its own decision, none chosen; sizes measured on our 2026-11-09 lists
 - **uBlock Origin's scriptlets** (GPL-3.0) for the 697 calls AdGuard's
   library has no alias for, as `wbe` and uBlock Origin Lite run them. Each
   needs reading; `ScriptletTrust` covers them already.
-- **`$redirect=` read as a block** (970 rules), uBlock Origin's meaning
-  without the stand-in. A page that expects the stand-in may break: count
-  first how many of the 970 addresses other rules block anyway, then test
-  on real pages.
-- **The lists' `$removeparam` rules** (268, 215 of them in uBlock filters
-  – Privacy) for main-frame loads, in the tracking-parameter step that
-  already strips ClearURLs' parameters before load.
-- **`! Diff-Path:` differential list updates**, as uBlock Origin and wBlock
-  do; AdGuard's lists carry the header. It saves bandwidth only; our
-  refreshes mostly get 304s.
+- **`$redirect=` read as a block, `$removeparam` and `! Diff-Path:`** were
+  measured on 2026-12-22
+  ([`2026-12-22-removeparam-and-redirect.md`](research/2026-12-22-removeparam-and-redirect.md)):
+  `$removeparam` is built for page loads
+  ([done](roadmap/done/2026-12-22-removeparam-rules.md)); the other two are
+  not worth building. Runner-up for `$redirect=`, if the owner wants it: the
+  50 rules for empty scripts and frames that name no site.
 
 ### Moved here by the owner
 

@@ -40,6 +40,31 @@ public enum PlaylistSniff {
         return hlsMIMETypes.contains(type.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
+    /// True when an address or its answer names a DASH manifest: the `.mpd` ending, or its type.
+    public static func isDASH(_ url: URL, mimeType: String? = nil) -> Bool {
+        url.pathExtension.lowercased() == "mpd"
+            || mimeType?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+                == "application/dash+xml"
+    }
+
+    /// True when the page on screen is a DASH manifest itself, opened by its address. WebKit gives an
+    /// HLS playlist or a video file a page with a player, and draws a manifest as the text between
+    /// its tags, so the browser offers the film (`BrowserTab`). An error's page, or a web page
+    /// under an address that ends in `.mpd`, is none.
+    public static func isDASHDocument(_ url: URL, mimeType: String?, status: Int?) -> Bool {
+        let type = mimeType?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+        return (200..<300).contains(status ?? 200) && type != "text/html" && isDASH(url, mimeType: mimeType)
+    }
+
+    /// True when `prefix` opens a DASH manifest: XML whose first element is `MPD`, as far as the
+    /// prefix goes (a long comment before it can push it out; the type or the ending says so then).
+    public static func isDASHManifest(_ prefix: Data) -> Bool {
+        let text = String(decoding: prefix, as: UTF8.self).drop { $0.isWhitespace || $0 == "\u{FEFF}" }
+        guard text.hasPrefix("<"), let root = text.firstRange(of: /<(?:[\w.-]+:)?MPD[\s>]/) else { return false }
+        // Only a declaration and comments before it.
+        return text[..<root.lowerBound].firstRange(of: /<[^?!]/) == nil
+    }
+
     /// True when `prefix` opens an HLS playlist: `#EXTM3U` first, after a byte-order mark or
     /// blank space at most.
     public static func isHLSPlaylist(_ prefix: Data) -> Bool {

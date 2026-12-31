@@ -88,9 +88,11 @@ app switches to the default profile first, locked behind the picker when
 it has a PIN), has WebKit remove its data from its store, lets go of the
 store, cancels the store's pending writes ([Writing](#writing)), and only
 then deletes its folder, cookie file, suites and Keychain items. Deleting
-an open store's folders crashed WebKit on the TV (research note). A store
-still referenced after that waits: its id goes on `profiles.pendingDelete`
-and the next launch deletes its files before any store is made.
+an open store's folders crashed WebKit on the TV (research note). The
+profile's id is on `profiles.pendingDelete` from the start and stays there: the
+next launch, before any store is made, deletes the files of a store that was
+still referenced, and anything WebKit wrote after the files went
+([bug](bugs/2026-12-24-deleted-profiles-folder-comes-back.md)).
 
 ### Recently Deleted
 
@@ -466,8 +468,8 @@ rather than UUIDs; a bookmark made in a run gets its number when the list
 is saved, and the app takes that id at once (`BookmarkRows.storedIDs`), so
 an id kept elsewhere names the same bookmark after a relaunch: On Launch's
 app (`settings.launchApp`) and an app's tab (C32). Before 2026-12-18 the id
-changed once, at the next launch. A favourite marked Open as App has
-`"a": true`; the key is left out otherwise. Past the share a new
+changed once, at the next launch. A favourite marked Always Open as App
+has `"a": true`; the key is left out otherwise. Past the share a new
 favourite is refused with a toast, and nothing the user saved is dropped, not even from a list an older
 build let grow past it. A bookmark file imported from the phone adds its
 new bookmarks after the others while they fit, by the same rule
@@ -689,9 +691,10 @@ text, one blob per owner (`userscript:<id>`, `extension:<id>`, with `local:`
 and `sync:` keys for an extension; [The add-on data suite](#the-add-on-data-suite)).
 Each owner has `ScriptStorageBudget`: 256 KB, 64 KB a value, 500 keys, and
 all of them together 400 KB; a write past either is refused in the page and
-again in the app. `storage.session` stays in memory.
-What a script or extension stores from a private tab stays in memory for the
-run and is never written. Deleting a script or an extension deletes its
+again in the app. `storage.session` stays in memory (`ExtensionMemory`) until
+the app ends or another profile opens. What a script or extension stores from
+a private tab stays in memory until the last private tab closes and is never
+written. Deleting a script or an extension deletes its
 values.
 
 The same suite keeps, under their own owners: the hosts the user allowed or
@@ -1862,7 +1865,11 @@ not be made, a web content process that ended, a page load that failed, a
 block list that did not compile, a native player or subtitle failure, a
 video with no playable source, a memory warning and Keychain backup
 problems, and what the store and the size warning report. A page is written as scheme, host and path only; a private tab's
-page is written as "(private tab)". Each time the native player is asked
+page is written as "(private tab)". A line that names a site without an
+address is left out or written without the name for a private tab: what
+SponsorBlock skipped, an app a page opened, a script's name, a system error's
+text, a PDF's length (`lint:private-log`;
+[bug](bugs/2026-12-23-log-names-a-private-tabs-video.md)). Each time the native player is asked
 for, a line gives the app's memory footprint in MB and the tab's newest
 three captured streams (C48, `DiagnosticsLog.streams`): their kind and
 scheme, host and path, with every path segment that could be a token

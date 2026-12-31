@@ -696,6 +696,22 @@ final class PhoneRemote {
     /// The question on screen and the request it asks about.
     @ObservationIgnored private var sharePrompt: (id: Int, controller: UIViewController)?
 
+    /// The PIN pad whose right PIN opens another profile, while it closes: the switch starts once it
+    /// is gone.
+    @ObservationIgnored private weak var closingPad: UIViewController?
+
+    /// A profile is being left for another (`ProfileSwitch`).
+    private var isChangingProfile: Bool {
+        ProfileSwitch.isSwitching || closingPad?.presentingViewController != nil
+    }
+
+    /// Whether what a phone asked for may still run in `browser` after a wait: no switch runs, and none
+    /// that ended meanwhile left it. A quick switch ends before a screen has closed
+    /// (docs/bugs/2026-12-23-waiting-phone-command-runs-in-the-left-browser.md).
+    private func mayStillAct(in browser: BrowserViewController) -> Bool {
+        !isChangingProfile && !ProfileSwitch.isLeaving(browser)
+    }
+
     /// The TV asks a question only the Siri Remote answers: these, and `TVQuestions`' (its own
     /// questions and the install sheets). Meanwhile the phones' commands answer `busy` and their
     /// screen list has no control (`PhoneScreen.isTVOnlyQuestionUp`); every view with `tvOnly.`
@@ -716,7 +732,7 @@ final class PhoneRemote {
             }
             Diagnostics.log(
                 .remote, ask ? "Shared link opened without asking (accepted for a day)" : "Shared link opened")
-            return openShared(link, for: [client], from: phoneName(link.phone))
+            return openShared(link, for: [client], from: phoneName(link.phone), in: browser)
         }
         switch shares.add(link, from: client, at: Self.uptime) {
         case .full:
@@ -758,14 +774,17 @@ final class PhoneRemote {
         sharePrompt = nil
         Diagnostics.log(.remote, "Shared link answered: \(answer.rawValue)")
         let link = request.link
+        // The browser the TV answered in; by the time the question has closed, another profile's may
+        // have taken its place.
+        let asked = browser
         let then = { [weak self] in
             guard let self else { return }
             switch answer {
             case .once:
-                openShared(link, for: request.clients, from: nil)
+                openShared(link, for: request.clients, from: nil, in: asked)
             case .day:
                 if phoneList.trustShares(link.phone, from: Date()) { saveList() }
-                openShared(link, for: request.clients, from: nil)
+                openShared(link, for: request.clients, from: nil, in: asked)
             case .reject:
                 for client in request.clients { notice(ShareNotice.rejected, to: client) }
             case .remove:
@@ -807,9 +826,17 @@ final class PhoneRemote {
     /// Opens a shared link: in a new tab of the same kind as the tab on screen (a private tab gets a
     /// private one), or in the tab on screen. `name` shows a toast, for a link that opened without
     /// a question.
-    private func openShared(_ link: SharedLink, for clients: [Int], from name: String?) {
+    private func openShared(
+        _ link: SharedLink, for clients: [Int], from name: String?, in browser: BrowserViewController?
+    ) {
         guard let browser else { return }
-        let open: (BrowserViewController) -> Void = { [weak self] browser in
+        let open: (BrowserViewController?) -> Void = { [weak self] browser in
+            // The TV's answer to the question, or the screen that closed first, can come while the
+            // profile is being left, or after.
+            guard let browser, self?.mayStillAct(in: browser) == true else {
+                for client in clients { self?.notice("busy", to: client) }
+                return
+            }
             let current = browser.currentTab
             if link.newTab || current == nil {
                 _ = browser.tabManager.newTab(
@@ -834,7 +861,7 @@ final class PhoneRemote {
             for client in clients { notice("busy", to: client) }
             return
         }
-        browser.dismiss(animated: true) { [weak browser] in if let browser { open(browser) } }
+        browser.dismiss(animated: true) { [weak browser] in open(browser) }
     }
 
     /// Send to Phone (`SendToPhone`): `message` to every connected phone that may see the active
@@ -869,6 +896,22 @@ final class PhoneRemote {
         guard let browser else { return }
         // A locked session's PIN keys go to its own pad, whatever the TV shows (`SessionLocks`).
         if case .sessionPIN(let key) = command { return typeSessionPIN(key, from: client) }
+        // The profile is being left for another: what a phone asks for now would land in the old one,
+        // and an address in its saved tabs and history. Reading stays, as while the TV asks.
+        if isChangingProfile {
+            switch command {
+            case .keepAlive, .addOns(.list), .filters(.read):
+                break
+            #if !DISTRIBUTION
+                case .agent(let request):
+                    return answer(request, in: browser, client: client)
+            #endif
+            default:
+                // Pointer strokes come by the dozen (below).
+                if command.isCoalescable || command == .click || command == .doubleClick { return }
+                return notice("busy", to: client)
+            }
+        }
         // A shared link waits for its turn while the TV asks a question.
         if case .share(let link) = command { return share(link, from: client) }
         // While the TV asks "Allow a new phone?", "Open a link from…?", "Allow Trusted Rules?" or
@@ -1171,9 +1214,17 @@ final class PhoneRemote {
             {
                 self?.unlockAfterSwitch = client
             }
+            let asker = self?.switchRequest
             self?.switchRequest = nil
             guard let shown = host else { return }
-            shown.dismiss(animated: true) { if unlocked { ProfileActions.open(profile.id) } }
+            if unlocked { self?.closingPad = shown }
+            shown.dismiss(animated: true) {
+                guard unlocked, !ProfileActions.open(profile.id), let asker else { return }
+                // Deleted while the pad was up, or another switch came first.
+                let isGone = !ProfileOpening.mayOpen(profile.id, in: Profiles.shared.list)
+                self?.unlockAfterSwitch = nil
+                self?.notice(isGone ? "profile-gone" : "busy", to: asker)
+            }
         }
         padModel = model
         let controller = UIHostingController(rootView: PinPadView(model: model))
@@ -1220,7 +1271,9 @@ final class PhoneRemote {
             whenFree(browser, client) { $0.run(.home) }
         case .tabHistory:
             // Tab History is only for a tab with a page; a new tab has no history.
-            guard browser.currentTab?.url != nil else { return notice("no-page", to: client) }
+            guard let tab = browser.currentTab, tab.address != .startPage else {
+                return notice("no-page", to: client)
+            }
             whenFree(browser, client) { $0.run(.tabHistory) }
         case .select:
             if canTakePointer(browser) {
@@ -1257,8 +1310,11 @@ final class PhoneRemote {
                     self.server?.send(message, to: client)
                 }
             }
-            if isAsking, request != .ui(all: true), request != .ui(all: false) {
-                return reply(nil, "the TV asks a question that only the Siri Remote answers", false, 0)
+            if request != .ui(all: true), request != .ui(all: false) {
+                if isChangingProfile { return reply(nil, "the TV is changing profiles, try again", false, 0) }
+                if isAsking {
+                    return reply(nil, "the TV asks a question that only the Siri Remote answers", false, 0)
+                }
             }
             switch request {
             case .ui(let all):
@@ -1274,7 +1330,7 @@ final class PhoneRemote {
                 }
             case .vision(let fast, let width):
                 // A private tab's text never leaves the TV, not even to a test agent.
-                guard let tab = browser.currentTab, let webView = tab.webView, tab.url != nil else {
+                guard let tab = browser.currentTab, let webView = tab.webView, tab.address != .startPage else {
                     return reply(nil, "no page on screen", false, 0)
                 }
                 if tab.isPrivate { return reply(nil, "a private tab's page is not read", false, 0) }
@@ -1303,7 +1359,12 @@ final class PhoneRemote {
     ) {
         guard let presented = browser.presentedViewController else { return action(browser) }
         if presented === browser.nativePlayer?.controller { return notice("busy", to: client) }
-        browser.dismiss(animated: true) { [weak browser] in if let browser { action(browser) } }
+        browser.dismiss(animated: true) { [weak self, weak browser] in
+            guard let self else { return }
+            // A switch may have begun, or ended, while the screen closed.
+            guard let browser, mayStillAct(in: browser) else { return notice("busy", to: client) }
+            action(browser)
+        }
     }
 
     /// A tab the phone may know about: never a private one.
@@ -1356,6 +1417,8 @@ final class PhoneRemote {
                     json = state
                 }
             }
+            // Its profile may have been left meanwhile: the next one's phones hear nothing of it.
+            guard !tab.isClosed else { return }
             self.pageMedia = PhoneRemoteScripts.decode(json, title: tab.displayTitle)
             self.schedulePublish()
         }

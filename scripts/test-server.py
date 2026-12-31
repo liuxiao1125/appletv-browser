@@ -44,6 +44,14 @@ HLS_ENCRYPTED = os.path.join(ASSETS, "hls-encrypted")
 # The test video as two HLS streams, its picture alone and its sound alone (make_hls_split), for a
 # master with separate audio playlists (/playlist-schemes?kind=named-txt).
 HLS_SPLIT = os.path.join(ASSETS, "hls-split")
+# The test video as an on-demand DASH packager lays it out (make_hls_byterange): one fMP4 file for the
+# picture and one for the sound, each with its initialization and its segments as byte ranges
+# (#EXT-X-MAP with BYTERANGE, #EXT-X-BYTERANGE), the HLS a DASH-to-HLS converter would write
+# (/playlist-schemes?kind=byterange; docs/research/2026-12-18-videos-the-native-player-cannot-take.md).
+HLS_BYTERANGE = os.path.join(ASSETS, "hls-byterange")
+# The test video as a DASH packager stores it (make_dash): v.mp4 and a.mp4, one fragmented MP4 each with
+# a sidx box, from which /dash's manifests name the same segments in every way DASH has.
+DASH = os.path.join(ASSETS, "dash")
 # The film site's source B as a test stream, an hour long, with an I-frame playlist of byte ranges
 # (make_iframe_seek, /iframe-seek; docs/bugs/2026-12-05-film-source-stalls-after-seek.md).
 IFRAME_SEEK = os.path.join(ASSETS, "iframe-seek")
@@ -106,6 +114,8 @@ def index(handler, query):
         f'<li><a href="{path}">{html.escape(title)}</a></li>'
         for path, title in [
             ("/video", "Video: MP4 with a WebVTT track"),
+            ("/sponsorblock?v=dQw4w9WgXcQ", "Skip Sponsored Segments: a video page whose stub SponsorBlock answer marks 8 s to 16 s (-WBTestSponsorBlock)"),
+            ("/sponsorblock-page?v=dQw4w9WgXcQ", "Skip Sponsored Segments in the page's own player (?ad=1: an ad first, ?framed=1: an embed in a frame from the other name)"),
             ("/wrapped-player?decoy=1", "A page that asks full screen for its wrapper around another site's player frame (?anyclick=1, ?nested=1)"),
             ("/late-subtitles", "A player whose subtitles come 1 s after its video starts (?kind=fetch|track|begin|both)"),
             ("/fetched-subtitles", "A player that fetches its subtitle file by script and draws it itself (?via=xhr, ?file=vtt|srt, ?track=1, ?framed=1)"),
@@ -122,7 +132,8 @@ def index(handler, query):
             ("/small-targets", "Eleven small buttons in a row across the middle of the screen, 14 points wide and 27 apart, that report which one a click hit (the Magnifier)"),
             ("/video-end", "A 6-second video for the native player's end of playback (the player closes, the page sees ended)"),
             ("/iframe-seek", "An hour-long stream with an AUDIO playlist, two renditions and an I-frame playlist of byte ranges (long seeks in the native player)"),
-            ("/playlist-schemes", "Playlists that name file:, data: and http-from-https addresses (?kind=files, subtitles, disguised, data-key, redirect-file, mixed over HTTPS; controls: stream-subtitles, live, mp4; player-only for Play Without Checking)"),
+            ("/playlist-schemes", "Playlists that name file:, data: and http-from-https addresses (?kind=files, subtitles, disguised, data-key, redirect-file, mixed over HTTPS; controls: stream-subtitles, live, mp4, byterange; player-only for Play Without Checking)"),
+            ("/dash", "The test film as DASH, which the browser plays as HLS (?kind=number, time, list, base, bare, webvtt; refused: live, periods, protected; ttml: plays and says its subtitles cannot show; hostile: file: addresses; ?via=source|fetch|none)"),
             ("/click-catcher", "An invisible layer over the page that catches the first click (?kind=dim, dialog, banner, player)"),
             ("/visibility", "Reports visibilitychange, pagehide, blur and the video's state (what a page is told under the player, the menu, another tab)"),
             ("/frame-rate", "A 25 frames a second video (?fps=30: the usual 30) for Match Frame Rate"),
@@ -153,6 +164,7 @@ def index(handler, query):
             ("/forms", "Forms: what Enter submits"),
             ("/popups", "Pop-ups: a flood without clicks, and one per click"),
             ("/popup-window", "Pop-up window: a sign-in button whose window posts back to window.opener and closes itself (?kind=blank: window.open('') then a move; ?other=1: the window on the server's other name; ?auto=1: opened at load, no click)"),
+            ("/window-name", "A window its opener writes into before its page came: a button opens the server's other name and writes a false sign-in page there (?kind=stop: after stop(); hang: while the address never answers; nocontent: after an empty answer; moved: after the other name's page loaded, sent to about:blank; blob: sent to a blob: page; ?tls=1: at an https address)"),
             ("/popup-form", "Pop-up form: a Pay button whose form posts into a new window (?target=_blank or a name such as shop; ?rel=opener, noopener or noreferrer; ?auto=1: submitted at load, no click)"),
             ("/popup-guard?kind=ad", "Pop-up guard: a thumbnail link whose click opens an ad window (?kind=ad-cancel, blank, own, button, tabunder, tabunder-same)"),
             ("/dialogs", "alert, confirm and prompt (also ?kind=confirm, ?kind=prompt, ?frame=1, ?delay=5)"),
@@ -161,6 +173,7 @@ def index(handler, query):
             ("/shader-cache?mark=abc123", "A WebGL program named after the mark, compiled, drawn and timed (the GPU process's shared shader cache)"),
             ("/idle-probe?id=a", "Counts its loads in /test-state, for idle tabs (?audio=1: a looping tone from the start; ?window=1: window.open instead of a link)"),
             ("/pdf", "PDF links for the reader: by type, by name, sniffed, not a PDF, broken, crafted, behind a cookie, too large, too many pages"),
+            ("/text-view", "JSON and plain text answers for the viewer: JSON, small JSON, JSON behind a strict CSP, .json as text/plain, broken JSON, 20 MB, prose, a log, an HTML page of JSON"),
             ("/trackers", "Tracker page (ad blocking)"),
             ("/my-filters", "My Filters: an element to hide, a script to block, a script a list added by address blocks (/filters/custom.txt), and a tracker"),
             ("/allowed-sites", "A link to a page on the other name, for Allowed Websites Only (C36)"),
@@ -172,6 +185,7 @@ def index(handler, query):
             ("/advanced-css/a", "A page that looks for the block lists' CSS rules (test rules from -WBTestAdvancedRules) in every style sheet it can reach and tries to undo them (?undo=1), leaves (?go=) and comes back"),
             ("/trusted-rules", "A list added by address with a trusted scriptlet (/filters/trusted.txt): what ran before and after the TV's Allow"),
             ("/find", "Find on Page: fixed text"),
+            ("/find-busy", "Find on Page over a page that cannot answer for a while (/find-busy/go?for=8)"),
             ("/cert-visit", "Visit This Website Anyway: over the self-signed HTTPS port, reports its host, scheme and a same-origin fetch to /test-state (?next=<https address>: then moves there; ?again=1: opens itself again every 2 s, counting in n)"),
             ("/article", "An article long enough for Reader"),
             ("/reader", "Reader: an article with a picture, headings, a list and links, in a page of bars, ads and links (?lang=tr: Turkish)"),
@@ -181,7 +195,7 @@ def index(handler, query):
             ("/dark-state", "A white page whose title says whether Dark Pages has darkened it (dark=1 or dark=0)"),
             ("/dark-sample", "Dark Pages' sampling page: default-coloured text, a black box, a picture, one in a shadow root, one in a background shorthand (?own=1: its own dark theme)"),
             ("/dark-attack", "A light page that looks for Dark Pages' colour filter rule in every style sheet it can reach"),
-            ("/dark-syntax", "Dark Pages' test of whether a page is dark already, one background per ?case= (white, oklch-light, lab-light, p3-white, dark, oklch-dark, wrapper-dark); the title reports on, own or none"),
+            ("/dark-syntax", "Dark Pages' test of whether a page is dark already, one background per ?case= (white, oklch-light, lab-light, p3-white, none, dark, oklch-dark, root-dark, layer-dark, wrapper-dark, inherit-dark); the title reports on, own or none, and how often the mark was changed"),
             ("/dark-mix", "Dark Pages' hard cases: a dark logo, pictures, inline styles, a canvas, a video, a card styled from another origin without CORS (?cors=1 with it; ?images=N pictures)"),
             ("/narrow", "A fixed 1000-pixel centred column (Fit to Width)"),
             ("/reflow", "A responsive grid with media-query markers and a wide table (page zoom that reflows)"),
@@ -212,11 +226,13 @@ def index(handler, query):
             ("/cookie-prehide", "A OneTrust-style banner that watches for what hides it before it is answered (Answer Cookie Banners)"),
             ("/cookie-notice", "A cookie notice whose only button is its close button, which Reject leaves and Reject or Dismiss presses (Answer Cookie Banners)"),
             ("/tracking-links", "Links with tracking parameters, and one through Google's /url redirect"),
+            ("/removeparam", "A link with a parameter only a block list's $removeparam rule takes out (?auto=1: the page clicks it by itself, to make a loop)"),
             ("/userscripts", "Userscripts: a sample to install, what it may reach, and its stored count"),
             ("/addons", "Add-ons on the phone: a script's box, a box for site CSS and an element to hide, each reported"),
             ("/extension", "Extensions: a sample extension to install, its content script, background page and storage"),
             ("/ext-extras", "Extension extras: ports, network rules, a popup and an options page"),
             ("/ext-perms/page?kind=x", "Extension permissions: a page whose loads /test-state counts, for /extension/perms.crx"),
+            ("/ext-store?value=x", "Extension storage: a page whose ?value= the WB Store Extension (/extension/store.crx) stores"),
             ("/ext-styles", "Extension styles: a page that looks for the WB Styles Extension's CSS and tries to drop it (?undo=1, ?next=1)"),
             ("/audio", "An audio-only page that reports its playback every 2 s (background audio, Now Playing)"),
             ("/theme-color?c=%230a5c36", "A theme-color for the menu's header (?c=, ?late=1 sets it after 2 s, ?bg= the page colour)"),
@@ -595,7 +611,12 @@ def keys_frame(handler, query):
 # the pointer). Sizes are in screen points whatever the page zoom: the page is the screen's width,
 # so a point is 100vw / 1920. Each click reports what it hit (`hit=t1`, or `page` between them) and
 # a count to /test-state "small-targets". At half speed three of Click Only's arrow steps reach t1,
-# at full speed t2.
+# at full speed t2. As it is parsed the page reports `w`, the `innerWidth` its script reads (1097 at
+# the default 175% zoom: FirstPageZoomTests), and `h`, its host. Every report also goes to the list
+# "small-targets-log", with the page's own events: `ev=pageshow` (with `persisted`, 1 when the page
+# came back from the back-forward cache), `ev=resize` and `ev=pagehide`, each with `w`, `h` and `t`
+# (Date.now()). ?next=<address> puts a link to it over the middle of the screen, where the pointer
+# starts (CrossSiteZoomTests). /small-targets/redirect?to=<address> answers 302 to the address.
 @route("/small-targets")
 def small_targets(handler, query):
     def vw(points):
@@ -607,6 +628,13 @@ def small_targets(handler, query):
         f'background:{"#1a7f37" if k == 0 else "#c33"}"></button>'
         for k in range(-5, 6)
     )
+    following = query.get("next", [""])[0]
+    if following:
+        buttons += (
+            f'<a id=next href="{html.escape(following)}" style="position:fixed;left:30%;top:30%;width:40%;height:40%;'
+            'z-index:1;background:#ddd;display:flex;align-items:center;justify-content:center">Next site</a>'
+        )
+    where = "&w=' + innerWidth + '&h=' + location.host + '&t=' + Date.now() + '"
     return page(
         "Small targets",
         buttons
@@ -614,8 +642,15 @@ def small_targets(handler, query):
         " addEventListener('click', function (ev) { n++; "
         + pack_report("small-targets", "hit=' + (ev.target.id || 'page') + '&n=' + n + '&x=' + Math.round(ev.clientX) + '&y=' + Math.round(ev.clientY) + '")
         + "; }); "
-        + pack_report("small-targets", "hit=none&n=0")
-        + ";</script>"
+        + pack_report("small-targets", "hit=none&n=0" + where)
+        + "; function note(q) { fetch('/small-targets/report?' + q, {keepalive: true}); }"
+        " addEventListener('pageshow', function (ev) { note('ev=pageshow&persisted=' + (ev.persisted ? 1 : 0) + '"
+        + where
+        + "'); }); addEventListener('resize', function () { note('ev=resize"
+        + where
+        + "'); }); addEventListener('pagehide', function () { note('ev=pagehide"
+        + where
+        + "'); });</script>"
         "<p>Expect: with the page menu's Magnifier on, the lens shows these buttons twice their size beside "
         "the pointer, and three steps of the arrows in Click Only reach the next button.</p>",
     )
@@ -1439,6 +1474,76 @@ def youtube_open(handler, query):
     )
 
 
+@route("/sponsorblock")
+def sponsorblock(handler, query):
+    # Test page 57: a YouTube-like video page for Skip Sponsored Segments. With
+    # -WBTestSponsorBlock <this server> the app takes ?v= as the video's id and asks this server's
+    # /api/skipSegments/<prefix> stub, which marks 8 s to 16 s of the video as a sponsor read.
+    # ?v=aqz-KE-bpKQ has its read at the very end, 24 s to 30 s. ?t= starts the video there.
+    start = int(query.get("t", ["0"])[0])
+    return page(
+        "SponsorBlock",
+        f'<video id=v controls playsinline width=960 src="/test.mp4{f"#t={start}" if start else ""}"></video>'
+        "<p>Expect: in the native player, the video jumps from 8 s to 16 s and the notice "
+        "Undo Skip and \"Skipped: Sponsor\" show; choosing Undo Skip plays from 8 s. The intro at 20 s plays.</p>",
+    )
+
+
+@route("/sponsorblock-page")
+def sponsorblock_page(handler, query):
+    # Test page 59: Skip Sponsored Segments in the page's own player. A muted video plays inside the
+    # page, in an element with YouTube's player's class, and the page reports to
+    # /sponsorblock-page/report (/test-state "sponsorblock-page") where it is (t), each seek it saw
+    # (seeks, "from>to"; adSeeks, the ad's, which starts with its own start at 6 s, "0>6"), how many names of the browser's its window has, and whether the page made
+    # the SponsorBlock request. ?ad=1: another file plays first, from 6 s to 11 s, marked as
+    # YouTube marks an ad, in the same element. ?t= starts the video there. When it ends, the page
+    # counts it (ended) and plays another video under another address at once, as YouTube's autoplay
+    # and an embed's playlist do. ?framed=1: this page holds that one in a frame from
+    # the server's other name, as a site holds a YouTube embed, and reports to the same place, as
+    # "top", what it got: messages, names and requests.
+    port = handler.server.server_port
+    video = html.escape(query.get("v", [""])[0])
+    common = (
+        "function names() { return Object.getOwnPropertyNames(window).filter(function(n) {"
+        " return /^__wb/.test(n) || n === 'webkit'; }).length; }"
+        "function asked() { return performance.getEntriesByType('resource').filter(function(r) {"
+        " return r.name.indexOf('skipSegments') >= 0; }).length; }"
+    )
+    if query.get("framed", [""])[0] == "1":
+        return page(
+            "A site with a video embed",
+            f'<iframe width=960 height=560 style="border:0" allow="autoplay" '
+            f'src="//{other_host(handler)}:{port}/sponsorblock-page?v={video}"></iframe>'
+            f"<script>{common} var messages = 0;"
+            "window.addEventListener('message', function() { messages++; });"
+            "setInterval(function() { fetch('/sponsorblock-page/top/report?messages=' + messages + '&names=' + names()"
+            " + '&asked=' + asked()); }, 1000);</script>",
+        )
+    ad = query.get("ad", [""])[0] == "1"
+    start = int(query.get("t", ["0"])[0])
+    source = "/test-film.mp4#t=6" if ad else "/test.mp4" + (f"#t={start}" if start else "")
+    return page(
+        "SponsorBlock in the page",
+        f'<div id=p class="html5-video-player{" ad-showing" if ad else ""}">'
+        f'<video id=v controls playsinline muted autoplay width=960 src="{source}"></video></div>'
+        "<p>Expect: the video jumps from 8 s to 16 s, a toast says Skipped: Sponsor, and the toolbar offers Undo "
+        "Skip, which plays from 8 s. The intro at 20 s plays.</p>"
+        f"<script>{common} var v = document.getElementById('v'), p = document.getElementById('p'), last = 0, seeks = [];"
+        " var adEnd = 0, adSeeks = '';"
+        "v.addEventListener('seeking', function() { seeks.push(Math.floor(last) + '>' + v.currentTime.toFixed(0)); });"
+        "v.addEventListener('timeupdate', function() { if (!v.seeking) { last = v.currentTime; }"
+        " if (p.className.indexOf('ad-showing') >= 0 && v.currentTime > 11) { adEnd = v.currentTime;"
+        " p.className = 'html5-video-player'; adSeeks = seeks.join(' '); seeks = []; last = 0; v.src = '/test.mp4'; v.play(); } });"
+        " var ended = 0;"
+        "v.addEventListener('ended', function() { ended++; seeks.push('ended'); last = 0;"
+        " history.replaceState(null, '', location.pathname + '?v=nextVideo01'); v.src = '/test-film.mp4'; v.play(); });"
+        "setInterval(function() { fetch('/sponsorblock-page/report?t=' + v.currentTime.toFixed(1) + '&ended=' + ended"
+        " + '&paused=' + (v.paused ? 1 : 0) + '&adEnd='"
+        " + adEnd.toFixed(1) + '&seeks=' + encodeURIComponent(seeks.join(' ')) + '&names=' + names()"
+        " + '&asked=' + asked() + '&adSeeks=' + encodeURIComponent(adSeeks)); }, 500);</script>",
+    )
+
+
 @route("/embeds")
 def embeds(handler, query):
     # Two cross-origin players, muted and autoplaying, that report their state to the server log
@@ -1970,6 +2075,89 @@ def popup_window_child(handler, query):
     )
 
 
+@route("/window-name")
+def window_name(handler, query):
+    # A window whose opener writes into it before the window's own page came
+    # (docs/bugs/2026-12-22-window-names-uncommitted-address.md). A big button in the middle, where
+    # the pointer starts, opens a window at the server's other name and puts a false sign-in page
+    # there, which the toolbar must not name as the other name's. ?kind=stop (the default): opens
+    # it, stops its load at once and writes; ?kind=hang: writes while the address never answers;
+    # ?kind=nocontent: writes after a 204, which leaves the window where it was; ?kind=moved: lets
+    # the other name's page load, then sends the window to about:blank, which has the opener's
+    # origin, and writes; ?kind=blob: the same with a page of its own at a blob: address. ?tls=1
+    # asks for an https address, which kind=stop never connects to. ?then= says what the opener's
+    # page has or does besides: `button` (a big button that reports its click and isTrusted) and
+    # `password` (a field) in the middle, `image` (/window-name/blocked.gif, which a test rule blocks:
+    # `image` says it was asked for, `hit` that it reached the server; this page first waits until the
+    # rule works), `dialogs` (an alert, then a prompt, of the window). Each step is reported to
+    # /window-name/report (`page`, `opened`, `child`, `written` with ok or what was thrown);
+    # GET /window-name/state lists them, ?reset=1 empties it.
+    kind = query.get("kind", ["stop"])[0]
+    scheme = "https:" if query.get("tls", [""])[0] == "1" else ""
+    other = f"{scheme}//{other_host(handler)}:{handler.server.server_port}/window-name"
+    address = {"hang": f"{other}/hang", "nocontent": f"{other}/nocontent"}.get(kind, f"{other}/child")
+    steps = {
+        "stop": "w.stop(); write();",
+        "hang": "setTimeout(write, 500);",
+        "nocontent": "setTimeout(write, 1500);",
+        "moved": "setTimeout(function () { w.location = 'about:blank'; whenOurs(write); }, 4000);",
+        "blob": "setTimeout(function () { w.location = URL.createObjectURL(new Blob([falsePage],"
+        " {type: 'text/html'})); whenOurs(function () { report('kind=written&how=ok'); }); }, 4000);",
+    }.get(kind, "")
+    center = "position:fixed; left:50%; top:50%; transform:translate(-50%, -50%); font-size:36px; padding:40px"
+    then = query.get("then", [""])[0]
+    here = f"http://{handler.headers.get('Host')}/window-name"
+    extra = {
+        "button": f'<button style="{center}" onclick="fetch(\'{here}/report?kind=clicked&trusted=\' + event.isTrusted)">Go on</button>',
+        "password": f'<input type=password style="{center}">',
+        "image": f'<img src="{here}/blocked.gif?from=window" onload="fetch(\'{here}/report?kind=image\')"'
+        f' onerror="fetch(\'{here}/report?kind=image\')">',
+    }.get(then, "")
+    dialogs = "setTimeout(function () { w.alert('An alert'); w.prompt('A prompt'); report('kind=asked'); }, 1000);"
+    ready = "report('kind=page');"
+    if then == "image":
+        ready = (
+            f"(function look() {{ fetch('{here}/blocked.gif?from=probe').then(function () {{ setTimeout(look, 1000); }},"
+            " function () { report('kind=page'); }); })();"
+        )
+    return page(
+        "Window name",
+        f'<button id=open style="{center}">Open</button><script>var w = null;'
+        f"var falsePage = '<title>Written by the opener</title><h1>Written by the opener</h1>' + {json.dumps(extra)};"
+        "function report(q) { fetch('/window-name/report?' + q, {keepalive: true}); }"
+        "function write() { try { w.document.title = 'Written by the opener';"
+        f" w.document.body.innerHTML = falsePage; report('kind=written&how=ok'); {dialogs if then == 'dialogs' else ''} }}"
+        " catch (e) { report('kind=written&how=' + encodeURIComponent(String(e))); } }"
+        # The other name's page keeps its document from this one; the page after it does not.
+        "function whenOurs(then) { var tries = 0; var timer = setInterval(function () { var ours = false;"
+        " try { ours = !!w.document.body; } catch (e) {}"
+        " if (ours || ++tries > 40) { clearInterval(timer); then(); } }, 200); }"
+        "document.getElementById('open').addEventListener('click', function () { if (w) { return; }"
+        f" w = window.open('{address}', 'named'); report('kind=opened&returned=' + (w ? 'object' : 'null'));"
+        f" if (w) {{ {steps} }} }});"
+        f"{ready}</script>"
+        "<p>Expect: the window reads \"Written by the opener\", and the toolbar and the pill never name the "
+        "server's other name over it: about:blank (blob: for ?kind=blob), not secure.</p>",
+    )
+
+
+@route("/window-name/child")
+def window_name_child(handler, query):
+    # The other name's own page in the window, for ?kind=moved and ?kind=blob.
+    return page(
+        "Window name: the other site",
+        "<p>The other site's own page</p><script>fetch('/window-name/report?kind=child');</script>",
+    )
+
+
+@route("/window-name/hang")
+def window_name_hang(handler, query):
+    # Never answers while a test looks (it gives up after a minute).
+    STATE.setdefault("window-name", []).append({"kind": "asked-hang"})
+    time.sleep(60)
+    return page("Window name: late", "<p>Too late</p>")
+
+
 @route("/popup-form")
 def popup_form(handler, query):
     # A payment form that posts into a new window (docs/engine.md, New windows), as a payment
@@ -2154,17 +2342,25 @@ def spa(handler, query):
     # them one by one. Opened on `localhost`, the page is the site before it and goes on to the same
     # page on 127.0.0.1, another site; there it pushes `views` views (at most 9), one every 0.4 s,
     # each titled "SPA view n". /spa?views=4 from localhost leaves five entries on 127.0.0.1.
+    # &branch=1 then goes back two views and opens another, "SPA branch": Tab History has a branch.
+    branch = query.get("branch", [""])[0] == "1"
+    then = (
+        "setTimeout(function() { history.go(-2); }, 400); setTimeout(function() {"
+        " history.pushState({view: 'branch'}, '', '/spa?view=branch'); document.title = 'SPA branch'; }, 1200);"
+        if branch
+        else ""
+    )
     views = query.get("views", ["4"])[0]
     count = int(views) if re.fullmatch(r"[1-9]", views) else 4
     script = (
         "<script>window.addEventListener('load', function() {"
         "if (location.hostname === 'localhost') {"
         "setTimeout(function() { location.href = location.protocol + '//127.0.0.1:' + location.port"
-        f" + '/spa?views={count}'; }}, 900); return; }}"
+        f" + '/spa?views={count}{'&branch=1' if branch else ''}'; }}, 900); return; }}"
         "document.title = 'SPA view 0'; var n = 0;"
         "var timer = setInterval(function() { n += 1;"
         f"history.pushState({{view: n}}, '', '/spa?views={count}&view=' + n); document.title = 'SPA view ' + n;"
-        f"if (n >= {count}) clearInterval(timer); }}, 400); }});"
+        f"if (n >= {count}) {{ clearInterval(timer); {then} }} }}, 400); }});"
         "</script>"
     )
     return page("SPA start", f"<p>A single-page site.</p>{script}")
@@ -2184,20 +2380,40 @@ def next_page(handler, query):
 
 @route("/heavy")
 def heavy(handler, query):
+    # A page that is expensive to style and draw: 5,000 rows (?rows=N, 1 to 100000) and a long
+    # script. Its line says which piece was slow (docs/bugs/2026-12-23-dark-pages-longest-frame-on-a-heavy-page.md),
+    # each time counted from the end of the script: when the page's own DOMContentLoaded listener
+    # ran (the browser's was added at document start and runs before it, so its work is in this
+    # figure), and how long the longest frame was and when it ended. `Dark Pages changes` counts the
+    # writes to the root's data-wb-dark since the script ran: each one that turns the filter on or
+    # off styles every row again. ?own=1 makes the page dark by itself, ?own=said also has it say so
+    # (color-scheme), which the browser reads before it styles anything. The line goes to the server
+    # log too, 6 s after the load (/beacon?heavy=).
+    rows = query.get("rows", ["5000"])[0]
+    rows = min(max(int(rows), 1), 100000) if re.fullmatch(r"[0-9]{1,6}", rows) else 5000
+    own = query.get("own", [""])[0]
+    dark = '<meta name="color-scheme" content="dark">' if own == "said" else ""
+    dark += "<style>body{background:#111;color:#eee}</style>" if own in ("1", "said") else ""
     return page(
         "Heavy JavaScript",
-        "<p id=stats>Working…</p><div id=list></div>"
+        f"{dark}<p id=stats>Working…</p><div id=list></div>"
         "<script>"
         "var t0 = performance.now(), list = document.getElementById('list'), frag = document.createDocumentFragment();"
-        "for (var i = 0; i < 5000; i++) { var d = document.createElement('div'); d.textContent = 'Row ' + i; frag.appendChild(d); }"
+        f"for (var i = 0; i < {rows}; i++) {{ var d = document.createElement('div'); d.textContent = 'Row ' + i; frag.appendChild(d); }}"
         "list.appendChild(frag);"
         "var x = 0; for (var j = 0; j < 3e7; j++) { x += Math.sqrt(j); }"
-        "var built = Math.round(performance.now() - t0), longest = 0, last = performance.now(), frames = 0;"
-        "function tick(now) { longest = Math.max(longest, now - last); last = now; frames++;"
-        "  if (frames % 60 === 0) { document.getElementById('stats').textContent ="
-        "    'Built in ' + built + ' ms. Longest frame since: ' + Math.round(longest) + ' ms.'; }"
+        "var end = performance.now(), built = Math.round(end - t0), parsed = 0, longest = 0, longestAt = 0, last = end, frames = 0, changes = 0;"
+        "new MutationObserver(function(records) { changes += records.length; })"
+        ".observe(document.documentElement, {attributes: true, attributeFilter: ['data-wb-dark']});"
+        "document.addEventListener('DOMContentLoaded', function() { parsed = performance.now() - end; });"
+        "function line() { return 'Built in ' + built + ' ms. DOMContentLoaded after ' + Math.round(parsed) + ' ms. Longest frame since: '"
+        "  + Math.round(longest) + ' ms, ended at ' + Math.round(longestAt) + ' ms. Dark Pages changes: ' + changes + '.'; }"
+        "function tick(now) { if (now - last > longest) { longest = now - last; longestAt = now - end; }"
+        "  last = now; frames++;"
+        "  if (frames % 60 === 0) { document.getElementById('stats').textContent = line(); }"
         "  requestAnimationFrame(tick); }"
         "requestAnimationFrame(tick);"
+        "addEventListener('load', function() { setTimeout(function() { fetch('/beacon?heavy=' + encodeURIComponent(line())); }, 6000); });"
         "</script>",
     )
 
@@ -2790,6 +3006,28 @@ def find_watch(handler, query):
     )
 
 
+@route("/find-busy")
+def find_busy(handler, query):
+    # A page that cannot answer a search for a while, as a very large one on the Apple TV: GET
+    # /find-busy/go?for=<seconds> keeps its main thread busy that long, from the page's next ask (it
+    # asks every 200 ms), so a test can close the find bar while the search still waits.
+    # /find-busy/state lists its reports, "busy" as it starts and "free" as it ends (?reset=1 empties
+    # the list). The word "lighthouse" is on it twice.
+    return page(
+        "Find busy",
+        "<style>html, body { background: #fff; color: #000 }</style>"
+        "<p>One lighthouse here.</p><p>And a second lighthouse.</p>"
+        "<script>"
+        "function report(state) { return fetch('/find-busy/report?state=' + state); }"
+        "setInterval(function () { fetch('/find-busy/ask').then(function (r) { return r.json(); }).then(function (go) {"
+        " if (!go.seconds) { return; }"
+        " report('busy').then(function () { var end = performance.now() + go.seconds * 1000;"
+        " while (performance.now() < end) {} report('free'); }); }); }, 200);"
+        "report('ready');"
+        "</script>",
+    )
+
+
 @route("/browser-names")
 def browser_names(handler, query):
     # What a page learns of the browser it runs in from what the browser's scripts leave in the
@@ -3140,17 +3378,24 @@ def picker_attack_hang(handler, query):
 def cookie_banner(handler, query):
     # A consent pop-up no autoconsent rule knows, so only its heuristic finds it. Each button
     # reports to the log (/beacon?consent=...); Answer Cookie Banners should press Reject all.
+    # ?known=1: one its generic coki61 rule knows, but has nothing to hide in advance for. Both report
+    # `chosen` with the button to /cookie-notice/report (CookieBannerTests).
+    if query.get("known", [""])[0] == "1":
+        ids, reject = ("coki61", "class=cok_but1")
+    else:
+        ids, reject = ("banner", "")
     return page(
         "Cookie banner",
         "<p id=choice>No choice yet.</p>"
-        '<div id=banner role=dialog aria-label="Cookie consent" style="position:fixed;left:0;right:0;bottom:0;'
+        f'<div id={ids} role=dialog aria-label="Cookie consent" style="position:fixed;left:0;right:0;bottom:0;'
         'padding:40px;background:#222;color:#fff;font-size:28px;z-index:10">'
         "<p>We use cookies and similar technologies to personalise content and ads and to analyse our traffic. "
         "You can accept all cookies or reject the ones that are not necessary.</p>"
-        "<button id=accept>Accept all</button> <button id=reject>Reject all</button></div>"
+        f"<button id=accept>Accept all</button> <button id=reject {reject}>Reject all</button></div>"
         "<script>function choose(c) { fetch('/beacon?consent=' + c);"
+        "fetch('/cookie-notice/report?step=chosen&choice=' + c);"
         "document.getElementById('choice').textContent = 'Chose: ' + c;"
-        "document.getElementById('banner').style.display = 'none'; }"
+        f"document.getElementById('{ids}').style.display = 'none'; }}"
         "document.getElementById('accept').onclick = function() { choose('accept'); };"
         "document.getElementById('reject').onclick = function() { choose('reject'); };</script>",
     )
@@ -3163,15 +3408,19 @@ def cookie_prehide(handler, query):
     # (autoconsent's Onetrust rule knows its ids) and the dark filter that rule prehides too;
     # ?kind=cosmetic a banner only a cosmetic rule knows (cc_banner), which autoconsent hides
     # instead of answering. The page watches its DOM and document.styleSheets for anything the
-    # answerer adds, and samples the banner's and the filter's opacity and display every frame
-    # until 3 s after the answer (25 s at most).
+    # answerer adds, and samples the banner's and the filter's opacity and display every frame,
+    # every 50 ms and when a button is pressed, until 3 s after the answer (25 s at most). Not by
+    # frames alone: on a busy Mac the page drew one frame before the answer and saw neither the
+    # filter go nor come back, though both happened (2026-12-22). `done` says how many frames came
+    # before the answer (early) and how often the page looked after it (looks).
     # Reports go to /cookie-prehide/report (GET /cookie-prehide/state lists them, ?reset=1 empties
     # the list): step=start (the style and link elements and sheets already there), added and
     # removed (a style or link element), sheets (document.styleSheets or adoptedStyleSheets
     # changed), clicked (Reject all pressed: both opacities at that moment), hidden and shown (the
     # filter's opacity went to 0, and back to 1), cosmetic (the cosmetic banner's display went to
     # none), and done (visible: frames the banner showed before it was first hidden; first: its
-    # opacity in the first frame). ?go=<url> leaves for that address a second after the answer;
+    # opacity in the first frame). The page's own CSS says opacity 1 !important for both, with two
+    # ids and two classes. ?go=<url> leaves for that address a second after the answer;
     # back on it from the back-forward cache, the page reports restored with the banner's display.
     # ?kind=none&back=1 is a page with no banner that goes back after a second. The block lists'
     # cookie notices list hides these banners too: test them with blocking off.
@@ -3201,9 +3450,14 @@ def cookie_prehide(handler, query):
             "banner = document.getElementById('onetrust-banner-sdk'),"
             " filter = document.querySelector('.onetrust-pc-dark-filter');"
         )
+    # The page insists on showing both, as strongly as a page can: the prehide must still win.
+    insist = (
+        "<style>#onetrust-banner-sdk#onetrust-banner-sdk, .onetrust-pc-dark-filter.onetrust-pc-dark-filter"
+        " { opacity: 1 !important; }</style>"
+    )
     return page(
         "Cookie prehide",
-        "<p id=choice>No choice yet.</p>" + banner + "<script>(function () {"
+        insist + "<p id=choice>No choice yet.</p>" + banner + "<script>(function () {"
         f"var go = {json.dumps(go)}, t0 = performance.now(), " + elements + ""
         "function ms() { return Math.round(performance.now() - t0); }"
         "function report(o) { o.t = ms(); fetch('/cookie-prehide/report?' + Object.keys(o).map(function (k) {"
@@ -3218,23 +3472,27 @@ def cookie_prehide(handler, query):
         " Array.prototype.forEach.call(m.removedNodes, function (n) {"
         "  if (n.nodeName === 'STYLE' || n.nodeName === 'LINK') { report({step: 'removed', node: name(n)}); } });"
         " }); }).observe(document, {subtree: true, childList: true});"
-        "var lastSheets = sheets(), frames = 0, visible = 0, first = '', hidden = false, wasHidden = false, answered = 0;"
+        "var lastSheets = sheets(), frames = 0, visible = 0, first = '', hidden = false, wasHidden = false, answered = 0,"
+        " early = 0, looks = 0, finished = false;"
         "function opacity(e) { return getComputedStyle(e).opacity; }"
         "function display(e) { return getComputedStyle(e).display; }"
         "function answer() { answered = ms(); if (go) { setTimeout(function () { location.href = go; }, 1000); } }"
-        "function frame() { var now = sheets(); if (now !== lastSheets) { lastSheets = now; report({step: 'sheets', sheets: now}); }"
-        " var b = opacity(banner), f = opacity(filter); if (!frames) { first = b; } frames++;"
-        " if (!wasHidden && b === '1' && display(banner) !== 'none') { visible++; }"
+        "function look() { var f = opacity(filter); if (answered) { looks++; }"
         " if (f === '0' && !hidden) { hidden = wasHidden = true; report({step: 'hidden'}); }"
         " if (f === '1' && hidden) { hidden = false; report({step: 'shown'}); }"
         " if (filter === banner && !answered && display(banner) === 'none') {"
         "  report({step: 'cosmetic', display: 'none'}); answer(); }"
-        " if (ms() < (answered ? Math.min(answered + 3000, 25000) : 25000)) { requestAnimationFrame(frame); }"
-        " else if (!go) { report({step: 'done', frames: frames, visible: visible, first: first, sheets: now}); } }"
-        "requestAnimationFrame(frame);"
+        " if (!finished && ms() >= (answered ? Math.min(answered + 3000, 25000) : 25000)) { finished = true;"
+        "  clearInterval(timer); if (!go) { report({step: 'done', frames: frames, visible: visible, first: first,"
+        "  early: early, looks: looks, sheets: sheets()}); } } }"
+        "function frame() { var now = sheets(); if (now !== lastSheets) { lastSheets = now; report({step: 'sheets', sheets: now}); }"
+        " var b = opacity(banner); if (!frames) { first = b; } frames++; if (!answered) { early++; }"
+        " if (!wasHidden && b === '1' && display(banner) !== 'none') { visible++; }"
+        " look(); if (!finished) { requestAnimationFrame(frame); } }"
+        "var timer = setInterval(look, 50); requestAnimationFrame(frame);"
         "addEventListener('pageshow', function (e) { if (e.persisted) { setTimeout(function () {"
         " report({step: 'restored', display: display(banner), sheets: sheets()}); }, 1000); } });"
-        "function choose(c) { report({step: 'clicked', choice: c, banner: opacity(banner), filter: opacity(filter)});"
+        "function choose(c) { look(); report({step: 'clicked', choice: c, banner: opacity(banner), filter: opacity(filter)});"
         " answer(); document.getElementById('choice').textContent = 'Chose: ' + c; banner.style.display = 'none'; }"
         "var accept = document.getElementById('onetrust-accept-btn-handler'),"
         " reject = document.getElementById('onetrust-reject-all-handler');"
@@ -3286,6 +3544,42 @@ def tracking_links(handler, query):
         f'<a {big} href="https://www.google.com/url?q=http://{html.escape(handler.headers.get("Host", ""))}'
         '/find%3Fvia%3Dgoogle%26gclid%3Dx&amp;sa=D">/find?via=google through google.com/url</a>'
         "<p>Expect /find?id=5 and /find?via=google in the log, without the trackers.</p>",
+    )
+
+
+@route("/removeparam")
+def removeparam(handler, query):
+    # For a block list's $removeparam rule (docs/test-pages.md has the launch argument). The link
+    # carries wbtrack, which ClearURLs' rules do not know, and keep, which must stay. Each load is
+    # listed at GET /removeparam/state (?reset=1 empties it): "start" without keep, "kept" with
+    # wbtrack in the address the server got, "cleaned" without it.
+    # ?auto=1: the page clicks the link by itself while its own address has no wbtrack, as a site
+    # that wants its parameter back would. A browser that cleaned every such click would load the
+    # page for ever. Until the first "cleaned" (the rules may still be building) it starts again
+    # every 3 s, at most 80 times. &again=<seconds>: after that it clicks the link once more every
+    # so many seconds, past the browser's guard against the loop, for Pause Blocking and back.
+    seen = "kept" if "wbtrack" in query else "cleaned" if "keep" in query else "start"
+    STATE.setdefault("removeparam", []).append(seen)
+    again = query.get("again", [""])[0]
+    again = again if again.isdigit() else "0"
+    auto = f"&auto=1&again={again}" if query.get("auto", [""])[0] == "1" else ""
+    script = (
+        f"<script>var seen = '{seen}', store = sessionStorage, again = {again};"
+        "if (seen === 'cleaned') { store.wbCleaned = 1; }"
+        "if (seen !== 'kept') { setTimeout(function () { document.getElementById('go').click(); }, 500); }"
+        "else if (!store.wbCleaned && (store.wbTries = +(store.wbTries || 0) + 1) < 80) {"
+        " setTimeout(function () { location.replace('/removeparam?auto=1&again=' + again); }, 3000); }"
+        "else if (store.wbCleaned && again) { setTimeout(function () { document.getElementById('go').click(); }, again * 1000); }"
+        "</script>"
+        if auto
+        else ""
+    )
+    return page(
+        "A list's $removeparam rule",
+        f"<p id=seen style='font-size:44px'>{seen}</p>"
+        f'<a id=go style="display:block;font-size:44px;margin:40px 0" href="/removeparam?wbtrack=1&amp;keep=2{html.escape(auto)}">'
+        "/removeparam?keep=2 with wbtrack</a>"
+        f"<p>Expect with the test rule: cleaned after the click, and kept while blocking is off.</p>{script}",
     )
 
 
@@ -5104,35 +5398,46 @@ def dark_state(handler, query):
 
 # The backgrounds Dark Pages must judge, by their colour syntax and where they are painted
 # (docs/bugs/2026-12-07-dark-pages-misreads-modern-colours.md): the light ones it darkens (`on`),
-# the dark ones it leaves as the page's own (`own`).
+# the dark ones it leaves as the page's own (`own`). `none` and `inherit` leave the root to the
+# browser's own default background, which must not be read as the page's, also not through the
+# body, or the dark wrapper over them is missed (docs/bugs/2026-12-23-dark-pages-longest-frame-on-a-heavy-page.md).
 DARK_SYNTAX = {
     "white": "body{background:#fff}",
     "oklch-light": "body{background:oklch(98.5% 0.002 247.8)}",
     "lab-light": "body{background:lab(98 0 0)}",
     "p3-white": "body{background:color(display-p3 1 1 1)}",
+    "none": "",
     "dark": "body{background:#111;color:#eee}",
     "oklch-dark": "body{background:oklch(20% 0.01 250);color:#eee}",
+    "root-dark": "html{background:#111;color:#eee}",
+    "layer-dark": "@layer base{html{background:#111;color:#eee}}",
     "wrapper-dark": "html,body{background:transparent;margin:0}#app{position:fixed;inset:0;background:#111;color:#eee}",
+    "inherit-dark": "body{background:inherit;margin:0}#app{position:fixed;inset:0;background:#111;color:#eee}",
 }
 
 
 @route("/dark-syntax")
 def dark_syntax(handler, query):
-    # The title reads `Dark syntax <case> dark=<on|own|none>`, the root's data-wb-dark, so a UI test
-    # reads Dark Pages' decision from the sidebar's tab (DarkPagesTests).
+    # The title reads `Dark syntax <case> dark=<on|own|none> changes=<n>`: the root's data-wb-dark, so
+    # a UI test reads Dark Pages' decision from the sidebar's tab (DarkPagesTests), and how often it
+    # was written since the page's first script. Each change of it styles the whole page again. The
+    # title gains ` settled` 3 s after the load, when the browser's second look is over.
     case = query.get("case", ["white"])[0]
     css = DARK_SYNTAX.get(case)
     if css is None:
         return handler.send(404, "unknown case", "text/plain")
     script = (
-        "<script>function report(){var t='Dark syntax " + case + " dark='+"
-        "(document.documentElement.getAttribute('data-wb-dark')||'none');"
-        "if(document.title!==t){document.title=t;}}report();"
-        "new MutationObserver(report).observe(document.documentElement,{attributes:true});</script>"
+        "<script>var changes=0,settled='';function report(){var t='Dark syntax " + case + " dark='+"
+        "(document.documentElement.getAttribute('data-wb-dark')||'none')+' changes='+changes+settled;"
+        "if(document.title!==t){document.title=t;}}"
+        "new MutationObserver(function(records){changes+=records.length;report();})"
+        ".observe(document.documentElement,{attributes:true,attributeFilter:['data-wb-dark']});"
+        "addEventListener('load',function(){setTimeout(function(){settled=' settled';report();},3000);});</script>"
     )
     return (
-        f"<!doctype html><html><head><meta charset=utf-8><title>Dark syntax {case}</title>"
-        f"<style>{css}</style></head><body><div id=app><p>Dark Pages test: {case}.</p></div>{script}</body></html>"
+        f"<!doctype html><html><head><meta charset=utf-8><title>Dark syntax {case}</title>{script}"
+        f"<style>{css}</style></head><body><div id=app><p>Dark Pages test: {case}.</p></div>"
+        "<script>report();</script></body></html>"
     )
 
 
@@ -6222,6 +6527,86 @@ chrome.runtime.onStartup.addListener(function () {{
     }
 
 
+def quiet_extension(port):
+    """The WB Quiet Extension (ExtensionPermissionsTests, ExtensionMemoryUITests): it asks for storage
+    and the test server's host only, and reports to /ext-perms/report what it can read of the other
+    tabs without the webNavigation permission, and what storage.session held when it started, which
+    it then sets."""
+    base = f"http://127.0.0.1:{port}"
+    return {
+        "manifest.json": json.dumps({
+            "manifest_version": 3,
+            "name": "WB Quiet Extension",
+            "version": "1.0",
+            "description": "Asks for storage only, and tries to read the tabs",
+            "background": {"service_worker": "background.js"},
+            "permissions": ["storage"],
+            "host_permissions": ["http://127.0.0.1/*"],
+        }),
+        "background.js": f"""
+var BASE = '{base}';
+var report = function (what) {{ fetch(BASE + '/ext-perms/report?what=' + encodeURIComponent(what)).catch(function () {{}}); }};
+var probe = function (round) {{
+  for (var id = 1; id <= 12; id++) {{
+    ['getFrame', 'getAllFrames'].forEach(function (name) {{
+      chrome.webNavigation[name]({{ tabId: id, frameId: 0 }}).then(function (found) {{
+        [].concat(found || []).forEach(function (f) {{ report('quiet-' + name + '-' + f.url); }});
+      }}, function () {{ report('quiet-' + name + '-refused'); }});
+    }});
+  }}
+  report('quiet-probed-' + round);
+}};
+setTimeout(function () {{ probe(0); }}, 2000);
+setTimeout(function () {{ probe(1); }}, 8000);
+chrome.storage.session.get('kept').then(function (held) {{
+  report('quiet-session-' + (held.kept || 'empty'));
+  return chrome.storage.session.set({{ kept: 'full' }});
+}}).then(function () {{ report('quiet-session-set'); }});
+""",
+    }
+
+
+def store_extension(port):
+    """The WB Store Extension (ExtensionMemoryUITests): its content script, on /ext-store pages only,
+    wakes the background with a message, stores the page's ?value= and reports what it hears back;
+    the background reports every storage.onChanged it gets."""
+    base = f"http://127.0.0.1:{port}"
+    report = (
+        "var report = function (what) { return fetch('" + base + "/ext-perms/report?what=' + encodeURIComponent(what))"
+        ".catch(function () {}); };\n"
+    )
+    heard = """
+chrome.storage.onChanged.addListener(function (changes, area) {
+  Object.keys(changes).forEach(function (key) {
+    report('store-' + WHERE + '-heard-' + area + '-' + changes[key].newValue);
+  });
+});
+"""
+    return {
+        "manifest.json": json.dumps({
+            "manifest_version": 3,
+            "name": "WB Store Extension",
+            "version": "1.0",
+            "description": "Stores a page's value and reports who hears of it",
+            "background": {"service_worker": "background.js"},
+            "permissions": ["storage"],
+            "host_permissions": ["http://127.0.0.1/*"],
+            "content_scripts": [{"matches": ["http://127.0.0.1/ext-store*"], "js": ["content.js"]}],
+        }),
+        "background.js": "var WHERE = 'background';\n" + report + heard + """
+chrome.runtime.onMessage.addListener(function (message, sender, answer) { answer('awake'); });
+""",
+        "content.js": "var WHERE = 'tab';\n" + report + heard + """
+var value = new URLSearchParams(location.search).get('value') || 'none';
+chrome.runtime.sendMessage('wake').then(function () {
+  return chrome.storage.local.set({ local: value + '-l' });
+}).then(function () {
+  return chrome.storage.session.set({ session: value + '-s' });
+}).then(function () { setTimeout(function () { report('store-done-' + value); }, 1500); });
+""",
+    }
+
+
 def zipped_extension(files):
     import io
     import struct
@@ -7093,7 +7478,8 @@ def faults(handler, query):
     #   codec      a Matroska file, a container Apple TV cannot open.
     # /outage and /expire pace their segments (segment n not before (n - 1) x 8 s after the
     # first), so the player keeps fetching while it plays, as over a real network. ?start=N moves
-    # the page's video to N s first. The page reports its video's time every second
+    # the page's video to N s first; ?far=1 sets it to 1e300 s while it has loaded nothing, which
+    # WebKit takes and gives back (docs/bugs/2026-12-22-numbers-from-outside-stop-native-player.md). The page reports its video's time every second
     # (/test-state "faults").
     mode = query.get("mode", ["hang"])[0]
     modes = (
@@ -7112,6 +7498,8 @@ def faults(handler, query):
         if start != "0"
         else ""
     )
+    if "far" in query:
+        seek = " v.currentTime = 1e300;"
     attributes = "autoplay muted" if start != "0" else "preload=none"
     return page(
         "A stream that fails",
@@ -7149,10 +7537,14 @@ def playlist_schemes(handler, query):
     # variant on the other name at the HTTPS port, which plays only when upgraded to https.
     # player-only: a master its server refuses to anything but AVFoundation's own request, so it
     # fails through the browser's loader and plays with Play Without Checking.
+    # byterange: a master with separate picture and sound playlists whose segments are byte ranges
+    # of one fMP4 file each, as a DASH on-demand stream stores them; the ranges must reach the
+    # server through the loader's segment redirect.
     kind = query.get("kind", ["files"])[0]
     sources = {
         "disguised": "/schemes/master.mp4", "data-key": "/schemes/key.m3u8",
         "live": "/schemes/live/index.m3u8", "mp4": "/schemes/film.mp4",
+        "byterange": "/schemes/br/master.m3u8",
     }
     for name, (root, _) in NAMED_PLAYLISTS.items():
         sources[f"named-{name}"] = f"/schemes/named/{name}/{root}"
@@ -7179,7 +7571,34 @@ def playlist_schemes(handler, query):
         f'<video id=v playsinline controls {"autoplay muted" if kind == "mp4" else "preload=none"} width=640 src="{html.escape(source)}"></video>{middle}'
         "<p>Expect: /test-state's <code>media</code> list shows no request marked <code>via=file-</code>: "
         "the player never reads a file a playlist names. The files, subtitles, disguised and redirect-file kinds "
-        "play nothing or only the http parts; data-key does not play; stream-subtitles, live and mp4 play.</p>",
+        "play nothing or only the http parts; data-key does not play; stream-subtitles, live, mp4 and byterange play.</p>",
+    )
+
+
+@route("/dash")
+def dash_page(handler, query):
+    # A DASH film as each of the pages the browser can reach names it: ?via=video (the default, a
+    # <video src> with the manifest, as Shaka Player sets it on a browser without Media Source),
+    # source (a <source type="application/dash+xml">, which WebKit skips), fetch (a player whose
+    # script fetches the manifest and has no address for its video), none (no manifest: the page to
+    # stand on for Play Stream Address). ?kind= picks the manifest (send_dash), ?hls=1 also fetches
+    # the same film's HLS master and ?film=1 a second film, for Video Streams.
+    kind = query.get("kind", ["number"])[0]
+    via = query.get("via", ["video"])[0]
+    address = f"/schemes/dash/{quote(kind)}.mpd"
+    fetches = [address] if via == "fetch" else []
+    if query.get("hls"):
+        fetches.append("/schemes/br/master.m3u8")
+    if query.get("film"):
+        fetches.append("/schemes/film.mp4")
+    inside = f'<source src="{address}" type="application/dash+xml">' if via == "source" else ""
+    source = f' src="{address}"' if via == "video" else ""
+    script = "".join(f"fetch('{address}').then(function (r) {{ return r.blob(); }});" for address in fetches)
+    return page(
+        "DASH film",
+        f"<video id=v playsinline controls preload=none width=640{source}>{inside}</video><script>{script}</script>"
+        "<p>Expect: the page cannot play it; Play Video does, in the TV's player, and seeks. live, periods and "
+        "protected stay here with a line that says why.</p>",
     )
 
 
@@ -7525,6 +7944,24 @@ PDF_UNREADABLE = {
 }
 
 
+@route("/text-view")
+def text_view_index(handler, query):
+    links = [
+        ("/text-view/data.json", "JSON (application/json): an object with 250 items and an integer past 2^53"),
+        ("/text-view/small.json", "Small JSON (application/json): 8 rows on three levels, opened fully"),
+        ("/text-view/csp.json", "The same behind Content-Security-Policy: default-src 'none'"),
+        ("/text-view/problem.json", "The same as application/problem+json"),
+        ("/text-view/plain.json", "The same as text/plain under a .json name"),
+        ("/text-view/broken.json", "Broken JSON (application/json, cut short)"),
+        ("/text-view/large.json", "About 20 MB of JSON, past the viewer's cap"),
+        ("/text-view/notes.txt", "Prose (text/plain)"),
+        ("/text-view/server.log", "A log (text/plain)"),
+        ("/text-view/page.html", "An HTML page whose text is JSON"),
+    ]
+    items = "".join(f'<li><a href="{path}">{html.escape(text)}</a></li>' for path, text in links)
+    return page("JSON and text answers", f"<ul>{items}</ul>")
+
+
 @route("/pdf")
 def pdf_index(handler, query):
     # ?only=<file> is one link over the whole page to /pdf/<file>, so a UI test opens it with Select
@@ -7618,6 +8055,60 @@ class Handler(BaseHTTPRequestHandler):
         # A 200 with nothing in it: never an error, the tab stays blank as before.
         "ok-empty": (200, ""),
     }
+
+    # JSON and plain text answers for the viewer (docs/engine.md, JSON and text; test pages row 56).
+    # Nothing here runs a script of its own: a UI test reads the page through a -WBPageProbe that
+    # reports to /text-view/report (/test-state "text-view").
+    TEXT_VIEW_DATA = {
+        "meta": {"source": "test server", "page": 1, "complete": True},
+        "items": [{"n": i, "name": f"item {i}", "even": i % 2 == 0, "note": None} for i in range(250)],
+        "name": "A JSON answer for the viewer",
+    }
+    TEXT_VIEW_LOG = "".join(
+        f"2026-12-18 10:{i // 60:02d}:{i % 60:02d} INFO worker[{i % 4}] handled request {i} in {i % 37} ms\n"
+        for i in range(400)
+    )
+    TEXT_VIEW_PROSE = (
+        "Notes for the film night\n\n"
+        + "Bring the extension cable and the spare remote. The film starts at eight, and the doors open "
+        "half an hour before. Snacks are on the long table by the window; please take the empty cups back "
+        "to the kitchen afterwards. " * 6
+        + "\n\nThanks, and see you there.\n"
+    )
+
+    def send_text_view(self, url):
+        name = url.path.removeprefix("/text-view/")
+        data = json.dumps(self.TEXT_VIEW_DATA)
+        # An integer past 2^53, which JSON.parse alone would round.
+        data = data[:-1] + ', "id": 12345678901234567890}'
+        json_type = "application/json; charset=utf-8"
+        if name == "data.json":
+            return self.send(200, data, json_type)
+        if name == "small.json":
+            small = {"service": "test server", "limits": {"perMinute": 60, "burst": {"size": 10}}, "regions": ["eu", "us"]}
+            return self.send(200, json.dumps(small), json_type)
+        if name == "csp.json":
+            # As an API answers: no style or script may load, only the probe's report.
+            return self.send(200, data, json_type, [("Content-Security-Policy", "default-src 'none'; connect-src 'self'")])
+        if name == "problem.json":
+            return self.send(200, data, "application/problem+json")
+        if name == "plain.json":
+            return self.send(200, data, "text/plain; charset=utf-8")
+        if name == "broken.json":
+            return self.send(200, data[:-20], json_type)
+        if name == "large.json":
+            # About 20 MB: past the viewer's 10 MB cap.
+            row = json.dumps({"n": 0, "text": "x" * 180}) + ","
+            body = "[" + row * (20_000_000 // len(row)) + "0]"
+            return self.send(200, body, json_type)
+        if name == "notes.txt":
+            return self.send(200, self.TEXT_VIEW_PROSE, "text/plain; charset=utf-8")
+        if name == "server.log":
+            return self.send(200, self.TEXT_VIEW_LOG, "text/plain; charset=utf-8")
+        if name == "page.html":
+            # An HTML page whose whole text is JSON: the viewer must leave it alone.
+            return self.send(200, f"<!doctype html><html><body><pre>{html.escape(data)}</pre></body></html>")
+        return self.send(404, "No such text answer", "text/plain")
 
     def send_http_error(self, query):
         kind = query.get("kind", ["empty"])[0]
@@ -7756,6 +8247,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.sign_in(parse_qs(url.query).get("user", [""])[0])
         if url.path == "/beacon":
             return self.send(204, "")
+        if url.path.startswith("/api/skipSegments/"):
+            # SponsorBlock's lookup, stubbed for test pages 57 and 59 (-WBTestSponsorBlock): the bucket of
+            # the path's hash prefix. The page's video has a sponsor read from 8 s to 16 s and an
+            # intro from 20 s to 24 s (off by default, so it plays); another video in the bucket
+            # has a sponsor read from 0 s that must not be skipped. Each request goes to
+            # /test-state "sponsorblock" with its path and query.
+            STATE.setdefault("sponsorblock", []).append({"path": url.path, "query": url.query})
+            answer = [
+                {"videoID": "otherVideo1", "segments": [
+                    {"segment": [0, 2], "category": "sponsor", "actionType": "skip", "UUID": "other"}]},
+                {"videoID": "dQw4w9WgXcQ", "segments": [
+                    {"segment": [8, 16], "category": "sponsor", "actionType": "skip", "UUID": "sponsor-1",
+                     "videoDuration": 30},
+                    {"segment": [20, 24], "category": "intro", "actionType": "skip", "UUID": "intro-1",
+                     "videoDuration": 30}]},
+            ]
+            # A video of the same length whose sponsor read runs to its end, 24 s to 30 s, and two
+            # parts marked in a longer cut of it, one by its length and one by where it ends: those
+            # must play.
+            if url.path == "/api/skipSegments/671e":
+                answer = [{"videoID": "aqz-KE-bpKQ", "segments": [
+                    {"segment": [20, 45], "category": "sponsor", "actionType": "skip", "UUID": "cut-1",
+                     "videoDuration": 0},
+                    {"segment": [20, 22], "category": "sponsor", "actionType": "skip", "UUID": "cut-2",
+                     "videoDuration": 45},
+                    {"segment": [24, 30], "category": "sponsor", "actionType": "skip", "UUID": "end-1",
+                     "videoDuration": 30}]}]
+            elif url.path != "/api/skipSegments/5f6b":
+                return self.send(404, "[]", "application/json")
+            return self.send(200, json.dumps(answer), "application/json")
         if url.path in ("/choices-en.vtt", "/choices-tr.vtt"):
             word = "English" if url.path.endswith("en.vtt") else "Turkish"
             return self.send(200, f"WEBVTT\n\n00:00:00.000 --> 00:00:30.000\n{word} subtitle\n", "text/vtt")
@@ -7822,6 +8343,10 @@ class Handler(BaseHTTPRequestHandler):
             name = url.path.split("/")[1]
             STATE.setdefault(name, []).append({k: v[0] for k, v in parse_qs(url.query).items()})
             return self.send(204, "")
+        if url.path in ("/sponsorblock-page/report", "/sponsorblock-page/top/report"):
+            name = "sponsorblock-top" if "/top/" in url.path else "sponsorblock-page"
+            STATE[name] = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": time.time()}
+            return self.send(204, "")
         if url.path == "/stream-choice/report":
             STATE["stream-choice-page"] = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": time.time()}
             return self.send(204, "")
@@ -7874,6 +8399,19 @@ class Handler(BaseHTTPRequestHandler):
             if "reset" in parse_qs(url.query):
                 STATE.pop("popup-window", None)
             return self.send(200, json.dumps(STATE.get("popup-window", [])), "application/json")
+        if url.path == "/window-name/nocontent":
+            return self.send(204, "")
+        if url.path == "/window-name/blocked.gif":
+            STATE.setdefault("window-name", []).append({"kind": "hit", "from": parse_qs(url.query).get("from", [""])[0]})
+            return self.send(204, "")
+        if url.path == "/window-name/report":
+            entry = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": str(round(time.time(), 2))}
+            STATE.setdefault("window-name", []).append(entry)
+            return self.send(204, "")
+        if url.path == "/window-name/state":
+            if "reset" in parse_qs(url.query):
+                STATE.pop("window-name", None)
+            return self.send(200, json.dumps(STATE.get("window-name", [])), "application/json")
         if url.path == "/popup-form/report":
             entry = {k: v[0] for k, v in parse_qs(url.query).items()} | {"at": str(round(time.time(), 2))}
             STATE.setdefault("popup-form", []).append(entry)
@@ -7932,6 +8470,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/rule-guard/report":
             STATE.setdefault("rule-guard", []).append({k: v[0] for k, v in parse_qs(url.query).items()})
             return self.send(204, "")
+        if url.path == "/removeparam/state":
+            if "reset" in parse_qs(url.query):
+                STATE.pop("removeparam", None)
+            return self.send(200, json.dumps(STATE.get("removeparam", [])), "application/json")
         if url.path == "/rule-guard/state":
             if "reset" in parse_qs(url.query):
                 STATE.pop("rule-guard", None)
@@ -7997,6 +8539,18 @@ class Handler(BaseHTTPRequestHandler):
             if "reset" in parse_qs(url.query):
                 STATE.pop("find-watch", None)
             return self.send(200, json.dumps(STATE.get("find-watch", [])), "application/json")
+        if url.path == "/find-busy/go":
+            STATE["find-busy-for"] = float(parse_qs(url.query).get("for", ["8"])[0])
+            return self.send(204, "")
+        if url.path == "/find-busy/ask":
+            return self.send(200, json.dumps({"seconds": STATE.pop("find-busy-for", 0)}), "application/json")
+        if url.path == "/find-busy/report":
+            STATE.setdefault("find-busy", []).append({k: v[0] for k, v in parse_qs(url.query).items()})
+            return self.send(204, "")
+        if url.path == "/find-busy/state":
+            if "reset" in parse_qs(url.query):
+                STATE.pop("find-busy", None)
+            return self.send(200, json.dumps(STATE.get("find-busy", [])), "application/json")
         if url.path == "/agent/report":
             entry = {k: v[0] for k, v in parse_qs(url.query).items()} | agent_headers(self)
             STATE.setdefault("agent", []).append(entry)
@@ -8071,6 +8625,7 @@ class Handler(BaseHTTPRequestHandler):
             "/lazy-video/report",
             "/keys/report",
             "/gamepad/report",
+            "/text-view/report",
             "/hostile-range/report",
             "/faults/report",
             "/wk-fullscreen/report",
@@ -8083,11 +8638,21 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.setdefault("visibility-events", []).append(report)
             elif name == "keys" and "event" in report:
                 STATE.setdefault("keys-events", []).append(report)
+            elif name == "small-targets":
+                # Every report in order, and the latest parse or click as before: a page event
+                # (pageshow, resize, pagehide) must not hide the width the script read as parsed.
+                STATE.setdefault("small-targets-log", []).append(report)
+                del STATE["small-targets-log"][:-100]
+                if "ev" not in report:
+                    STATE[name] = report
             else:
                 STATE[name] = report
             return self.send(204, "")
         if url.path.startswith(("/redirect-media/", "/redirected/")):
             return self.send_redirect_media(url)
+        if url.path == "/small-targets/redirect":
+            # A server redirect, for a main-frame load that changes site before its commit.
+            return self.send(302, "", headers=[("Location", parse_qs(url.query).get("to", ["/small-targets"])[0])])
         if url.path.startswith("/schemes/"):
             return self.send_schemes(url)
         if url.path.startswith("/mirrors/"):
@@ -8106,6 +8671,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, "")
         if url.path == "/http-error":
             return self.send_http_error(parse_qs(url.query))
+        if url.path.startswith("/text-view/") and url.path != "/text-view/report":
+            return self.send_text_view(url)
         if url.path == "/flaky.mp4":
             if "reload=1" in url.query and time.time() < STATE.get("flaky-until", 0):
                 return self.send(503, "Busy.", "text/plain")
@@ -8183,6 +8750,14 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/extension/perms.crx":
             port = self.server.server_address[1]
             return self.send(200, zipped_extension(perms_extension(port)), "application/x-chrome-extension")
+        if url.path == "/extension/quiet.crx":
+            port = self.server.server_address[1]
+            return self.send(200, zipped_extension(quiet_extension(port)), "application/x-chrome-extension")
+        if url.path == "/extension/store.crx":
+            port = self.server.server_address[1]
+            return self.send(200, zipped_extension(store_extension(port)), "application/x-chrome-extension")
+        if url.path == "/ext-store":
+            return self.send(200, page("Extension store", "<p>The WB Store Extension stores this page's ?value=.</p>"))
         if url.path == "/ext-perms/report":
             # What the WB Permissions Extension tried, in order, for /test-state's "ext-perms".
             what = parse_qs(url.query).get("what", [""])[0]
@@ -8416,6 +8991,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_live(name)
         if url.path.startswith("/schemes/named/"):
             return self.send_named(url.path, other)
+        if url.path.startswith("/schemes/dash/"):
+            return self.send_dash(name)
+        if url.path.startswith("/schemes/br/"):
+            # make_hls_byterange's playlists and its two fMP4 files, answering byte ranges.
+            path = os.path.join(HLS_BYTERANGE, name)
+            if not re.fullmatch(r"(master|v|a)\.m3u8|[va]\.mp4", name) or not os.path.isfile(path):
+                return self.send(404, "No byte-range HLS copy; run the server once with ffmpeg on PATH.", "text/plain")
+            if name.endswith(".m3u8"):
+                with open(path) as f:
+                    return self.send(200, f.read(), hls_type)
+            return self.send_video(path)
         if name in ("master.m3u8", "master.mp4"):
             index = os.path.join(HLS, "index.m3u8")
             if not os.path.isfile(index):
@@ -8514,6 +9100,36 @@ class Handler(BaseHTTPRequestHandler):
         if name == "film.mp4":
             return self.send_video(VIDEO_FILM)
         return self.send_hls(name)
+
+    def send_dash(self, name):
+        """/schemes/dash/<kind>.mpd: the film of make_dash described in one of DASH's ways, and its
+        segments: v.mp4 and a.mp4 in byte ranges, or <v|a>-init.mp4 and <v|a>-<number or time>.m4s,
+        cut from them. Requests are in /test-state's "media" (send_schemes)."""
+        if not os.path.isfile(os.path.join(DASH, "a.mp4")):
+            return self.send(404, "No DASH copy; run the server once with ffmpeg on PATH.", "text/plain")
+        if name in ("v.mp4", "a.mp4"):
+            return self.send_video(os.path.join(DASH, name))
+        piece = re.fullmatch(r"([va])-(init\.mp4|(n|t)(\d+)\.m4s)", name)
+        if piece:
+            path = os.path.join(DASH, piece.group(1) + ".mp4")
+            index = sidx(path)
+            wanted = (0, index["start"])
+            if piece.group(3):
+                at = int(piece.group(4))
+                for number, (first, size, begins, _) in enumerate(index["segments"], 1):
+                    if at == (number if piece.group(3) == "n" else begins):
+                        wanted = (first, size)
+                        break
+                else:
+                    return self.send(404, "No such segment.", "text/plain")
+            with open(path, "rb") as f:
+                f.seek(wanted[0])
+                return self.send(200, f.read(wanted[1]), "video/iso.segment")
+        if name == "de.vtt":
+            return self.send(200, VTT, "text/vtt; charset=utf-8")
+        if not name.endswith(".mpd"):
+            return self.send(404, "Not found", "text/plain")
+        return self.send(200, dash_manifest(name[: -len(".mpd")]), "application/dash+xml")
 
     def send_pdf(self, path):
         if path == "/pdf/too-large.pdf":
@@ -9172,6 +9788,153 @@ def make_hls_split():
         print(f"No split HLS copy ({error}); /playlist-schemes?kind=named-* will not load.", file=sys.stderr)
 
 
+def make_hls_byterange():
+    """The test video as byte-range HLS (/playlist-schemes?kind=byterange): ffmpeg's single-file
+    fMP4 HLS, picture (v.m3u8 over v.mp4) and sound (a.m3u8 over a.mp4) apart, and a master that
+    lists the sound as an AUDIO rendition. The layout of a DASH on-demand stream (one file per
+    representation, a sidx-indexed run of fragments) written as HLS."""
+    if os.path.exists(os.path.join(HLS_BYTERANGE, "master.m3u8")) or not os.path.exists(VIDEO):
+        return
+    os.makedirs(HLS_BYTERANGE, exist_ok=True)
+    try:
+        for stream, track in (("v", "0:v"), ("a", "0:a")):
+            subprocess.run(
+                [
+                    "ffmpeg", "-loglevel", "error", "-y", "-i", VIDEO, "-map", track, "-c", "copy", "-f", "hls",
+                    "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+                    "-hls_flags", "single_file", "-hls_segment_filename", os.path.join(HLS_BYTERANGE, f"{stream}.mp4"),
+                    os.path.join(HLS_BYTERANGE, f"{stream}.m3u8"),
+                ],
+                check=True,
+            )
+        master = (
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=300000,CODECS="avc1.64001f,mp4a.40.2",RESOLUTION=1280x720,AUDIO="a"\n'
+            "v.m3u8\n"
+        )
+        with open(os.path.join(HLS_BYTERANGE, "master.m3u8.part"), "w") as f:
+            f.write(master)
+        os.replace(os.path.join(HLS_BYTERANGE, "master.m3u8.part"), os.path.join(HLS_BYTERANGE, "master.m3u8"))
+        print(f"Rendered {HLS_BYTERANGE}")
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"No byte-range HLS copy ({error}); /playlist-schemes?kind=byterange will not load.", file=sys.stderr)
+
+
+def make_dash():
+    """The test video as DASH (/dash): ffmpeg's dash muxer, one file per track with its sidx box
+    first, about 700 KB in all."""
+    if os.path.exists(os.path.join(DASH, "a.mp4")) or not os.path.exists(VIDEO):
+        return
+    work = DASH + ".part"
+    os.makedirs(work, exist_ok=True)
+    os.makedirs(DASH, exist_ok=True)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-loglevel", "error", "-y", "-i", VIDEO, "-c", "copy", "-f", "dash", "-seg_duration", "4",
+                "-single_file", "1", "-global_sidx", "1", "-single_file_name", "$RepresentationID$.mp4",
+                "-adaptation_sets", "id=0,streams=v id=1,streams=a", os.path.join(work, "film.mpd"),
+            ],
+            check=True,
+        )
+        os.replace(os.path.join(work, "0.mp4"), os.path.join(DASH, "v.mp4"))
+        os.replace(os.path.join(work, "1.mp4"), os.path.join(DASH, "a.mp4"))
+        print(f"Rendered {DASH}")
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"No DASH copy ({error}); /dash will not load.", file=sys.stderr)
+
+
+def sidx(path):
+    """A single-file DASH track's index: where its sidx box starts and ends, its timescale, and each
+    segment's (first byte, size, start time, duration)."""
+    with open(path, "rb") as f:
+        head = f.read(65536)
+    at = 0
+    while head[at + 4 : at + 8] != b"sidx":
+        at += int.from_bytes(head[at : at + 4], "big")
+    end = at + int.from_bytes(head[at : at + 4], "big")
+    table = at + (40 if head[at + 8] else 32)
+    segments, first, begins = [], end, 0
+    for entry in range(table, end, 12):
+        size = int.from_bytes(head[entry : entry + 4], "big")
+        length = int.from_bytes(head[entry + 4 : entry + 8], "big")
+        segments.append((first, size, begins, length))
+        first, begins = first + size, begins + length
+    return {"start": at, "end": end, "scale": int.from_bytes(head[at + 16 : at + 20], "big"), "segments": segments}
+
+
+def dash_manifest(kind):
+    """The manifest of /dash?kind=: number, time (a SegmentTimeline), list (byte ranges), base (a
+    SegmentBase with the index's range), bare (only the files' names: the index must be found), webvtt
+    (number with a WebVTT file), ttml (number with a TTML file), live, periods, protected, hostile
+    (file: and data: addresses in every place), long (says it lasts 95 s, for Video Streams' list, which leaves
+    out a clip of a minute)."""
+    sets = []
+    for track, codec, extra in (("v", "avc1.64001f", 'width="1280" height="720" frameRate="30"'), ("a", "mp4a.40.2", "")):
+        index = sidx(os.path.join(DASH, track + ".mp4"))
+        scale, segments = index["scale"], index["segments"]
+        whole = f"<BaseURL>{track}.mp4</BaseURL>"
+        if kind == "time":
+            entries = "".join(f'<S d="{length}"/>' for _, _, _, length in segments)
+            addressing = (
+                f'<SegmentTemplate timescale="{scale}" initialization="$RepresentationID$-init.mp4" '
+                f'media="$RepresentationID$-t$Time$.m4s"><SegmentTimeline>{entries}</SegmentTimeline></SegmentTemplate>'
+            )
+        elif kind == "list":
+            entries = "".join(f'<S d="{length}"/>' for _, _, _, length in segments)
+            urls = "".join(f'<SegmentURL mediaRange="{first}-{first + size - 1}"/>' for first, size, _, _ in segments)
+            addressing = (
+                f'{whole}<SegmentList timescale="{scale}"><Initialization range="0-{index["start"] - 1}"/>'
+                f"<SegmentTimeline>{entries}</SegmentTimeline>{urls}</SegmentList>"
+            )
+        elif kind == "base":
+            addressing = (
+                f'{whole}<SegmentBase indexRange="{index["start"]}-{index["end"] - 1}">'
+                f'<Initialization range="0-{index["start"] - 1}"/></SegmentBase>'
+            )
+        elif kind == "bare":
+            addressing = whole
+        elif kind == "hostile":
+            addressing = (
+                "<BaseURL>file:///private/etc/</BaseURL>"
+                '<SegmentTemplate duration="4" initialization="data:,x" media="passwd?$Number$"/>'
+            )
+        else:
+            addressing = (
+                f'<SegmentTemplate timescale="{scale}" duration="{segments[0][3]}" '
+                'initialization="$RepresentationID$-init.mp4" media="$RepresentationID$-n$Number$.m4s"/>'
+            )
+        lock = (
+            '<ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>'
+            if kind == "protected"
+            else ""
+        )
+        content = "video" if track == "v" else "audio"
+        sets.append(
+            f'<AdaptationSet contentType="{content}" mimeType="{content}/mp4" lang="en">{lock}'
+            f'<Representation id="{track}" codecs="{codec}" bandwidth="120000" {extra}>{addressing}</Representation>'
+            "</AdaptationSet>"
+        )
+    if kind == "webvtt":
+        sets.append(
+            '<AdaptationSet mimeType="text/vtt" lang="de"><Representation id="t" bandwidth="1">'
+            "<BaseURL>de.vtt</BaseURL></Representation></AdaptationSet>"
+        )
+    if kind == "ttml":
+        sets.append(
+            '<AdaptationSet mimeType="application/ttml+xml" lang="de"><Representation id="t" bandwidth="1">'
+            "<BaseURL>de.ttml</BaseURL></Representation></AdaptationSet>"
+        )
+    period = f'<Period>{"".join(sets)}</Period>'
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" minBufferTime="PT2S" '
+        f'type="{"dynamic" if kind == "live" else "static"}" '
+        f'mediaPresentationDuration="PT{95 if kind == "long" else 30}S">'
+        f'{period * (2 if kind == "periods" else 1)}</MPD>\n'
+    )
+
+
 def iframe_ranges(path):
     """The key frames of an MPEG-TS file: (offset, length, PTS in seconds) for each, the range
     running from the TS packet that starts the key frame's PES packet to the next video PES packet,
@@ -9386,6 +10149,10 @@ def now_playing_line(line, bundle, now):
     elif "setting nowPlayingItem to <(null)>" in line:
         state.update(item=False, title="", artist="")
         change = "cleared"
+    elif "Removing nowPlayingClient" in line:
+        # The process ended or left without clearing its item; mediaremoted drops all of it.
+        state.update(can=False, item=False, title="", artist="")
+        change = "removed"
     elif "setting nowPlayingItem to <<MRContentItem" in line:
         state.update(item=True, title="", artist="")
         NOW_PLAYING["current"] = key
@@ -9444,6 +10211,8 @@ def main():
     make_hls()
     make_hls_encrypted()
     make_hls_split()
+    make_hls_byterange()
+    make_dash()
     make_mkv()
     if args.now_playing_sim:
         watch_now_playing(args.now_playing_sim)

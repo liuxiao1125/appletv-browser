@@ -100,8 +100,8 @@ final class Profiles {
         }
     }
 
-    /// Deletes the folders of profiles whose store was still open when they were deleted, and the
-    /// data of profiles kept 30 days under Recently Deleted. Runs at launch, before any store is
+    /// Deletes what is left of profiles deleted in the run before, whose store was still open or whose
+    /// files WebKit wrote again, and the data of profiles kept 30 days under Recently Deleted. Runs at launch, before any store is
     /// made, so none of them is open now.
     func deletePending() {
         let expired = recentlyDeleted.expired(now: Self.now)
@@ -120,7 +120,7 @@ final class Profiles {
             ProfileStorage.deleteFiles(of: id)
         }
         device.removeObject(forKey: Keys.pendingDelete)
-        Diagnostics.log(.storage, "Deleted the files of \(pending.count) profiles removed in an earlier run")
+        Diagnostics.log(.storage, "Deleted what was left of \(pending.count) profiles removed in an earlier run")
     }
 
     /// Seconds since 1970, the unit `RecentlyDeleted` and iCloud's records use.
@@ -201,23 +201,28 @@ final class Profiles {
 
     /// Deletes profile `id` for good, keeping nothing: another Apple TV deleted it (iCloud), or
     /// Delete Now in Recently Deleted. In the order `ProfileRemoval` keeps: its store is closed
-    /// before its folders go. Not the active one (the caller switches away first).
+    /// before its folders go, and it is off the lists before anything waits. Not the active one (the
+    /// caller switches away first).
     func deleteForGood(_ id: String) async -> ProfileRemoval.Outcome {
         let place = number(of: id)
+        let wasListed = list.profile(id) != nil
         let outcome = await ProfileRemoval.run(id, active: activeID, host: ProfileRemover())
         if outcome != .refused {
-            if recentlyDeleted.entry(id) != nil {
-                recentlyDeleted.remove(id)
-                saveDeleted()
-            }
-            if list.profile(id) != nil {
-                leaveList(id)
-                Diagnostics.log(.storage, DiagnosticsLog.deletedProfile(place, now: outcome == .deleted))
-            } else {
-                Diagnostics.log(.storage, "Deleted a profile in Recently Deleted for good")
-            }
+            Diagnostics.log(
+                .storage,
+                wasListed
+                    ? DiagnosticsLog.deletedProfile(place, now: outcome == .deleted)
+                    : "Deleted a profile in Recently Deleted for good")
         }
         return outcome
+    }
+
+    fileprivate func takeOffLists(_ id: String) {
+        if recentlyDeleted.entry(id) != nil {
+            recentlyDeleted.remove(id)
+            saveDeleted()
+        }
+        if list.profile(id) != nil { leaveList(id) }
     }
 
     private func leaveList(_ id: String) {
@@ -263,13 +268,16 @@ final class Profiles {
 /// The app's side of `ProfileRemoval`.
 @MainActor
 private final class ProfileRemover: ProfileRemovalHost {
+    func takeOffLists(_ id: String) { Profiles.shared.takeOffLists(id) }
+
     func closeWebViews(of id: String) {
         // Only the active profile has web views, and the active profile is never deleted: its
         // tabs went with the switch away from it.
     }
 
     func removeWebsiteDataAndReleaseStore(of id: String) async -> Bool {
-        await WebsiteData.removeData(ofProfile: id)
+        if let hold = TestMode.slowDeletion { try? await Task.sleep(for: .seconds(hold)) }
+        return await WebsiteData.removeData(ofProfile: id)
     }
 
     func deleteFiles(of id: String) {

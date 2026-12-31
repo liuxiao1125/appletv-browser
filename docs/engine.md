@@ -536,6 +536,14 @@ frame ([bug](bugs/2026-12-03-prepared-frame-reads-launch-names.md)).
     blank window opens nothing. In both, a form's POST arrives as a GET
     with no body. Before 2026-12-17 every window was such a tab, and
     `window.open` returned null.
+  - Until a page of its own commits, a window is named `about:blank`, Not
+    Secure: its first document has the opener's origin, and the opener can
+    write into it. Only the commit gives the tab the address
+    (`ShownAddress`, `TabAddress`), whoever started the load. A window sent
+    from a site to `about:blank` or a `blob:` page loses the site's name.
+    From 2026-12-17 to 2026-12-22, in v0.7.0 and v0.8.0, the tab was named
+    for the address asked for ([bug](bugs/2026-12-22-window-names-uncommitted-address.md);
+    `WindowNameTests`).
   - The phone remote lists a window's tab as any other tab.
 
   `javaScriptCanOpenWindowsAutomatically` is
@@ -1183,11 +1191,13 @@ toast says it. While VoiceOver runs, every page is in smart focus.
   whatever the scroll had brought there, with no ring drawn (owner's trial,
   2026-11-14). Keeping the ring on its element while it stays on screen
   was already the rule (`refreshLinkRing`); the gap was Select ignoring
-  that the ring had gone. Otherwise Select checks where the element is now and clicks the middle of its
-  first line box through the pointer's click (`performClick`), so a text
-  field opens the keyboard prompt, a `<select>` its sheet, and a frame from
-  another origin gets the click by its path. The hidden pointer sits on
-  the element, so a held Play/Pause plays a ringed video and a held Select
+  that the ring had gone. Otherwise Select checks where the element is now
+  and clicks the middle of its first line box (its own middle also when
+  part of it is off the screen, `LinkNavigation.aim`; a video's play button
+  is there) through the pointer's click (`performClick`), so a text field
+  opens the keyboard prompt, a `<select>` its sheet, and a frame from
+  another origin gets the click by its path. The hidden pointer sits on the
+  element, so a held Play/Pause plays a ringed video and a held Select
   grabs a ringed slider (Drag mode shows the pointer until the drop).
 - **After Select** (`followSelect`), for about two seconds, unless the
   ring moves or the page goes: when the clicked element went away and
@@ -1785,7 +1795,7 @@ Design stage 6a (DESIGN.md, The toolbar and When the toolbar shows). One
 glass capsule, 1244 × 90 points, centred, its top on the safe area at 60:
 Sidebar, Back, Forward; the address field (720 points, a darker well) with
 the page menu at its leading end, the address (the lock or the warning,
-"Private", the host), the page's offer (Play Video or Send Enter, asked of
+"Private", the host), the page's offer (Play Video, Send Enter or Undo Skip, asked of
 the page each time the toolbar comes up, as the menu's context slot was) and
 Reload, or Stop while loading; Share, New Tab, All Tabs. Icons only; the
 focused control's name shows under the toolbar on a small capsule of the
@@ -1812,9 +1822,27 @@ BrowserCore, tested there; `ToolbarView` draws them, every control named
   answered sat under that host's name and lock
   (docs/bugs/2026-12-07-toolbar-names-pending-load.md;
   `PageIsolationTests/testThePageOnScreenKeepsItsNameWhileItsOwnLoadWaits`).
+- **What belongs to a page goes with it.** The title is the one the
+  document on screen gave (`TabTitle` in BrowserCore, tested there): it goes
+  when another document commits, and already when the tab names an address
+  still on its way, since WebKit gives the old page's title until then
+  (`TabAddress.names`). A page without a title (JSON, text) is named by its
+  host, in the sidebar and in History
+  ([bug](bugs/2026-12-23-untitled-page-keeps-the-last-pages-title.md)). A
+  reload and a restored tab keep their name until the page has loaded. The
+  blocked count follows the same rule, and the pill takes the site's colour
+  only from a page of the site it names.
+- **A page with no site** shows `about:blank`, `blob:` or `data:` in the
+  address's place and is never secure (`TabAddress.unnamed`). A page's
+  window is such a page until its own first page commits, even for a typed
+  address or Reload (New windows, above). It has no page menu, Share or This
+  Site, and nothing keeps it: `BrowserTab.url` is nil, and that is what
+  those read. `BrowserTab.address` is set only from what WebKit has on
+  screen or for the browser's own load.
 - **The page's offer** is `MenuContext.pick` in BrowserCore, from what
   `ActiveField.offer` finds: Send Enter for a text field with the page's
-  focus; Play Video for a video; Send Enter for a field the user filled
+  focus; Undo Skip for 30 s after Skip Sponsored Segments skipped a part in
+  the page's player; Play Video for a video; Send Enter for a field the user filled
   through the prompt that has lost the focus, unless a video plays. The
   click script remembers the field with the page's address
   (`ActiveField.remember`), and the record counts only while the field is in
@@ -2153,7 +2181,9 @@ follows WebKit's list, and Back and Forward follow the tree (owner,
     Back in the toolbar, then Leave This Site" (`LeaveSiteHint`), once.
     Firefox for Fire TV had the same need on YouTube and solved it with a
     Back handler for that one site; this works for any site and leaves Back
-    as it is.
+    as it is. The button always keeps its words: when the line gets short
+    the search field gives way, then the summary
+    ([bug](bugs/2026-12-23-leave-this-site-button-has-no-label.md)).
   - The map is one focusable button that takes the move commands
     (`onMoveCommand`), so focus moves as `TabHistoryMap` says rather than
     as the focus engine guesses; its accessibility label and value name the
@@ -2384,8 +2414,15 @@ The mechanism is WebKit's view scale, `-[WKWebView _setViewScale:]`
 and tvOS WebKit divides the viewport's layout width by it and multiplies the
 initial scale by it, so the scroll view's `zoomScale` becomes the zoom and
 WebKit re-renders the page at that scale. It stays on the web view across
-loads; the tab sets it at each main-frame commit, before the new document's
-first layout, and when the zoom changes. `ZoomStyle` (BrowserCore) picks it
+loads. The tab sets it when it makes a web view, from the address it is
+about to load; when a main frame's answer arrives, from the answer's
+address, before WebKit starts on the document; at each main-frame commit,
+for a page that had no answer (one from the back-forward cache); and when
+the zoom changes. A load that ends before its commit puts the page's own
+zoom back. Set only at the commit, the scale reached the web process after
+the document had begun, and its scripts read the previous page's width
+([`2026-12-18-cross-site-navigation-parsed-at-old-zoom.md`](bugs/2026-12-18-cross-site-navigation-parsed-at-old-zoom.md)).
+`ZoomStyle` (BrowserCore) picks it
 and splits a zoom into the view scale and the CSS zoom, exactly one of which
 carries it.
 
@@ -2497,7 +2534,9 @@ Dark's row).
 
 - **What the page offers** (2026-11-15). Above Zoom, under a divider,
   the menu lists what the page offers right now (`PageOffer`), in this
-  order, each once, and only while it applies: the site's own Skip Intro,
+  order, each once, and only while it applies: Undo Skip for 30 s after
+  Skip Sponsored Segments skipped a part in the page's player
+  ([Video](#video)), the site's own Skip Intro,
   Skip Recap, Skip Ad and Next Episode (C23), a stopped redirect's Open
   and Allow Redirects on This Site
   ([Automatic redirects](#automatic-redirects)), and Allow This Website
@@ -2528,7 +2567,9 @@ open the find bar (`FindBarView`). Nothing of a search goes into the page
   them with document markers and draws WebKit's find overlay, a layer over
   the page that dims it and leaves each match clear, in the page's own
   colours, with a white edge. It follows scrolling and fixed elements.
-  `_hideFindUI` takes it off when the bar closes or the words change
+  `_hideFindUI` takes it off when the bar closes or nothing is found; a new
+  search marks again without it
+  ([why](bugs/2026-12-23-find-again-loses-the-overlay.md))
   (`BrowserWebView.markFindMatches`, `WebKitWebViewFind`). It shows the
   matches WebKit's own search finds, which can include one split across
   elements (`wb<b>find</b>`) that the bar does not count. A WebKit without
@@ -2538,9 +2579,20 @@ open the find bar (`FindBarView`). Nothing of a search goes into the page
   (`PageScripts.findStep`) scrolls the page's own scrolling boxes around
   the match (`PageFunctions.revealInside`) and answers its box
   (`PageFind.Match`); the browser scrolls the page so the match sits in
-  the middle band (`LinkNavigation.safeArea`) and puts the ring on it. The
+  the middle band (`LinkNavigation.safeArea`), which ends above the bar
+  (`PageFind.area`), and puts the ring on it. The
   ring follows the match when the page changes or scrolls
   (`tabPageDidChange`, `PageScripts.findRect`).
+- **Closing the bar** takes the overlay and the ring off, whoever closes it:
+  Done, Menu, or the phone's Back. A search of a large page can still wait
+  for its answer then; each opening of the bar is a `PageFindBar`, and an
+  answer for one that is over is dropped
+  ([bug](bugs/2026-12-23-find-closed-during-a-search-dims-the-page.md)).
+  With a match on screen the focus then goes to the page, at the match: the
+  pointer onto it, smart focus's highlight onto what is nearest. Without
+  one it goes back to the control Find was opened from, as from any screen.
+  Over the PDF reader it goes to the document, on the match's page
+  ([bug](bugs/2026-12-24-find-closes-away-from-its-match.md)).
 - **The bar** stays at the bottom, and moves to the top while the current
   match is at the very end of the page, where no scroll lifts it above the
   bar (`PageFind.barAtTop`). Until 2026-11-21 the find script gave the
@@ -2907,7 +2959,10 @@ in [`research/2026-11-16-dark-pages-alternatives.md`](research/2026-11-16-dark-p
   A second one, at the author level and with no specificity, gives the
   root a white background, black text and blue links where the page sets
   none: the filter leaves system colours alone, so the canvas's own white
-  stayed white under light text (BBC News did).
+  stayed white under light text (BBC News did). It sits in a cascade layer
+  of its own, the first one, so a page that keeps its colours in a layer
+  (`@layer base`) wins over it too. Its white is `#fffffe`, one step off
+  white, so the test below can tell it from a page's own.
 - **Which page.** Both apply only while the root carries
   `data-wb-dark="on"`. A script in the browser's isolated world sets it
   from document start on a page Dark Pages darkens (`PageAddOns`), so the
@@ -2924,6 +2979,18 @@ in [`research/2026-11-16-dark-pages-alternatives.md`](research/2026-11-16-dark-p
   until 2026-12-08 (docs/bugs/2026-12-07-dark-pages-misreads-modern-colours.md).
   A wrapper that a script adds after the document is parsed is not seen:
   such a dark page is darkened, as before.
+  The test reads the page as it is marked and writes the attribute only
+  when the answer changes. The filter is inherited, so WebKit styles every
+  element again each time it goes on or off; until 2026-12-23 the test took
+  the attribute off to read and put it back, at `DOMContentLoaded` and
+  again when the load finished
+  (docs/bugs/2026-12-23-dark-pages-longest-frame-on-a-heavy-page.md). A light
+  page's attribute is now never touched after document start, and a dark
+  page's once. A dark page that nothing had styled when it was parsed is
+  styled with the filter and once more without; one that says it is dark
+  (`color-scheme`, or the word `dark` in an attribute of the root or the
+  body) is first read without the filter, so it is styled once. What it
+  says never decides.
   `BrowserTab.applyDarkPages` sets or removes it on the page on screen,
   with no reload. The page can see the attribute, and so learn that Dark
   Pages is on, but not the rule; and since every web view parses
@@ -3298,8 +3365,13 @@ the builder and the app (`SafariListConverter` in BrowserBlocking), so a
 group converted on the TV equals the bundled one for the same text. What
 WebKit's rules cannot express (scriptlets, extended CSS, cosmetic CSS with
 styles) comes out as advanced rules, which the app applies itself
-([Advanced rules](#advanced-rules)); what neither can (HTML filtering, raw
-JavaScript), about 3,600 source rules, is dropped.
+([Advanced rules](#advanced-rules)), the `$removeparam` rules for pages
+among them ([The lists' `$removeparam` rules](#the-lists-removeparam-rules));
+what neither can (HTML filtering, raw JavaScript), about 3,600 source rules,
+is dropped. So are the `$redirect=` and `$redirect-rule=` rules: tvOS has no
+way to answer a request with a stand-in, and read as plain blocks they would
+add little and stop some players
+([measured](research/2026-12-22-removeparam-and-redirect.md#redirect-rules)).
 
 Before conversion, `ConverterInput` drops three shapes of line that crash
 the converter or its engine ([audit](audits/2026-11-07-safariconverterlib.md)),
@@ -3959,6 +4031,10 @@ for the page's site: its host without `www.`, and its subdomains
 8 KB share). The tab reloads, its count starts again, and the status capsule
 shows a crossed-out shield. Clear History empties it.
 
+The count is the page's: it starts again with every document, and an address
+still on its way shows 0
+([bug](bugs/2026-12-23-blocked-count-carries-to-a-typed-address.md)).
+
 In a private tab the switch makes a choice for private tabs only, kept in
 memory like every This Site choice there (see [This Site](#this-site)); the
 toast says "in private tabs".
@@ -4036,7 +4112,10 @@ the navigation itself goes through as before.
 **Block, Allow Video.** For a video site: media requests from any host
 go through, and so do stream files by their ending (`.m3u8`, `.mpd`,
 `.m4s`, `.ts`, `.mp4`, `.m4v`, `.m4a`, `.webm`, `.vtt`, `.aac`), so
-the player's segments and subtitles load from a CDN nobody named.
+the player's segments and subtitles load from a CDN nobody named. The
+ending counts in the address's path only, so a tracker that is told the
+film's address in a query stays blocked. A stream behind an address such
+as `/play?file=film.m3u8` then needs its host allowed.
 Choosing the preset over a page also allows the hosts the page's player
 used, by registrable domain (`VideoHostInference` in BrowserCore):
 
@@ -4058,7 +4137,12 @@ stay on the TV.
 `block` rule for `.*` with `load-type: third-party` and the resource
 types above, then an `ignore-previous-rules` rule per allowed host (its
 host pattern, and `.*` with `if-frame-url` for its frames), then for the
-preset the `media` rule and the stream file patterns. A list is named
+preset the `media` rule and the stream file patterns. A host pattern ends
+in the port and the path's slash: WebKit matches the address with its user
+name and password, and `http://allowed.example:x@tracker.example/` once
+passed as the allowed host
+([bug](bugs/2026-12-22-third-party-block-passed-by-address-with-password.md)).
+An extension's network rules end a site the same way. A list is named
 `wb-thirdparty-` and 16 hex digits of a SHA-256 over its JSON, so sites
 with the same choice share one list, and a new choice is a new name. The
 lists compile into a store of their own (`Caches/ThirdPartyRuleLists`),
@@ -4148,10 +4232,22 @@ lock is only as strong as the PINs. The phone asks for the
 same PIN through the profiles' round trip
 ([`remote.md`](remote.md#settings-on-the-phone)).
 
-Not covered: Guest has its own settings and no PIN, and the picker always
-offers it, so anyone who can open the picker can browse outside the list
-in Guest. Closing that gap needs a way to turn Guest off, which the app
-does not have.
+**Not covered.** Guest has its own settings and no PIN, and the picker
+always offers it, so anyone who can open the picker can browse outside the
+list in Guest. Closing that gap needs a way to turn Guest off, which the
+app does not have. Three more ways lead out: Add Profile (the picker,
+Settings, a paired phone) asks for no PIN and makes a profile without the
+fence; another profile without a PIN opens from the picker; and Play
+Stream Address from a paired phone plays any address in the native player
+(`playStreamAddress` opens no page, so `NavigationRules` is not asked).
+Requests of userscripts and extensions are not checked. Whether any of
+these should ask for the owner's PIN is the owner's decision
+([bug](bugs/2026-12-22-allowed-websites-not-synced-as-documented.md)).
+
+**Not synced.** `settings.allowedSitesOnly` and `settings.allowedSites`
+are not in `BackupSettings.rules`, so iCloud, a backup and a copy between
+profiles leave them out: another Apple TV has no fence until it is set
+there.
 
 ### My Filters
 
@@ -4603,7 +4699,8 @@ language), `@namespace`, `@version`, `@match`, `@include`, `@exclude`,
   code as written at the top level of the page's world, with no GM API,
   after a check that throws in a frame the patterns do not match. A thrown
   error, at run time or in a callback, is logged to the diagnostics log
-  through the handler (`Userscript <name> stopped with an error`).
+  through the handler (`Userscript <name> stopped with an error`; without the
+  name or the error in a private tab).
 - **GM API** (`UserscriptRuntime`; the promise forms under `GM.*`).
   `GM_info`; `GM_getValue`, `GM_setValue`, `GM_deleteValue`,
   `GM_listValues`, `GM_getValues`, `GM_setValues`, `GM_deleteValues`;
@@ -5003,7 +5100,11 @@ the same extension installs over it, and it has no Check for Updates.
   to the web view's `URL`, which is already the next address, with the old
   page's title, checked against the next address; the app did the same
   until 2026-12-04 (docs/bugs/2026-12-04-pending-load-reaches-old-page.md). `webNavigation` events go only to an extension with that permission
-  (docs/bugs/2026-11-15-extension-tabs-without-permission.md).
+  (docs/bugs/2026-11-15-extension-tabs-without-permission.md), and its
+  `getFrame` and `getAllFrames` are refused without it
+  (docs/bugs/2026-12-22-extension-reads-tab-addresses-through-webnavigation.md).
+  `ExtensionPermissions.namespaces` says what each namespace of calls needs;
+  one that is not listed there is refused.
 - **Tab and navigation events.** For a tab's main frame:
   `webNavigation.onCommitted` and `tabs.onUpdated` (`loading`, the address)
   when it commits a document, `webNavigation.onDOMContentLoaded`,
@@ -5013,8 +5114,9 @@ the same extension installs over it, and it has no Check for Updates.
   background as Chrome wakes a service worker; a private tab's go only to
   extensions on in private tabs. `onBeforeNavigate`,
   `onHistoryStateUpdated`, `tabs.onActivated` and frames' events never
-  fire. `webNavigation.getFrame` and `getAllFrames` list the top frame and
-  the frames the extension's content scripts reached.
+  fire. `webNavigation.getFrame` and `getAllFrames` list the top frame,
+  with the address of the page on screen, and the frames the extension's
+  content scripts reached.
 - **Background page** (`ExtensionBackground`): a hidden, one-point,
   transparent web view in the window (WebKit throttles one outside a
   window) with a non-persistent data store. It loads `wbext://<id>/` plus
@@ -5815,7 +5917,12 @@ own AVPlayerViewController
   until the next step) and, once its metadata is in, moved to the player's
   position or the live edge; a last look at 12 s only reports. A video
   gone from the page is replaced by the page's largest one, for a player
-  that made a new element. The ladder stops as soon as the video is back,
+  that made a new element. The hand-back also tells the bridge how long the
+  player found the video (`PageVideo.lengths`). An element that cannot open
+  its source, a DASH manifest, never learns its length, and without one a
+  film left at its end does not read as ended
+  ([bug](bugs/2026-12-23-dash-film-ends-at-once-when-played-again.md)).
+  The ladder stops as soon as the video is back,
   never acts while the page's media is suspended (the menu, another tab,
   the player again), and ends with a new document. The log names the
   outcome without an address: `Hand-back: the page's live stream went to
@@ -6586,10 +6693,18 @@ own AVPlayerViewController
     ([`2026-12-05-mixed-content-in-streams.md`](research/2026-12-05-mixed-content-in-streams.md)). Interstitials
     (`EXT-X-DATERANGE` with `X-ASSET-URI` or `X-ASSET-LIST`), content
     steering and any tag that carries an address the rewrite does not know
-    (a lower-case spelling of a known one too) are left out. `EXT-X-DEFINE`
+    (a lower-case spelling of a known one too) are left out. The log names
+    what was left out by the specification's own tags; any other is "other
+    tag", since a page chooses the name. `EXT-X-DEFINE`
     variables are substituted before the check and the tag left out;
     `IMPORT` needs the master's, which a media playlist is fetched
-    without, so an address using one is refused. A playlist with tags of a
+    without, so an address using one is refused. A value goes in once and
+    as it is, as AVFoundation does it, and a playlist has limits
+    (`PlaylistRewrite.maxVariables` and the three beside it: 1,000
+    variables, 64 KB for an address with its variables in, 1 MB a line,
+    32 MB rewritten), far under what AVFoundation takes
+    ([measured](research/2026-12-22-hls-variable-limits.md)); 3 KB of
+    variables that named each other used up the app's memory before. A playlist with tags of a
     master and of a media playlist together, or with neither, is not read,
     since AVFoundation and the rewrite could take its address lines
     differently.
@@ -6609,6 +6724,45 @@ own AVPlayerViewController
     whose first bytes open a playlist, or whose type is a playlist's, is
     refused: the loader never hands AVFoundation a playlist it has not
     rewritten.
+  - **DASH films** (2026-12-22,
+    [research](research/2026-12-18-videos-the-native-player-cannot-take.md),
+    [done entry](roadmap/done/2026-12-22-dash-films.md)). AVFoundation
+    cannot read a DASH manifest, so the loader writes it as HLS
+    (`DashStream` in BrowserCore). It knows one by the `.mpd` ending, the
+    type `application/dash+xml`, or `<MPD` in the first bytes. The master
+    playlist answers the video's own address; each track's playlist comes
+    back as `wbmedia-dash-https://<host>/<number>.m3u8` and is written then,
+    from a `SegmentTemplate` (`$Number$`, `$Time$`, `SegmentTimeline`), a
+    `SegmentList`, or the file's `sidx` index, hierarchical ones too, which
+    the loader reads with range requests. Sound goes into one group per
+    codec and channel count, WebVTT files and CEA-608 channels come along,
+    and what the TV cannot decode (`isPlayableExtendedMIMEType`, `hev1`,
+    VP9, Opus) is left out while something else remains.
+    - The manifest is a stranger's file. A document type or an entity is
+      refused; bytes (8 MB), elements, an element's children and
+      attributes, depth, reading time (8 s), segments (100,000 a track,
+      200,000 in all lists together) and index boxes are bounded; numbers
+      are checked against overflow. What a set declares is copied into each
+      of its representations, so the totals count
+      ([bug](bugs/2026-12-23-dash-manifest-uses-up-memory.md)). An address a
+      template fills in is at most 8 KB, checked before it is written
+      (`DashTemplate`, [bug](bugs/2026-12-23-dash-initialization-uses-up-memory.md)). A track's playlist holds the manifest's addresses
+      and goes through `PlaylistRewrite` as any playlist does, and an
+      index's address through the same check (`PlaylistRewrite.address`),
+      so `file:`, `data:` and http from https end as they do in HLS.
+    - Refused before the player opens, with the reason in a toast: a live
+      stream, several periods, encryption (`ContentProtection`), no codec
+      the TV has (`DashRefusal`, `VideoReason`). Subtitles in TTML or in
+      MP4 are left out and the film plays; when it has no others, a line
+      says so for 8 s.
+    - A DASH video uses the loader with Check Video Streams off too, when
+      its address ends in `.mpd`, and is never tried without it.
+    - A manifest opened by its own address (typed, or a link) is a page
+      without a player: WebKit shows an HLS address in a player of its own
+      and draws a manifest as the text between its tags. The tab counts
+      the address among its streams (`PlaylistSniff.isDASHDocument`), so
+      the toolbar and the page menu offer Play Video
+      ([bug](bugs/2026-12-24-typed-dash-address-shows-file-names.md)).
   - Segments are the one thing the loader does not fetch. AVFoundation
     takes a segment from a resource loader only as a redirect
     (`CoreMediaErrorDomain -12881`, "custom url not redirect", for TS and
@@ -6620,7 +6774,12 @@ own AVPlayerViewController
     own redirects are AVFoundation's: it refuses one to `file:` (-1102),
     and one to another host keeps the Referer, as a segment did before. An
     initialization section is fetched by the loader (AVFoundation takes it
-    as data).
+    as data). A segment named as a byte range (`#EXT-X-BYTERANGE`) keeps
+    its range across the redirect: AVFoundation asks the target for exactly
+    that range, and the loader fetches an `#EXT-X-MAP` range as a resource
+    (simulator, tvOS 27.2, 2026-12-18,
+    `PlaybackHardening.testByteRangeSegmentsKeepTheirRangesThroughTheRedirect`;
+    [research](research/2026-12-18-videos-the-native-player-cannot-take.md#4-measured-2026-12-18)).
   - **Segments on several hosts** (2026-12-13,
     [bug](bugs/2026-12-13-segment-mirror-rate-limited.md)). A film site's
     embedded player spreads one media playlist's segments over nine hosts
@@ -6844,8 +7003,8 @@ own AVPlayerViewController
   source is `blob:` or missing, and for Play Video on a page whose video
   sits in another origin's frame, the player takes the newest `<video>`
   source, else the first playlist of the newest burst (within 3 s: the
-  master, not its variants), else the newest whole file; never a DASH
-  manifest. Its Referer and cookies follow `MediaRequest` from the
+  master, not its variants), else the newest whole file, else the newest
+  DASH manifest. Its Referer and cookies follow `MediaRequest` from the
   stream's own address and the frame WebKit says loaded it. On the
   TV, `/stream` played `/hls/master.m3u8` with the page as Referer, and
   `/stream?frame=1` (the same page in a frame on the Mac's `.local`
@@ -6882,8 +7041,7 @@ own AVPlayerViewController
 - **Video Streams** (C20, `StreamChooser` in BrowserCore): the streams
   the page loaded, to pick the film when the browser's own pick (the
   newest stream) is a pre-roll or a trailer. The page menu offers it
-  above Zoom while the page has two streams AVPlayer can open (DASH
-  never), and the native player's transport bar has it while the page
+  above Zoom while the page has two streams, and the native player's transport bar has it while the page
   has one besides the stream playing. Both open one system sheet. Before
   it opens, the browser reads each stream once more through Check Video
   Streams' loader, with the player's Referer, cookies and agent
@@ -6894,7 +7052,8 @@ own AVPlayerViewController
   Video's length for a pre-roll (`NativeOnPlay.shortClip`), unless it
   plays now. Streams from one host whose lengths differ by under a second
   are one film (a master and its variants and audio) and get one row,
-  the one the page loaded first. A row reads "1:30:00 · 720p · host" and
+  the one the page loaded first, HLS before DASH. A DASH film's length
+  and size come from its manifest. A row reads "1:30:00 · 720p · host" and
   never shows the address's path or query. A pick from the page plays
   like Play Video with that stream; a pick in the player closes it
   without handing the time back to the page and opens the next player,
@@ -6977,6 +7136,75 @@ is unchanged. The simulator has no YouTube app, so the test opener
 `youtube://www.youtube.com/watch?v=dQw4w9WgXcQ`, and the same address from
 a timer opened nothing (`testYouTubeOpenAppButtonOpensTheApp`). The real
 app is not tried.
+
+Skip Sponsored Segments (2026-12-18, SponsorBlock): when the native player
+opens a YouTube video page's video, the browser asks SponsorBlock's server
+for the bucket of the first four hex digits of the SHA-256 of the video's
+id, keeps this video's skip segments of the kinds that are on (Sponsor,
+Unpaid or Self Promotion and Interaction Reminder by default; Settings >
+General lists the others), and the player skips each one as playback
+reaches it (`SponsorBlock`, `SponsorSkipper` and `SponsorSegmentCache` in
+BrowserCore; `SponsorBlockLookup`; `NativeVideoPlayer.skipSponsorSegments`).
+The player's contextual action "Undo Skip" shows for 8 s, with a badge at
+the top right that names the kind skipped ("Skipped: Sponsor"); choosing
+Undo Skip goes back to the segment's start and plays it. AVKit fits about
+210 points of title and cuts the rest without scrolling, so the kind is
+not in the title. A segment
+the viewer seeks into plays, a segment's last second is never skipped,
+and back-to-back segments go in one jump. One lookup per video per run,
+8 s at most; a failure is not asked again for 5 minutes
+([done entry](roadmap/done/2026-12-18-sponsorblock.md)).
+
+Two rules hold in both players since 2026-12-23
+([bug](bugs/2026-12-22-sponsor-skip-to-the-end-has-no-undo.md)):
+
+- **The end waits for Undo Skip.** Many videos end on their sponsor read.
+  Both players stop 1 s before the end. The native player holds the picture
+  still at 0.01 times the speed while Undo Skip shows
+  (`PlayerNotices.holdEnd`), at most 10 s: paused or ended, AVKit shows its transport
+  bar, which hides the action. Only Undo Skip holds the end, no other line
+  over the picture ([bug](bugs/2026-12-23-film-stands-still-before-its-end.md)). The page's
+  video is paused there while the toast shows, 6 s, and
+  longer while the toolbar or a menu is up. Then each plays on, ends by
+  itself, and the site's next video or the playlist's next item starts as
+  it would have (`PageSponsorSkipper.release`).
+- **Only parts marked in this cut** (`SponsorBlock.segments(_:markedIn:)`).
+  A segment whose `videoDuration` is more than 2 s from the video's length
+  is left out. So is one with no known length that ends more than 2 s past
+  the video's end.
+
+In the page's own player (2026-12-22) the same rules skip in YouTube's
+site and in YouTube embeds in frames of other sites:
+
+- **The time.** When a video starts in a frame whose origin is YouTube's
+  (youtube.com, youtube-nocookie.com and their subdomains) and the setting
+  is on, the app calls `__wbVideoTime` there, in the video bridge's world.
+  From then on `PageScripts.mediaState` posts each video's time on
+  `timeupdate` (about four a second) with the frame's address, the source's
+  length and whether YouTube marks an ad. `PageSponsorSkips` (one per tab)
+  hands it to that frame's `PageSponsorSkipper`, which runs
+  `SponsorSkipper`, and a skip goes back as the seek Siri's commands use.
+  Other pages post no times. Nothing reaches the page's world.
+- **Which video.** The frame's address names it, read with each sample, so
+  a page that changes its address without a load gets the next video's
+  segments. In an embed the player's title link wins over the address: a
+  playlist keeps its address while its videos change.
+- **Ads, and the last video.** They play in the same element. A sample
+  counts only while YouTube's player has no `ad-showing` or
+  `ad-interrupting` class and the source is as long as the video was when
+  the segment was marked (SponsorBlock's `videoDuration`, 2 s of slack).
+  Any other sample is dropped with its time, so an ad shifts nothing. A
+  segment with no known length relies on the class, and on the element
+  having taken a new source since the address changed.
+- **Undo Skip** is in the toolbar's offer slot for 30 s (before Play
+  Video, after Send Enter for a field being typed in) and at the top of the
+  page menu. A 6 s toast names the kind and says so. It takes no focus and
+  no press.
+- An embed that is only shown asks nothing; the lookup goes when it plays.
+  A video that plays behind another tab (Keep Playing) is skipped too,
+  without a toast.
+
+([done entry](roadmap/done/2026-12-22-sponsorblock-in-page.md))
 
 ### Picture in Picture
 
@@ -7256,6 +7484,11 @@ The app plays the part of autoconsent's background worker:
   by CSS in the opt-in). Hiding such a notice instead of leaving it was
   weighed and dropped
   ([`2026-12-04-cookie-notice-rules.md`](research/2026-12-04-cookie-notice-rules.md)).
+- The settings leave out autoconsent's scan of the page's whole text
+  (`enableHeuristicDetection`): it kept a new page busy
+  ([bug](bugs/2026-12-23-cookie-text-scan-keeps-the-page-busy.md)), and its
+  result only fills the `report` message, which the app drops. The heuristic
+  that answers a pop-up no rule knows is `heuristicMode`, which stays on.
 - `eval`: a rule asks for one of its 93 snippets (a consent manager's own
   JavaScript API, say `Didomi.setUserDisagreeToAll()`) in the page's world.
   The app runs it in that frame's page world and answers `evalResp` with
@@ -7271,7 +7504,12 @@ The app plays the part of autoconsent's background worker:
   web view, at the user level (`BrowserWebView.addCookiePrehide`, through
   `insertDocumentStyleSheet`), so it goes into the top document open at
   that moment and into no later one, and `wbUndoPrehide` takes it out
-  (`CookieBannerSheets` in BrowserCore). A main-frame load of another
+  (`CookieBannerSheets` in BrowserCore). autoconsent sends one
+  `:is(<1,042 selectors>)` rule, which WebKit tries whole on every element;
+  the app gives it one rule for each selector
+  (`CookieBannerPrehide.ruleForEachSelector`,
+  [bug](bugs/2026-12-24-cookie-prehide-rule-keeps-the-page-busy.md)).
+  A main-frame load of another
   document takes it out before the old page can go into the back-forward
   cache, where nothing would remove it; a prehide that arrives while the
   page is being left, or from a page whose host is no longer the tab's, is
@@ -7325,12 +7563,17 @@ hides the prehide from the page; DuckDuckGo's own apps keep the element
 
 `TrackingParameterRemoval` takes tracking parameters out of an address
 before it loads, with ClearURLs' rules (`Browser/Resources/ClearURLs`,
-LGPL-3.0; `TrackingParameters` in BrowserCore). It covers what the user
+LGPL-3.0; `TrackingParameters` in BrowserCore) and then with the block
+lists' own ([below](#the-lists-removeparam-rules)). It covers what the user
 opens: a typed address, a deep link, a favourite, a history row, a new
 tab's page, and a link clicked in the main frame (the navigation is
 cancelled and the cleaned address loaded). Redirects and script
 navigations are left alone, so a server that adds a parameter back cannot
-make a loop. Known redirectors (Google's `/url?q=`, and the others in the
+make a loop. A script can also click a link, and WebKit reports that as the
+user's click: a page that wants its parameter back could load for ever. So
+a link that would open an address a cleaned link opened in the last 10
+seconds loads as it is written (`CleanedClicks`, one per tab, in memory).
+Known redirectors (Google's `/url?q=`, and the others in the
 rules) open their target directly.
 
 The cleaning follows ClearURLs' own, provider by provider: raw rules on the
@@ -7346,6 +7589,49 @@ A cleaned click loads as a new navigation, so it carries no Referer.
 On the Apple TV a deep link to `/tracking-links?utm_source=tv&fbclid=x`
 loaded `/tracking-links`, and a click on its first link loaded
 `/find?id=5`.
+
+### The lists' `$removeparam` rules
+
+uBlock Origin's and AdGuard's lists name parameters to remove with
+`$removeparam`: `$removeparam=ysclid` everywhere,
+`||x.com/*/status/$doc,removeparam=a` on some addresses. WebKit's content
+rules cannot change an address, so the converter dropped them. The app now
+applies those that can apply to a page (`RemoveParamRules` in BrowserCore),
+after ClearURLs' rules. The rest name requests a page makes (`$xhr`,
+`$script`), which nothing in WebKit lets an app change. Numbers and the
+choices are in
+[`2026-12-22-removeparam-and-redirect.md`](research/2026-12-22-removeparam-and-redirect.md).
+
+- **Where they come from.** The conversion sets them aside
+  (`SafariListConverter`) and appends them, as written, to the group's
+  advanced rules. So they follow the lists each profile has on, refreshes,
+  lists added by address and My Filters with no file of their own.
+  `AdvancedBlocker` takes them out again before it builds the engine.
+- **When they apply.** Only with Block Ads & Trackers on and blocking not
+  paused for the site being opened, in private tabs by the private choice.
+  Remove Tracking Parameters under This Site turns off both sets for a
+  site.
+- **How a rule is read** (`RemoveParamRule`), as uBlock Origin reads a page
+  load: a plain value is a parameter's exact name; `/…/` is a regular
+  expression tried on `name=value` with the value decoded; no value removes
+  every parameter; `~` removes every other one. `domain=`, `from=` and `to=`
+  all name the page being opened, with what is below it, `~` and `name.*`.
+  A page is its own first party, so a `3p` rule never applies to one.
+- **Exceptions.** `@@…$removeparam` keeps every parameter from the lists'
+  rules on the addresses it names, `@@…$removeparam=x` cancels the rules
+  with that value, and `$badfilter` cancels the same rule. ClearURLs' rules
+  have exceptions of their own and do not read these.
+- **What is refused.** A rule with an option the app cannot honour
+  (`denyallow`, `method`, `important`, a negated type, a regular expression
+  as address or domain, any name it does not know) is not used at all, since
+  a rule applied without its condition would break the pages the condition
+  protects. My Filters names such a line and the option.
+- **A list cannot hang the app.** A short regular expression can keep a
+  backtracking engine busy for years. ICU reports its progress when asked
+  and can be stopped there (`BoundedRegex`): a test ends after 10 ms of
+  processor time, and that expression is then off until the lists are
+  loaded again, with a line in the log. All rules together get 50 ms for one
+  address; past that it loads as it is.
 
 ## Automatic redirects
 
@@ -7961,16 +8247,18 @@ shader cache, in memory and in `Library/Caches/com.apple.WebKit.GPU`, is
 shared by every profile: in the simulator a WebGL program Guest compiled
 took 28 ms in the next profile, against 1614 ms the first time, so a page
 could tell what the previous person's pages compiled. WebKit has no
-setting for the folder and no call that ends the GPU process; the process
-ends by itself once no web content process needs it, and a web content
-process can stay after its page in WebKit's process cache. So the step
-ends every web content process (`_terminateAllWebContentProcesses`, a
+setting for the folder. The process tries to end by itself only once,
+when WebKit tells it to prepare for suspension, and stays if a web content
+process's connection is still open then; on the TV it stayed after media
+([bug](bugs/2026-12-22-gpu-process-outlives-switch-after-media.md)). So the
+step ends every web content process (`_terminateAllWebContentProcesses`, a
 private `WKProcessPool` method checked as `WebKitProcessPoolProcesses`) in
 the pool of every web view made since the last leave: each configuration
 the app makes has a pool of its own, and WebKit's `_sharedProcessPool` is
-yet another, which knew no GPU process and ended nothing
-and goes on; in the background the app waits up to 5 s for the GPU
-process to end (`_gpuProcessIdentifier`), then removes the folder. The
+yet another, which knew no GPU process and ended nothing. Then it ends the
+GPU process with WebKit's C SPI `WKContextTerminateGPUProcess` and goes on;
+in the background the app waits up to 5 s for the process to be gone
+(`_gpuProcessIdentifier`), then removes the folder. The
 next profile shows at once, but makes no web view before that: the new
 browser's engine gate waits for it beside the cookie restore, and so do
 the extensions' background pages and the PDF reader. Every web view is
@@ -8736,6 +9024,109 @@ private tab's place) and by hand the malformed files' log lines. Not
 checked: the Apple TV (device checklist 71), tvOS 26 (no runtime on this
 Mac), a locked PDF, a large scanned document's drawing time and the web
 content process's memory on the TV, VoiceOver.
+
+## JSON and text
+
+Built on 2026-12-18
+([`roadmap/done/2026-12-18-json-text-viewer.md`](roadmap/done/2026-12-18-json-text-viewer.md)).
+
+**What WebKit shows.** A main-frame `application/json` or `text/plain`
+answer becomes a text document: one `<pre>` in a body, in a small
+monospace font. On the TV a large JSON answer is a wall of small text with
+no structure.
+
+**Which answers get the viewer.** `TextViewer.kind` in BrowserCore (tested
+there) reads the main frame's answer in
+`decidePolicyForNavigationResponse:` (`BrowserTab`,
+`willShowMainFrameAnswer`):
+
+- `application/json`, `text/json`, `application/x-json`, `text/x-json`
+  and any `+json` type: JSON.
+- `text/plain` under a `.json` address: JSON if it parses, else text.
+- Other `text/plain`: text.
+- Anything else, a subframe, and an HTML page whatever its text: nothing.
+  Only the declared type counts, never the bytes.
+
+Settings > Reading > Format JSON and Text (`settings.textViewer`, on by
+default, also in the phone's Settings) turns it off: every answer then
+stays as WebKit draws it. It is read as each page loads.
+
+**What it does.** When the page has loaded, `BrowserTab.showTextViewer`
+gives the document `text-viewer.css` as a user style sheet for that
+document only (a page's `Content-Security-Policy` cannot refuse one), then
+runs `text-viewer.js` (`Browser/Resources/TextViewer`) in WebKit's default
+client world, which shares the DOM and none of the page's JavaScript. The
+script checks `document.contentType` and the text document's shape again,
+so a page that is not WebKit's text document is left alone. A WebKit
+without the client world shows the raw text, since the script would
+otherwise run in the page's world.
+
+- **JSON:** Tree, Pretty, Raw and Collapse All buttons over a tree. An
+  answer of at most 100 rows opens fully, seven levels deep; in a larger
+  one the top level is open, every object and array below it is a folded `<details>` row
+  showing `{count}` or `[count]`, and every value is a row with
+  `tabindex=0`, so smart focus walks the rows and Select opens one. Once
+  the tree is drawn the tab asks for a fresh first highlight
+  (`tabDidRedrawPage`), which lands on Tree: the one placed at load time
+  had only WebKit's `<pre>` to choose from. A
+  row's children are drawn the first time it opens, 100 at a time, with a
+  Show More button after each hundred. Collapse All closes every open row.
+  It shows only in Tree, for an answer with something to fold, and is
+  dimmed while every row on screen is folded
+  ([bug](bugs/2026-12-24-collapse-all-offered-with-nothing-open.md)). Pretty writes the value with two
+  spaces a level; Raw is WebKit's own `<pre>`, as the server sent it. An
+  integer past 2^53 keeps its digits where the engine's `JSON.parse`
+  gives a reviver the source text.
+- **Past 10 million characters** (`TextViewer.maximumTreeCharacters`),
+  or when an answer that says JSON does not parse, the text wraps in
+  monospace under a one-line note. WebKit has drawn the text by then; the
+  cap bounds what one `JSON.parse` holds in the web content process, which
+  is where all of this runs: the app's process never reads the answer.
+- **Plain text** wraps at 15 pixels in monospace when it reads as code or
+  a log (a source or log file name, or a third of its first 200 lines
+  indented or starting with a time, or one character in 25 a bracket or
+  operator), else at 18 pixels in the system font in a column of 46 em.
+  Sizes are CSS pixels, so the page zoom scales them.
+
+**What stays the same.** The answer is WebKit's page: Back, Forward,
+Reload, the address bar, history, Send to Phone and Find on Page work as
+on any page. The log line `Text viewer on
+<page>: <mode>` says what the script did (`tree`, `text`, `too-large`,
+`not-json`, `left`).
+
+**Find on Page in Tree** searches the parsed answer, not the drawn rows.
+The viewer leaves a function in the client world
+(`window.__wbTextViewerFind`); `PageScripts.find` and `findCount` ask it
+first, and it answers only while Tree shows. A match is a path of places
+from the top level. A step (`PageScripts.findStep`) opens the rows on that
+path and draws the hundred rows around each place on it; the rows between
+them and the ones above stay one Show More button, which says which places
+are missing. The step then hands Find the match's range, so the scroll and
+the ring work as on any page. WebKit's overlay marks only what was drawn
+when it was asked, so a step that drew or opened anything
+(`PageFind.Match.openedRows`) asks again.
+
+- It finds what a row says: a key with its colon, a value as JSON writes
+  it, a folded row's count, and an array's places.
+- The TV's web content has no JIT
+  ([`research/2026-11-17-tv-jit.md`](research/2026-11-17-tv-jit.md)), so
+  a look at every row of a 10 MB answer takes many seconds. Find asks the
+  JSON text of each run of 1,000 siblings first (`JSON.stringify` and
+  `indexOf`, both native) and looks only at the runs that can hold the
+  words. The slowest search measured on the Mac takes about a second
+  ([done entry](roadmap/done/2026-12-22-json-viewer-leftovers.md)).
+- It looks 200 levels deep. WebKit lays out nested boxes recursively, so
+  opening the way under thousands of brackets could end the page's
+  process. Raw holds all of it.
+
+- The page gets taller in its own process, so a step that opened rows waits,
+  at most 2 s, until the scroll view holds the match, and then scrolls. The
+  viewer turns WebKit's scroll anchoring off (`overflow-anchor: none`): rows
+  opened above the screen moved the page once more after that scroll.
+
+**Checked** in the tvOS 27.2 simulator by `TextViewerTests` (test page 56)
+on 2026-12-23, Find in Tree, Collapse All and the switch included. Not
+checked: the Apple TV (device checklist 119 and 123).
 
 ## The scroll edge effect under the toolbar
 

@@ -20,8 +20,8 @@ enum UserscriptHost {
     /// Every userscript handler's name starts with this (`UserscriptRuntime.handlerName`).
     static let handlerPrefix = UserscriptRuntime.handlerPrefix
 
-    /// What scripts stored from private tabs, over their stored values, for this run only (nil
-    /// for a deleted key). Nothing a private tab stores reaches the disk.
+    /// What scripts stored from private tabs, over their stored values, until the last private
+    /// tab closes (nil for a deleted key). Nothing a private tab stores reaches the disk.
     static var privateValues: [String: [String: String?]] = [:]
 
     /// `stored` with a private tab's changes on top.
@@ -128,18 +128,24 @@ enum UserscriptHost {
         init(_ tab: BrowserTab) { self.tab = tab }
     }
 
-    /// Hosts the user answered for scripts in private tabs, kept for this run only.
+    /// Hosts the user answered for scripts in private tabs, until the last private tab closes.
     private static var privateAnswers: [String: [String: Bool]] = [:]
     /// Questions being asked, by script and host, so a burst of requests asks once.
     private static var asking: [String: Task<Bool?, Never>] = [:]
     /// GM functions a script called that the browser lacks, logged once per launch.
     private static var reportedUnsupported: Set<String> = []
 
+    /// The last private tab closed: what scripts stored from private tabs, and the hosts answered
+    /// for there, go with it.
+    static func endPrivateSession() {
+        privateValues = [:]
+        privateAnswers = [:]
+    }
+
     /// Leaving a profile: what its scripts kept in memory for private tabs, and the questions
     /// still open, go with it.
     static func endProfile() {
-        privateValues = [:]
-        privateAnswers = [:]
+        endPrivateSession()
         for task in asking.values { task.cancel() }
         asking = [:]
     }
@@ -207,12 +213,12 @@ enum UserscriptHost {
             // must leave no trace of the site (AGENTS.md, Privacy rules).
             Diagnostics.log(
                 .engine,
-                webView.isPrivate
-                    ? "Userscript \(record.name) stopped with an error in a private tab"
-                    : "Userscript \(record.name) stopped with an error: \(text)")
+                DiagnosticsLog.addOn(.userscript, record.name, isPrivate: webView.isPrivate)
+                    + " stopped with an error" + (webView.isPrivate ? "" : ": \(text)"))
         case .unsupported(let name):
-            if reportedUnsupported.insert(record.id + name).inserted {
-                Diagnostics.log(.engine, "Userscript \(record.name) called \(name), which this browser does not have")
+            let who = DiagnosticsLog.addOn(.userscript, record.name, isPrivate: webView.isPrivate)
+            if reportedUnsupported.insert((webView.isPrivate ? "private " : "") + record.id + name).inserted {
+                Diagnostics.log(.engine, "\(who) called \(name), which this browser does not have")
             }
         case .abort(let id):
             tasks.removeValue(forKey: "\(handler)#\(id)")?.cancel()
@@ -291,33 +297,24 @@ enum UserscriptHost {
 
     // MARK: Values in other tabs
 
-    private struct PendingChanges {
-        let source: ObjectIdentifier
-        let isPrivate: Bool
-        var values: [String: String?] = [:]
-    }
-
-    /// Changes waiting to go to other tabs, by script, sent together on the next turn.
-    private static var pendingChanges: [String: PendingChanges] = [:]
+    /// Changes waiting to go to other tabs, sent together on the next turn.
+    private static var pendingChanges = ScriptValueChanges<ObjectIdentifier>()
 
     /// Tells the same script in other tabs (`remote` in its listeners). A change from a private
     /// tab reaches only private tabs, since nothing of it was stored, and a normal tab's only
-    /// normal tabs.
+    /// normal tabs (`ScriptValueChanges`).
     private static func broadcast(_ id: String, key: String, value: String?, from source: BrowserWebView) {
         let scheduled = !pendingChanges.isEmpty
-        var pending =
-            pendingChanges[id] ?? PendingChanges(source: ObjectIdentifier(source), isPrivate: source.isPrivate)
-        pending.values[key] = .some(value)
-        pendingChanges[id] = pending
+        pendingChanges.add(id, key: key, value: value, from: ObjectIdentifier(source), isPrivate: source.isPrivate)
         guard !scheduled else { return }
         DispatchQueue.main.async { flushChanges() }
     }
 
     private static func flushChanges() {
-        let changes = pendingChanges
-        pendingChanges = [:]
+        let changes = pendingChanges.take()
         views.removeAll { $0.view == nil }
-        for (id, change) in changes {
+        for change in changes {
+            let id = change.script
             guard let (record, script) = UserscriptLibrary.shared.script(id: id) else { continue }
             let channel = UserscriptLibrary.shared.channel(for: id)
             let code = change.values.map { key, value in
@@ -326,8 +323,7 @@ enum UserscriptHost {
             }.joined()
             let world = world(of: record, script)
             for entry in views {
-                guard let view = entry.view, ObjectIdentifier(view) != change.source,
-                    view.isPrivate == change.isPrivate
+                guard let view = entry.view, change.reaches(ObjectIdentifier(view), isPrivate: view.isPrivate)
                 else { continue }
                 Task { _ = await view.evaluate(code, in: nil, worldNamed: world) }
             }
@@ -356,9 +352,9 @@ enum UserscriptHost {
                 else {
                     Diagnostics.log(
                         .engine,
-                        isPrivate
-                            ? "Userscript \(record.name): a request from a private tab was refused"
-                            : "Userscript \(record.name): a request to \(request.url.host() ?? "") was refused")
+                        DiagnosticsLog.addOn(.userscript, record.name, isPrivate: isPrivate)
+                            + (isPrivate
+                                ? ": a request was refused" : ": a request to \(request.url.host() ?? "") was refused"))
                     tasks[key] = nil
                     _ = await webView.evaluate(
                         UserscriptRuntime.reply(
@@ -401,7 +397,7 @@ enum UserscriptHost {
         }
     }
 
-    /// The hosts the user answered for a script: stored ones, then this run's private ones.
+    /// The hosts the user answered for a script: stored ones, then the private tabs' ones.
     private static func answers(for id: String) -> [String: Bool] {
         var answers = BrowserStore.shared.scriptValues(owner: UserscriptLibrary.connectOwner(id))
             .mapValues { $0 == "true" }
@@ -440,9 +436,9 @@ enum UserscriptHost {
                 }
                 Diagnostics.log(
                     .engine,
-                    isPrivate
-                        ? "Userscript \(record.name): \(allowed ? "allowed" : "refused") a host in a private tab"
-                        : "Userscript \(record.name): \(allowed ? "allowed" : "refused") requests to \(host)")
+                    DiagnosticsLog.addOn(.userscript, record.name, isPrivate: isPrivate)
+                        + ": \(allowed ? "allowed" : "refused") "
+                        + (isPrivate ? "a host" : "requests to \(host)"))
                 return allowed
             }
         asking[key] = question

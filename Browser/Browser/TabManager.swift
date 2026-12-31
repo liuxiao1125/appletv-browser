@@ -70,6 +70,12 @@ final class TabManager {
     /// Called with each tab as it closes (not for a profile switch, which ends everything).
     @ObservationIgnored var onClose: ((BrowserTab) -> Void)?
 
+    /// Its profile was left (`closeForProfileSwitch`): it opens and saves nothing any more. What waited
+    /// for a screen to close, or for a page, can still come; its list is empty by now, and one tab
+    /// saved over the profile's own tabs would lose them all
+    /// (docs/bugs/2026-12-23-waiting-phone-command-runs-in-the-left-browser.md).
+    @ObservationIgnored private(set) var hasLeft = false
+
     @ObservationIgnored weak var tabDelegate: BrowserTabDelegate? {
         didSet { for tab in tabs { tab.delegate = tabDelegate } }
     }
@@ -196,6 +202,7 @@ final class TabManager {
     /// write it once, and a kill soon after still finds the newest page. Changes that keep
     /// coming are still saved at least every 10 seconds (`SaveSchedule`).
     func scheduleSave() {
+        guard !hasLeft else { return }
         let due = saveSchedule.changed(at: Date())
         pendingSave?.cancel()
         pendingSave = Task {
@@ -213,13 +220,14 @@ final class TabManager {
     func saveSession() {
         pendingSave?.cancel()
         pendingSave = nil
+        guard !hasLeft else { return }
         saveSchedule.saved()
         let saved = PrivateTabs.savedSession(tabs: tabs.map { ($0.id, $0.isPrivate) }, selected: selectedID)
         let session = SavedSession(
             tabs: tabs.filter { saved.ids.contains($0.id) }.map {
                 SavedSession.Tab(
-                    id: $0.id, url: $0.url, title: $0.title, opened: $0.opened, history: $0.historyForSaving(),
-                    tree: $0.treeForSaving(), app: $0.webApp)
+                    id: $0.id, url: $0.addressToReopen, title: $0.titleToSave, opened: $0.opened,
+                    history: $0.historyForSaving(), tree: $0.treeForSaving(), app: $0.webApp)
             },
             selected: saved.selected)
         store.saveSession(session)
@@ -295,6 +303,11 @@ final class TabManager {
         // Every Guest tab is private (docs/design/profiles.md, Guest).
         let tab = BrowserTab(opened: nextOpened, url: url, isPrivate: isPrivate || ProfileContext.current.isGuest)
         nextOpened += 1
+        guard !hasLeft else {
+            // Closed from the start, so nothing loads in it.
+            tab.close()
+            return tab
+        }
         tab.delegate = tabDelegate
         if let openedBy { openers.opened(tab.id, by: openedBy.tab.id, as: openedBy.kind) }
         if let anchor, let index = tabs.firstIndex(where: { $0 === anchor }) {
@@ -309,8 +322,9 @@ final class TabManager {
 
     /// A page's window (`PageWindow.Opening.window`): a tab after `opener`, shown at once, whose
     /// web view is made from the configuration WebKit passed, so the window has `window.opener`.
-    /// It is private when its opener is: the configuration carries the opener's data store. Nil,
-    /// with no tab opened, when the view could not be made.
+    /// It is private when its opener is: the configuration carries the opener's data store. `url` is
+    /// what the page asked for; the tab is not named for it until that page commits
+    /// (`BrowserTab.makeWindow`). Nil, with no tab opened, when the view could not be made.
     func newWindow(opener: BrowserTab, url: URL?, configuration: WebKitWebViewConfiguration) -> BrowserWebView? {
         let tab = BrowserTab(opened: nextOpened, url: url, isPrivate: opener.isPrivate)
         guard let window = tab.makeWindow(configuration: configuration) else { return nil }
@@ -478,6 +492,7 @@ final class TabManager {
     /// place in Recently Closed; the private store and the private session end with them. Private
     /// tabs never carry from one person to another (docs/design/profiles.md, Switching).
     func closeForProfileSwitch() {
+        hasLeft = true
         pendingSave?.cancel()
         openers = TabOpeners()
         Self.checkReleased(tabs.compactMap(\.webView), "Old profile's tabs")

@@ -72,7 +72,8 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         FocusLook.wait(app, "the alpha profile's first screen", timeout: 15) {
             ["start.first", Self.surface].contains($0)
         }
-        XCTAssertTrue(waitForLog(in: container, containing: "Switched to profile"), "no switch in the log")
+        XCTAssertTrue(
+            waitForLog(in: container, after: before, containing: "Switched to profile"), "no switch in the log")
         Thread.sleep(forTimeInterval: 4)
         let last = audioReport()
         XCTAssertEqual(
@@ -80,7 +81,7 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         let after = logText(in: container).dropFirst(before).split(separator: "\n")
         let played = after.filter { $0.contains("Page media playing") }
         XCTAssertTrue(played.isEmpty, "WebKit played the old profile's page after the card was chosen: \(played)")
-        expectReleased(in: container, "Old profile's tabs: ")
+        expectReleased(in: container, after: before, "Old profile's tabs: ")
         app.terminate()
     }
 
@@ -100,15 +101,17 @@ nonisolated final class ClosedPagesTests: XCTestCase {
             let phone = await connect(pairing)
         else { return }
 
+        let logBefore = logText(in: container).count
         let sent = Date().timeIntervalSince1970
         await phone.send(["t": "profile", "id": Self.alpha])
-        XCTAssertTrue(waitForLog(in: container, containing: "Switched to profile"), "no switch in the log")
+        XCTAssertTrue(
+            waitForLog(in: container, after: logBefore, containing: "Switched to profile"), "no switch in the log")
         try await Task.sleep(for: .seconds(4))
         let at = audioReport()?["at"] as? Double ?? 0
         XCTAssertLessThan(
             at, sent + Self.grace,
             "the old profile's private page made sound \(String(format: "%.2f", at - sent)) s after the switch")
-        expectReleased(in: container, "Old profile's tabs: ")
+        expectReleased(in: container, after: logBefore, "Old profile's tabs: ")
         phone.close()
         app.terminate()
     }
@@ -132,6 +135,7 @@ nonisolated final class ClosedPagesTests: XCTestCase {
             return
         }
 
+        let logBefore = logText(in: container).count
         let sent = Date().timeIntervalSince1970
         await phone.send(["t": "tab", "op": "close", "id": tab])
         try await Task.sleep(for: .seconds(4))
@@ -139,7 +143,7 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         XCTAssertLessThan(
             at, sent + Self.grace,
             "the closed tab's page made sound \(String(format: "%.2f", at - sent)) s after the close")
-        expectReleased(in: container, "Closed 1 tab: ")
+        expectReleased(in: container, after: logBefore, "Closed 1 tab: ")
         phone.close()
         app.terminate()
     }
@@ -190,7 +194,8 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         let switched = Date()
         let logBefore = logText(in: container).count
         await phone.send(["t": "profile", "id": "default"])
-        XCTAssertTrue(waitForLog(in: container, containing: "Switched to profile"), "no switch in the log")
+        XCTAssertTrue(
+            waitForLog(in: container, after: logBefore, containing: "Switched to profile"), "no switch in the log")
         // At once, while the old GPU process may still be ending: the default profile asks for the
         // same program. Its page must wait for the end (the new browser's engine gate), so the
         // program compiles in a new process with an empty cache. Made sooner, it would be warm and
@@ -227,6 +232,87 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         app.terminate()
     }
 
+    /// The same probe after Guest's page played audio, as on the TV on 2026-12-22: there WebKit's
+    /// GPU process still ran 5 s after the switch, and the next profile compiled Guest's program in
+    /// 4 ms against 108 ms (docs/bugs/2026-12-22-gpu-process-outlives-switch-after-media.md).
+    @MainActor
+    func testGuestMediaLeavesNoShaderCache() async throws {
+        try await expectColdCompileAfterMedia(stopGPUProcess: false)
+    }
+
+    /// WebKit's GPU process ends by itself after the web content processes only when it has seen
+    /// them go before WebKit tells it to prepare for suspension; one late connection, and it stays.
+    /// The simulator is always in time, so this test stops the process (SIGSTOP) before the switch:
+    /// it cannot end by itself, and the leave must end it. It cannot clear its Now Playing either,
+    /// which must go with it.
+    @MainActor
+    func testGPUProcessThatStaysIsEndedAtASwitch() async throws {
+        try await expectColdCompileAfterMedia(stopGPUProcess: true)
+        try skipWithoutNowPlaying()
+        expectNowPlayingClear("after its GPU process was ended")
+    }
+
+    @MainActor
+    private func expectColdCompileAfterMedia(stopGPUProcess: Bool) async throws {
+        launch(profile: "guest").terminate()
+        let container = try XCTUnwrap(appContainer(), "the app's data container was not found")
+        let mark = "media\(Int.random(in: 100_000...999_999))"
+        let pairing = RemotePairing.generate()
+        let app = launch(
+            profile: "guest", page: "/shader-cache?mark=\(mark)",
+            arguments: ["-WBMuteMedia", "YES", "-WBPhoneRemoteSecret", Base64URL.encode(pairing.secret)])
+        guard let cold = expectShader(mark, count: 1, "Guest's first compile"),
+            let phone = await connect(pairing)
+        else { return }
+        await phone.send(["t": "open", "text": server + "/audio?autoplay=1&session=1&report=\(mark)"])
+        guard expectAudio(mark, "playing", "Guest's page before the switch") != nil else { return }
+        try await Task.sleep(for: .seconds(4))
+
+        let stopped = stopGPUProcess ? Self.gpuProcesses() : []
+        if stopGPUProcess { XCTAssertEqual(stopped.count, 1, "not one GPU process in this simulator: \(stopped)") }
+        for pid in stopped { XCTAssertEqual(kill(pid, SIGSTOP), 0, "the GPU process could not be stopped") }
+        let logBefore = logText(in: container).count
+        await phone.send(["t": "profile", "id": "default"])
+        // The leave waits at most 5 s for the process.
+        let ended = waitFor(seconds: 15) {
+            self.logText(in: container).dropFirst(logBefore).contains("WebKit's GPU process ended")
+        }
+        for pid in stopped { kill(pid, SIGCONT) }
+        XCTAssertTrue(
+            ended, "the GPU process outlived the switch:\n\(logText(in: container).dropFirst(logBefore))")
+        await phone.send(["t": "open", "text": server + "/shader-cache?mark=\(mark)"])
+        if let next = expectShader(mark, count: 2, "the default profile's compile") {
+            XCTAssertGreaterThan(
+                next, cold / 5, "the default profile compiled Guest's program in \(next) ms, against \(cold) ms")
+        }
+        phone.close()
+        app.terminate()
+    }
+
+    /// The GPU processes of this simulator (its `launchd_sim` is this process's parent too), so no
+    /// other simulator's is touched. The app has WebKit's only one.
+    nonisolated private static func gpuProcesses() -> [Int32] {
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0 else { return [] }
+        var all = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride + 50)
+        size = all.count * MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&name, 3, &all, &size, nil, 0) == 0 else { return [] }
+        return all.prefix(size / MemoryLayout<kinfo_proc>.stride).filter { process in
+            process.kp_eproc.e_ppid == getppid() && path(of: process.kp_proc.p_pid).contains("WebKit.GPU")
+        }.map(\.kp_proc.p_pid)
+    }
+
+    /// The path of process `pid`'s executable: `KERN_PROCARGS2` gives the argument count, then it.
+    nonisolated private static func path(of pid: Int32) -> String {
+        var name = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return "" }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&name, 3, &bytes, &size, nil, 0) == 0, size > 4 else { return "" }
+        return String(decoding: bytes[4..<size].prefix { $0 != 0 }, as: UTF8.self)
+    }
+
     /// While a page plays with Media Session metadata, Now Playing shows it to the TV's Control
     /// Center and every iPhone remote in the house. Guest's is published without a title or artist
     /// (WebKit's check for a non-persistent store), and once the phone switches profiles nothing of
@@ -257,8 +343,10 @@ nonisolated final class ClosedPagesTests: XCTestCase {
             titles.contains("Secret Song") || titles.contains("Secret Artist"),
             "Guest's Media Session title reached Now Playing: \(Set(titles))")
 
+        let logBefore = logText(in: container).count
         await phone.send(["t": "profile", "id": "default"])
-        XCTAssertTrue(waitForLog(in: container, containing: "Switched to profile"), "no switch in the log")
+        XCTAssertTrue(
+            waitForLog(in: container, after: logBefore, containing: "Switched to profile"), "no switch in the log")
         expectNowPlayingClear("after the switch")
         phone.close()
         app.terminate()
@@ -286,10 +374,12 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         XCTAssertTrue(
             titled, "Now Playing never showed the page's title: the check cannot tell a cleared title from none")
 
+        let logBefore = logText(in: container).count
         XCUIRemote.shared.press(.home)
         try await Task.sleep(for: .seconds(4))
         app.activate()
-        XCTAssertTrue(waitForLog(in: container, containing: "locked after"), "the profile did not lock")
+        XCTAssertTrue(
+            waitForLog(in: container, after: logBefore, containing: "locked after"), "the profile did not lock")
         expectNowPlayingClear("after the lock")
         XCTAssertEqual(
             tmpFiles(in: container).map(\.lastPathComponent), [], "the temporary folder holds files after the lock")
@@ -325,7 +415,8 @@ nonisolated final class ClosedPagesTests: XCTestCase {
             "the page under the start page played on: \(quiet)")
 
         // The page's own load: it reports `go`, then the load it starts would report `ready`.
-        guard expectAudio(id, "go", "the page's own load under the start page") != nil else { return }
+        // It comes 20 s after the page loaded, however soon Home was pressed.
+        guard expectAudio(id, "go", "the page's own load under the start page", within: 30) != nil else { return }
         try await Task.sleep(for: .seconds(4))
         XCTAssertEqual(
             audioReport()?["e"] as? String, "go",
@@ -380,10 +471,12 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         return box.value ?? [:]
     }
 
-    /// Up to 15 s for a report of `event` from the page `id`; its time, or nil after a failure.
+    /// Up to `seconds` for a report of `event` from the page `id`; its time, or nil after a failure.
     @MainActor
-    func expectAudio(_ id: String, _ event: String, _ what: String, line: UInt = #line) -> Double? {
-        let deadline = Date().addingTimeInterval(15)
+    func expectAudio(
+        _ id: String, _ event: String, _ what: String, within seconds: TimeInterval = 15, line: UInt = #line
+    ) -> Double? {
+        let deadline = Date().addingTimeInterval(seconds)
         repeat {
             if let report = audioReport(), report["id"] as? String == id, report["e"] as? String == event,
                 let at = report["at"] as? Double
@@ -439,12 +532,13 @@ nonisolated final class ClosedPagesTests: XCTestCase {
     /// The log line that starts with `prefix` says none of the closed pages' web views is still in
     /// memory ("… 0 of 2 web views still in memory …").
     @MainActor
-    func expectReleased(in container: URL, _ prefix: String, line: UInt = #line) {
-        guard waitForLog(in: container, containing: prefix) else {
+    func expectReleased(in container: URL, after mark: Int, _ prefix: String, line: UInt = #line) {
+        guard waitForLog(in: container, after: mark, containing: prefix) else {
             XCTFail("no \"\(prefix)\" line in the diagnostics log", line: line)
             return
         }
-        let found = logText(in: container).split(separator: "\n").last { $0.contains(prefix) } ?? ""
+        let found =
+            logText(in: container).dropFirst(mark).split(separator: "\n").last { $0.contains(prefix) } ?? ""
         XCTAssertTrue(
             found.contains(prefix + "0 of "), "a closed page's web view is still in memory: \(found)", line: line)
     }
@@ -629,11 +723,15 @@ nonisolated final class ClosedPagesTests: XCTestCase {
         logFiles(in: container).compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
     }
 
+    /// Whether `text` was logged after `mark`, the log's length (`logText(in:).count`) the caller read
+    /// before it did what should log it. The log outlives a launch and a test: on 2026-12-23 a wait
+    /// for "Switched to profile" found the test before's line, and the phone's next command went to
+    /// the profile still being left.
     @MainActor
-    private func waitForLog(in container: URL, containing text: String) -> Bool {
+    private func waitForLog(in container: URL, after mark: Int, containing text: String) -> Bool {
         let deadline = Date().addingTimeInterval(10)
         repeat {
-            if logText(in: container).contains(text) { return true }
+            if logText(in: container).dropFirst(mark).contains(text) { return true }
             Thread.sleep(forTimeInterval: 0.5)
         } while Date() < deadline
         print("WB-LOG-BEGIN\n\(logText(in: container))\nWB-LOG-END")

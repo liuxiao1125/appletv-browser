@@ -193,9 +193,11 @@ nonisolated final class FocusTransitions: XCTestCase {
         ToolbarPath.chooseInSidebar(app, app.buttons["sidebar.bookmarks"])
         expectFocus(app, notOn: Self.surface, "Bookmarks")
         // A favourite carries the star badge, which reads "On Start Page" ahead of the title and host.
-        let tile = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Google, google.com'")).firstMatch
+        // The first tile: a new profile's first starter site (`SuggestedSites`).
+        let tile = app.buttons.matching(NSPredicate(format: "label ENDSWITH 'YouTube, youtube.com'")).firstMatch
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "Bookmarks has no tile with the title and its host under it")
-        XCTAssertTrue(tile.hasFocus, "focus did not open on the first tile")
+        // The tile can be there a moment before focus moves to it.
+        XCTAssertTrue(ToolbarPath.waitForFocus(on: tile, timeout: 5), "focus did not open on the first tile")
         XCTAssertGreaterThanOrEqual(tile.frame.width, 132, "the tile is narrower than the shared 132 pt icon")
         XCTAssertLessThanOrEqual(tile.frame.width, 260 + 4, "the tile is wider than the shared 260 pt cell")
         // The first tile stands under its section's title, on the safe area's edge: centred in its
@@ -659,6 +661,25 @@ nonisolated final class FocusTransitions: XCTestCase {
         }
         XCUIRemote.shared.press(.menu)
         XCTAssertTrue(ToolbarPath.waitForSidebar(app), "Back on Settings' first page did not return to the sidebar")
+    }
+
+    /// A list of choices opens on the current one, scrolled to it when it is below the screen's edge
+    /// (DESIGN.md, Focus; docs/bugs/2026-12-23-choice-lists-open-on-the-first-row.md: 175% opened on
+    /// 25%, with the check mark out of sight). In Settings and in Website Settings, one list.
+    @MainActor
+    func testAListOfChoicesOpensOnTheCurrentOne() {
+        let app = launch(
+            page: "/find", arguments: ["-settings.defaultZoom", "3", "-settings.cookieBanners", "reject"])
+        ToolbarPath.openSettings(app)
+        openSettingsPage(app, "General")
+        for (title, current) in [("Answer Cookie Banners", "Reject"), ("Default Page Zoom", "300%")] {
+            let row = NSPredicate(format: "hasFocus == true AND label BEGINSWITH %@", title)
+            XCTAssertTrue(pressDown(app, until: row, presses: 40), "General has no \(title) row")
+            XCUIRemote.shared.press(.select)
+            expectFocusedLabel(app, current, "the \(title) list as it opens")
+            XCUIRemote.shared.press(.menu)
+            expectFocusedLabel(app, title, "General after the \(title) list")
+        }
     }
 
     /// The reading and zoom lists are long (15 and 21 choices, the owner asked for no ceiling,

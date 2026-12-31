@@ -3,7 +3,7 @@
 # Xcode is pinned in .xcode-version, Python in .python-version.
 [tools]
 bun = "1.4.5"
-uv = "0.13.14"
+uv = "0.13.15"
 
 [settings]
 idiomatic_version_file_enable_tools = ["python"]
@@ -57,15 +57,19 @@ run = "scripts/fresh-clone-check.sh"
 
 [tasks.lint]
 description = "Every check that needs no build: each lint:* task in depends below, failing on any finding"
-depends = ["lint:swift", "lint:concurrency", "lint:glass", "lint:form-rows", "lint:conditional-modifier", "lint:defaults-reads", "lint:tokens", "lint:design", "lint:alerts", "lint:tv-only", "lint:pbxproj", "lint:bundle-id", "lint:package-urls", "lint:version", "lint:icon", "lint:launch-flags", "lint:setting-values", "lint:test-launches", "lint:wall-time", "lint:test-continuations", "lint:observer-tokens", "lint:devlock", "lint:page-world", "lint:pending-page", "lint:player-assets", "lint:editable", "lint:refusals", "lint:strings", "lint:bun-installs", "lint:ts", "lint:loader", "lint:docs", "lint:doc-refs", "lint:issue-forms"]
+depends = ["lint:swift", "lint:concurrency", "lint:glass", "lint:form-rows", "lint:conditional-modifier", "lint:defaults-reads", "lint:tokens", "lint:design", "lint:alerts", "lint:tv-only", "lint:pbxproj", "lint:bundle-id", "lint:package-urls", "lint:version", "lint:icon", "lint:launch-flags", "lint:setting-values", "lint:test-launches", "lint:wall-time", "lint:test-continuations", "lint:observer-tokens", "lint:devlock", "lint:page-world", "lint:pending-page", "lint:private-log", "lint:player-assets", "lint:editable", "lint:refusals", "lint:strings", "lint:bun-installs", "lint:ts", "lint:loader", "lint:docs", "lint:doc-refs", "lint:issue-forms"]
 
 [tasks."lint:swift"]
 description = "swift-format, failing on any finding"
 run = "xcrun swift-format lint --strict --recursive Browser BrowserUITests TopShelf Packages scripts"
 
 [tasks."lint:pending-page"]
-description = "A site's choice read for the tab's address, which names a load the page may have started while it stays on screen, only where pending-page.allow says why (scripts/lint/pending-page.py)"
+description = "A site's choice read for the tab's address, which names a load the page may have started while it stays on screen, and any web view's url outside the tab and the engine, only where pending-page.allow says why (scripts/lint/pending-page.py)"
 run = "python -I scripts/lint/pending-page.py"
+
+[tasks."lint:private-log"]
+description = "A diagnostics line that can name a site (SponsorBlock, YouTube, a host, a system error's text, an add-on's name) asks whether the tab is private, or private-log.allow says why no private tab gets there (scripts/lint/private-log.py, docs/bugs/2026-12-23-log-names-a-private-tabs-video.md)"
+run = "python -I scripts/lint/private-log.py"
 
 [tasks."lint:player-assets"]
 description = "An AVFoundation asset made from an address only in PlaybackLoader.makeAsset, so the native player's loader is never skipped without a decision (scripts/lint/player-assets.py, docs/bugs/2026-12-04-playlist-file-addresses.md)"
@@ -302,6 +306,10 @@ run = "bun scripts/smoke/sites.mts"
 description = "Merge a branch into main after lint, a Release device build and the package tests pass (scripts/merge-gate.sh)"
 run = "scripts/merge-gate.sh"
 
+[tasks.prune-builds]
+description = "List build output in $WB_WORK_ROOT whose worktree is gone; -- --yes deletes it (scripts/prune-builds.sh)"
+run = "scripts/prune-builds.sh"
+
 [tasks.atv]
 description = "Touch-surface swipes, clicks and typing on the Apple TV through pyatv"
 run = "uv run --locked --script scripts/touch/atv.py"
@@ -321,8 +329,11 @@ run = "uv run --locked --script scripts/touch/atv_deps_check.py"
 [tasks."test:scripts"]
 description = "The scripts' own tests: bun test and unittest over the folders in run below"
 run = [
-  "bun test scripts/blocklists scripts/pdfjs scripts/sim scripts/remote scripts/gate scripts/screenshots scripts/lock.test.mts scripts/bun-pinned.test.mts scripts/lint/issue-forms.test.mts",
+  # Bun stops a test after 5 s by default. Tests that start shell scripts passed that on a Mac at
+  # load 150 and failed a merge gate on 2026-12-22; a hang still ends, after 60 s.
+  "bun test --timeout 60000 scripts/blocklists scripts/pdfjs scripts/text-viewer scripts/sim scripts/remote scripts/gate scripts/screenshots scripts/lock.test.mts scripts/prune-builds.test.mts scripts/bun-pinned.test.mts scripts/lint/issue-forms.test.mts",
   "python -I -m unittest discover -s scripts/device",
+  "python -I -m unittest discover -s scripts/ui",
   "python -I -m unittest discover -s scripts/touch",
   "python -I -m unittest discover -s scripts/git",
   "python -I -m unittest discover -s scripts/docs",

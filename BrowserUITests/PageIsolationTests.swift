@@ -815,11 +815,16 @@ nonisolated final class PageIsolationTests: XCTestCase {
         let all = try cookiePrehideReports(extra: ["-settings.cookieBanners", "reject"])
         let clicked = try XCTUnwrap(all.first { $0["step"] == "clicked" }, "the banner was not answered: \(all)")
         XCTAssertEqual(clicked["choice"], "reject", "\(clicked)")
-        // Hidden until it was answered…
+        // Hidden until it was answered, over the page's own `opacity: 1 !important`, which has more ids
+        // than the prehide's rule: the sheet is the user's, whose `!important` wins whatever the ids…
         XCTAssertEqual(clicked["banner"], "0", "the banner showed before it was answered: \(clicked)")
         XCTAssertEqual(clicked["filter"], "0", "the dark filter showed before the banner was answered: \(clicked)")
-        // …and no longer than that.
+        // …and no longer than that. The page must have looked often enough after the answer to say so:
+        // when it looked only as it drew, a busy Mac gave it one frame before the answer and it
+        // reported nothing, which read as a prehide that never ended (2026-12-22).
         let answeredAt = Int(clicked["t"] ?? "") ?? .max
+        let looks = Int(all.first { $0["step"] == "done" }?["looks"] ?? "") ?? 0
+        XCTAssertGreaterThanOrEqual(looks, 5, "too few looks after the answer to judge the prehide's end: \(all)")
         XCTAssertTrue(
             all.contains { $0["step"] == "shown" && Int($0["t"] ?? "") ?? 0 >= answeredAt },
             "the prehide did not end after the answer: \(all)")

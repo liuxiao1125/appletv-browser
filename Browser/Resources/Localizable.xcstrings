@@ -1881,6 +1881,148 @@
         }
       }
     },
+    "%@ now opens as a page again." : {
+      "comment" : "Toast after Always Open as App was turned off; the argument is a favorite's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wird wieder als Seite geöffnet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ vuelve a abrirse como página."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ s’ouvre de nouveau comme une page."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ si apre di nuovo come pagina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は今後、通常のページとして開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 다시 일반 페이지로 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ opent weer als pagina."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ volta a abrir como página."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: снова открывается как страница."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ artık yeniden normal bir sayfa olarak açılıyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”已恢复为以网页形式打开。"
+          }
+        }
+      }
+    },
+    "%@ now opens full screen, as an app." : {
+      "comment" : "Toast after Always Open as App was turned on; the argument is a favorite's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wird jetzt als App im Vollbild geöffnet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ se abre ahora a pantalla completa, como una app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ s’ouvre désormais en plein écran, comme une app."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ora si apre a schermo intero, come un’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@は今後、アプリとしてフルスクリーンで開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: 이제 앱처럼 전체 화면으로 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ opent nu schermvullend, als app."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ agora abre em tela cheia, como um app."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: теперь открывается на весь экран, как приложение."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ artık bir uygulama gibi tam ekran açılıyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”现在会作为App全屏打开。"
+          }
+        }
+      }
+    },
     "%@ of %@" : {
       "comment" : "A unit of a profile in iCloud",
       "localizations" : {
@@ -7481,72 +7623,72 @@
         }
       }
     },
-    "A favorite set to Open as App can open at launch, in front of the last session's tabs." : {
+    "A favorite set to Always Open as App can open at launch, in front of the last session's tabs." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein Favorit mit „Als App öffnen“ kann beim Start vor den Tabs der letzten Sitzung geöffnet werden."
+            "value" : "Ein Favorit mit „Immer als App öffnen“ kann beim Start vor den Tabs der letzten Sitzung geöffnet werden."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un favorito con «Abrir como app» puede abrirse al abrir la app, delante de las pestañas de la última sesión."
+            "value" : "Un favorito con «Abrir siempre como app» puede abrirse al abrir la app, delante de las pestañas de la última sesión."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un favori réglé sur « Ouvrir comme app » peut s’ouvrir au lancement, devant les onglets de la dernière session."
+            "value" : "Un favori réglé sur « Toujours ouvrir comme app » peut s’ouvrir au lancement, devant les onglets de la dernière session."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un preferito impostato su “Apri come app” può aprirsi all’apertura, davanti ai pannelli dell’ultima sessione."
+            "value" : "Un preferito impostato su “Apri sempre come app” può aprirsi all’apertura, davanti ai pannelli dell’ultima sessione."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「アプリとして開く」に設定したお気に入りは、起動時に前回のセッションのタブより手前に開けます。"
+            "value" : "「常にアプリとして開く」に設定したお気に入りは、起動時に前回のセッションのタブより手前に開けます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "\"앱으로 열기\"로 설정한 즐겨찾기는 실행 시 마지막 세션의 탭 앞에 열 수 있습니다."
+            "value" : "\"항상 앱으로 열기\"로 설정한 즐겨찾기는 실행 시 마지막 세션의 탭 앞에 열 수 있습니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Een favoriet met ‘Open als app’ kan bij openen voor de tabbladen van de vorige sessie openen."
+            "value" : "Een favoriet met ‘Open altijd als app’ kan bij openen voor de tabbladen van de vorige sessie openen."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um preferido definido como “Abrir como App” pode abrir ao abrir, na frente das abas da última sessão."
+            "value" : "Um preferido definido como “Sempre Abrir como App” pode abrir ao abrir, na frente das abas da última sessão."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Избранное с параметром «Открывать как приложение» может открываться при запуске поверх вкладок последнего сеанса."
+            "value" : "Избранное с параметром «Всегда открывать как приложение» может открываться при запуске поверх вкладок последнего сеанса."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uygulama Olarak Aç seçili bir favori, açılışta son oturumun sekmelerinin önünde açılabilir."
+            "value" : "Her Zaman Uygulama Olarak Aç seçili bir favori, açılışta son oturumun sekmelerinin önünde açılabilir."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设为“作为App打开”的个人收藏可在启动时打开，显示在上次会话的标签页前面。"
+            "value" : "设为“始终作为App打开”的个人收藏可在启动时打开，显示在上次会话的标签页前面。"
           }
         }
       }
@@ -12323,6 +12465,76 @@
         }
       }
     },
+    "Always Open as App" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Immer als App öffnen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir siempre como app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toujours ouvrir comme app"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri sempre come app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常にアプリとして開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "항상 앱으로 열기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open altijd als app"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sempre Abrir como App"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда открывать как приложение"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her Zaman Uygulama Olarak Aç"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始终作为App打开"
+          }
+        }
+      }
+    },
     "An address with a user name or password is not allowed." : {
       "localizations" : {
         "de" : {
@@ -13371,6 +13583,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple TV"
+          }
+        }
+      }
+    },
+    "Apple TV can't play this live stream's format." : {
+      "comment" : "Can't Play This Video, and a toast: a live stream in a format (DASH) the browser can convert only for a whole film, not live",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV kann das Format dieses Livestreams nicht abspielen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV no puede reproducir el formato de esta emisión en directo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’Apple TV ne peut pas lire le format de ce direct."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV non può riprodurre il formato di questa diretta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TVではこのライブ配信のフォーマットを再生できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV에서 이 라이브 스트림의 형식을 재생할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV kan de indeling van deze livestream niet afspelen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Apple TV não consegue reproduzir o formato desta transmissão ao vivo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV не может воспроизвести формат этой прямой трансляции."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV bu canlı yayının biçimini oynatamıyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV 无法播放此直播的格式。"
           }
         }
       }
@@ -20460,7 +20743,7 @@
         }
       }
     },
-    "Cleared %lld overlays. This Site > Hide an Element hides one for good." : {
+    "Cleared %lld overlays. Website Settings > Hide an Element hides one for good." : {
       "localizations" : {
         "de" : {
           "variations" : {
@@ -20468,13 +20751,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld Overlay entfernt. „Diese Website“ > „Element ausblenden“ blendet eines dauerhaft aus."
+                  "value" : "%lld Overlay entfernt. „Website-Einstellungen“ > „Element ausblenden“ blendet eines dauerhaft aus."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld Overlays entfernt. „Diese Website“ > „Element ausblenden“ blendet eines dauerhaft aus."
+                  "value" : "%lld Overlays entfernt. „Website-Einstellungen“ > „Element ausblenden“ blendet eines dauerhaft aus."
                 }
               }
             }
@@ -20486,13 +20769,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cleared %lld overlay. This Site > Hide an Element hides one for good."
+                  "value" : "Cleared %lld overlay. Website Settings > Hide an Element hides one for good."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Cleared %lld overlays. This Site > Hide an Element hides one for good."
+                  "value" : "Cleared %lld overlays. Website Settings > Hide an Element hides one for good."
                 }
               }
             }
@@ -20504,19 +20787,19 @@
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Se han quitado %lld superposiciones. Este sitio > Ocultar un elemento oculta una para siempre."
+                  "value" : "Se han quitado %lld superposiciones. Ajustes del sitio web > Ocultar un elemento oculta una para siempre."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Se ha quitado %lld superposición. Este sitio > Ocultar un elemento oculta una para siempre."
+                  "value" : "Se ha quitado %lld superposición. Ajustes del sitio web > Ocultar un elemento oculta una para siempre."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Se han quitado %lld superposiciones. Este sitio > Ocultar un elemento oculta una para siempre."
+                  "value" : "Se han quitado %lld superposiciones. Ajustes del sitio web > Ocultar un elemento oculta una para siempre."
                 }
               }
             }
@@ -20528,19 +20811,19 @@
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld surcouches retirées. Ce site > Masquer un élément en masque une pour de bon."
+                  "value" : "%lld surcouches retirées. Réglages du site web > Masquer un élément en masque une pour de bon."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld surcouche retirée. Ce site > Masquer un élément en masque une pour de bon."
+                  "value" : "%lld surcouche retirée. Réglages du site web > Masquer un élément en masque une pour de bon."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld surcouches retirées. Ce site > Masquer un élément en masque une pour de bon."
+                  "value" : "%lld surcouches retirées. Réglages du site web > Masquer un élément en masque une pour de bon."
                 }
               }
             }
@@ -20552,19 +20835,19 @@
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sovrapposizioni rimosse. Questo sito > Nascondi un elemento ne nasconde una per sempre."
+                  "value" : "%lld sovrapposizioni rimosse. Impostazioni sito web > Nascondi un elemento ne nasconde una per sempre."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sovrapposizione rimossa. Questo sito > Nascondi un elemento ne nasconde una per sempre."
+                  "value" : "%lld sovrapposizione rimossa. Impostazioni sito web > Nascondi un elemento ne nasconde una per sempre."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sovrapposizioni rimosse. Questo sito > Nascondi un elemento ne nasconde una per sempre."
+                  "value" : "%lld sovrapposizioni rimosse. Impostazioni sito web > Nascondi un elemento ne nasconde una per sempre."
                 }
               }
             }
@@ -20576,7 +20859,7 @@
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld個のオーバーレイを消去しました。“このサイト”＞“要素を非表示”で、要素を常に非表示にできます。"
+                  "value" : "%lld個のオーバーレイを消去しました。“ウェブサイトの設定”＞“要素を非表示”で、要素を常に非表示にできます。"
                 }
               }
             }
@@ -20588,7 +20871,7 @@
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "오버레이 %lld개를 지웠습니다. 계속 가리려면 이 사이트 > 요소 가리기를 사용하십시오."
+                  "value" : "오버레이 %lld개를 지웠습니다. 계속 가리려면 웹사이트 설정 > 요소 가리기를 사용하십시오."
                 }
               }
             }
@@ -20600,13 +20883,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld overlay verwijderd. 'Deze website' > 'Verberg een element' verbergt er een voorgoed."
+                  "value" : "%lld overlay verwijderd. 'Website-instellingen' > 'Verberg een element' verbergt er een voorgoed."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld overlays verwijderd. 'Deze website' > 'Verberg een element' verbergt er een voorgoed."
+                  "value" : "%lld overlays verwijderd. 'Website-instellingen' > 'Verberg een element' verbergt er een voorgoed."
                 }
               }
             }
@@ -20618,19 +20901,19 @@
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sobreposições removidas. Este Site > Ocultar um Elemento oculta uma de vez."
+                  "value" : "%lld sobreposições removidas. Ajustes do Site > Ocultar um Elemento oculta uma de vez."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sobreposição removida. Este Site > Ocultar um Elemento oculta uma de vez."
+                  "value" : "%lld sobreposição removida. Ajustes do Site > Ocultar um Elemento oculta uma de vez."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld sobreposições removidas. Este Site > Ocultar um Elemento oculta uma de vez."
+                  "value" : "%lld sobreposições removidas. Ajustes do Site > Ocultar um Elemento oculta uma de vez."
                 }
               }
             }
@@ -20642,25 +20925,25 @@
               "few" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Убрано %lld наложения. Чтобы скрыть элемент навсегда: Этот сайт > Скрыть элемент."
+                  "value" : "Убрано %lld наложения. Чтобы скрыть элемент навсегда: Настройки сайта > Скрыть элемент."
                 }
               },
               "many" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Убрано %lld наложений. Чтобы скрыть элемент навсегда: Этот сайт > Скрыть элемент."
+                  "value" : "Убрано %lld наложений. Чтобы скрыть элемент навсегда: Настройки сайта > Скрыть элемент."
                 }
               },
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Убрано %lld наложение. Чтобы скрыть элемент навсегда: Этот сайт > Скрыть элемент."
+                  "value" : "Убрано %lld наложение. Чтобы скрыть элемент навсегда: Настройки сайта > Скрыть элемент."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "Убрано %lld наложения. Чтобы скрыть элемент навсегда: Этот сайт > Скрыть элемент."
+                  "value" : "Убрано %lld наложения. Чтобы скрыть элемент навсегда: Настройки сайта > Скрыть элемент."
                 }
               }
             }
@@ -20672,13 +20955,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld katman temizlendi. Bu Site > Bir Öğeyi Gizle birini kalıcı olarak gizler."
+                  "value" : "%lld katman temizlendi. Web Sitesi Ayarları > Bir Öğeyi Gizle birini kalıcı olarak gizler."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld katman temizlendi. Bu Site > Bir Öğeyi Gizle birini kalıcı olarak gizler."
+                  "value" : "%lld katman temizlendi. Web Sitesi Ayarları > Bir Öğeyi Gizle birini kalıcı olarak gizler."
                 }
               }
             }
@@ -20690,7 +20973,7 @@
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "已清除%lld个覆盖层。“此网站”>“隐藏元素”可将其永久隐藏。"
+                  "value" : "已清除%lld个覆盖层。“网站设置”>“隐藏元素”可将其永久隐藏。"
                 }
               }
             }
@@ -21846,6 +22129,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "先关闭边栏，再关闭工具栏，否则返回上一页。在标签页的第一页时：前往打开它的标签页，或打开工具栏；再按一次则退出App。"
+          }
+        }
+      }
+    },
+    "Collapse All" : {
+      "comment" : "JSON viewer: folds every open row of the tree",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle einklappen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraer todo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout replier"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprimi tutto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて折りたたむ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 접기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles inklappen"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recolher Tudo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свернуть все"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tümünü Katla"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部折叠"
           }
         }
       }
@@ -26559,6 +26913,77 @@
         }
       }
     },
+    "End Cards or Credits" : {
+      "comment" : "SponsorBlock: credits or end cards",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abspann oder Endkarten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantallas finales o créditos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Écrans de fin ou générique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermate finali o titoli di coda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了画面・クレジット"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최종 화면 또는 크레딧"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eindschermen of aftiteling"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telas Finais ou Créditos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Конечные заставки или титры"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bitiş Kartları veya Jenerik"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "片尾卡片或演职员表"
+          }
+        }
+      }
+    },
     "Engine" : {
       "localizations" : {
         "de" : {
@@ -28111,6 +28536,77 @@
         }
       }
     },
+    "Filler Tangent" : {
+      "comment" : "SponsorBlock: a tangent not needed for the main content",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschweifung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Relleno o digresión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digression"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digressione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本題から外れた部分"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주제에서 벗어난 내용"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uitweiding"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enrolação ou Digressão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отступление от темы"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konu Dışı Dolgu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "离题内容"
+          }
+        }
+      }
+    },
     "Find on Page" : {
       "localizations" : {
         "de" : {
@@ -28883,72 +29379,72 @@
         }
       }
     },
-    "For extensions that are mostly content scripts. The browser provides storage, messages and ports, translations, network rules, scripting, most of tabs, notifications as a message on screen and menus in This Site; an extension's popup and options page open here, as there is no toolbar." : {
+    "For extensions that are mostly content scripts. The browser provides storage, messages and ports, translations, network rules, scripting, most of tabs, notifications as a message on screen and menus in Website Settings; an extension's popup and options page open here." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Für Erweiterungen, die vor allem aus Content-Skripten bestehen. Der Browser bietet Speicher, Nachrichten und Ports, Übersetzungen, Netzwerkregeln, Skripting, fast alles zu Tabs, Mitteilungen als Meldung auf dem Bildschirm und Menüs in „Diese Website“; Pop-up und Optionsseite einer Erweiterung öffnen sich hier, da es keine Symbolleiste gibt."
+            "value" : "Für Erweiterungen, die vor allem aus Content-Skripten bestehen. Der Browser bietet Speicher, Nachrichten und Ports, Übersetzungen, Netzwerkregeln, Skripting, fast alles zu Tabs, Mitteilungen als Meldung auf dem Bildschirm und Menüs in „Website-Einstellungen“; Pop-up und Optionsseite einer Erweiterung öffnen sich hier."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para extensiones que son sobre todo scripts de contenido. El navegador ofrece almacenamiento, mensajes y puertos, traducciones, reglas de red, inyección de scripts, casi todo lo relativo a pestañas, notificaciones como un mensaje en pantalla y menús en “Este sitio”; la ventana emergente y la página de opciones de una extensión se abren aquí, ya que no hay barra de herramientas."
+            "value" : "Para extensiones que son sobre todo scripts de contenido. El navegador ofrece almacenamiento, mensajes y puertos, traducciones, reglas de red, inyección de scripts, casi todo lo relativo a pestañas, notificaciones como un mensaje en pantalla y menús en “Ajustes del sitio web”; la ventana emergente y la página de opciones de una extensión se abren aquí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour les extensions composées surtout de scripts de contenu. Le navigateur fournit le stockage, les messages et les ports, les traductions, les règles réseau, l’injection de scripts, l’essentiel des onglets, les notifications sous forme de message à l’écran et des menus dans « Ce site » ; la fenêtre pop-up et la page d’options d’une extension s’ouvrent ici, faute de barre d’outils."
+            "value" : "Pour les extensions composées surtout de scripts de contenu. Le navigateur fournit le stockage, les messages et les ports, les traductions, les règles réseau, l’injection de scripts, l’essentiel des onglets, les notifications sous forme de message à l’écran et des menus dans « Réglages du site web » ; la fenêtre pop-up et la page d’options d’une extension s’ouvrent ici."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Per le estensioni composte soprattutto da script di contenuto. Il browser fornisce archiviazione, messaggi e porte, traduzioni, regole di rete, scripting, gran parte delle funzioni dei pannelli, le notifiche come messaggio sullo schermo e i menu in “Questo sito”; il popup e la pagina delle opzioni di un’estensione si aprono qui, dato che non c’è una barra strumenti."
+            "value" : "Per le estensioni composte soprattutto da script di contenuto. Il browser fornisce archiviazione, messaggi e porte, traduzioni, regole di rete, scripting, gran parte delle funzioni dei pannelli, le notifiche come messaggio sullo schermo e i menu in “Impostazioni sito web”; il popup e la pagina delle opzioni di un’estensione si aprono qui."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主にコンテンツスクリプトで構成される機能拡張向けです。ブラウザは、ストレージ、メッセージとポート、翻訳、ネットワークルール、スクリプティング、タブ機能の大部分、画面上のメッセージとして表示する通知、“このサイト”内のメニューを提供します。ツールバーがないため、機能拡張のポップアップとオプションページはここで開きます。"
+            "value" : "主にコンテンツスクリプトで構成される機能拡張向けです。ブラウザは、ストレージ、メッセージとポート、翻訳、ネットワークルール、スクリプティング、タブ機能の大部分、画面上のメッセージとして表示する通知、“ウェブサイトの設定”内のメニューを提供します。機能拡張のポップアップとオプションページはここで開きます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "대부분 콘텐츠 스크립트로 이루어진 확장 프로그램용입니다. 브라우저는 저장 공간, 메시지 및 포트, 번역, 네트워크 규칙, 스크립팅, 대부분의 탭 기능, 화면 메시지 형태의 알림 및 ‘이 사이트’의 메뉴를 제공합니다. 도구 막대가 없으므로 확장 프로그램의 팝업과 옵션 페이지는 여기에서 열립니다."
+            "value" : "대부분 콘텐츠 스크립트로 이루어진 확장 프로그램용입니다. 브라우저는 저장 공간, 메시지 및 포트, 번역, 네트워크 규칙, 스크립팅, 대부분의 탭 기능, 화면 메시지 형태의 알림 및 ‘웹사이트 설정’의 메뉴를 제공합니다. 확장 프로그램의 팝업과 옵션 페이지는 여기에서 열립니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Voor extensies die vooral uit contentscripts bestaan. De browser biedt opslag, berichten en poorten, vertalingen, netwerkregels, scripting, de meeste tabbladfuncties, meldingen als bericht op het scherm en menu's in 'Deze website'; de pop-up en de optiepagina van een extensie openen hier, omdat er geen knoppenbalk is."
+            "value" : "Voor extensies die vooral uit contentscripts bestaan. De browser biedt opslag, berichten en poorten, vertalingen, netwerkregels, scripting, de meeste tabbladfuncties, meldingen als bericht op het scherm en menu's in 'Website-instellingen'; de pop-up en de optiepagina van een extensie openen hier."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para extensões que são, em grande parte, scripts de conteúdo. O navegador oferece armazenamento, mensagens e portas, traduções, regras de rede, injeção de scripts, a maior parte da API de abas, notificações como mensagem na tela e menus em Este Site; o pop-up e a página de opções de uma extensão abrem aqui, já que não há barra de ferramentas."
+            "value" : "Para extensões que são, em grande parte, scripts de conteúdo. O navegador oferece armazenamento, mensagens e portas, traduções, regras de rede, injeção de scripts, a maior parte da API de abas, notificações como mensagem na tela e menus em “Ajustes do Site”; o pop-up e a página de opções de uma extensão abrem aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для расширений, состоящих в основном из скриптов контента. Браузер предоставляет хранилище, сообщения и порты, переводы, сетевые правила, внедрение скриптов, большую часть API вкладок, уведомления в виде сообщения на экране и меню в разделе «Этот сайт»; всплывающее окно расширения и его страница настроек открываются здесь, так как панели инструментов нет."
+            "value" : "Для расширений, состоящих в основном из скриптов контента. Браузер предоставляет хранилище, сообщения и порты, переводы, сетевые правила, внедрение скриптов, большую часть API вкладок, уведомления в виде сообщения на экране и меню в разделе «Настройки сайта»; всплывающее окно расширения и его страница настроек открываются здесь."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çoğunlukla içerik betiklerinden oluşan eklentiler için. Tarayıcı depolama, mesajlaşma ve bağlantı noktaları, çeviriler, ağ kuralları, betik ekleme, sekmelerin çoğunu, ekranda bir mesaj olarak bildirimleri ve Bu Site'de menüleri sağlar; araç çubuğu olmadığından eklentinin açılır penceresi ve seçenekler sayfası burada açılır."
+            "value" : "Çoğunlukla içerik betiklerinden oluşan eklentiler için. Tarayıcı depolama, mesajlaşma ve bağlantı noktaları, çeviriler, ağ kuralları, betik ekleme, sekmelerin çoğunu, ekranda bir mesaj olarak bildirimleri ve Web Sitesi Ayarları’nda menüleri sağlar; eklentinin açılır penceresi ve seçenekler sayfası burada açılır."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "适用于主要由内容脚本组成的扩展。浏览器提供存储、消息和端口、翻译、网络规则、脚本注入、大部分标签页功能、以屏幕消息形式呈现的通知，以及“此网站”中的菜单；由于没有工具栏，扩展的弹出式窗口和选项页面会在这里打开。"
+            "value" : "适用于主要由内容脚本组成的扩展。浏览器提供存储、消息和端口、翻译、网络规则、脚本注入、大部分标签页功能、以屏幕消息形式呈现的通知，以及“网站设置”中的菜单；扩展的弹出式窗口和选项页面会在这里打开。"
           }
         }
       }
@@ -29510,6 +30006,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要忽略所有手机吗？"
+          }
+        }
+      }
+    },
+    "Format JSON and Text" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON und Text formatieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dar formato a JSON y texto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettre en forme le JSON et le texte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formatta JSON e testo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSONとテキストを整形"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON 및 텍스트 서식 지정"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maak JSON en tekst op"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formatar JSON e Texto"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Форматировать JSON и текст"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON ve Metni Biçimlendir"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "格式化 JSON 和文本"
           }
         }
       }
@@ -34203,6 +34769,77 @@
         }
       }
     },
+    "Hook or Greetings" : {
+      "comment" : "SponsorBlock: a teaser or greeting at the start",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufhänger oder Begrüßung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gancho o saludos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accroche ou salutations"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gancio o saluti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フック・あいさつ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "훅 또는 인사"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haakje of begroeting"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gancho ou Saudações"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Затравка или приветствие"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kanca veya Selamlama"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开场钩子或问候"
+          }
+        }
+      }
+    },
     "Hosts" : {
       "localizations" : {
         "de" : {
@@ -34690,6 +35327,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在无痕浏览标签页中"
+          }
+        }
+      }
+    },
+    "In a music video, skips the parts without music, such as talking." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt in Musikvideos die Teile ohne Musik, zum Beispiel Gespräche."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En un vídeo musical, omite las partes sin música, como las conversaciones."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans un clip musical, ignore les parties sans musique, comme les dialogues."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In un video musicale, salta le parti senza musica, come i dialoghi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ミュージックビデオで、会話など音楽のない部分をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "뮤직비디오에서 대화처럼 음악이 없는 부분을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat in een muziekvideo de delen zonder muziek over, zoals gesprekken."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em um videoclipe, pula as partes sem música, como conversas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В музыкальном видео пропускает части без музыки, например разговоры."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Müzik videolarında konuşma gibi müziksiz bölümleri atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在音乐视频中，跳过没有音乐的部分，例如对话。"
           }
         }
       }
@@ -35814,6 +36521,148 @@
         }
       }
     },
+    "Interaction Reminder" : {
+      "comment" : "SponsorBlock: a reminder to like, subscribe or follow, within the video",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interaktionserinnerung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recordatorio de interacción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rappel d’interaction"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promemoria di interazione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャンネル登録などの呼びかけ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상호작용 알림"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interactieherinnering"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lembrete de Interação"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Напоминание о взаимодействии"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etkileşim Hatırlatması"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "互动提醒"
+          }
+        }
+      }
+    },
+    "Intermission or Intro" : {
+      "comment" : "SponsorBlock: an intro animation or pause",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause oder Intro"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa o introducción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause ou introduction"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausa o intro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休憩・イントロ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴식 또는 인트로"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauze of intro"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intervalo ou Abertura"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перерыв или вступление"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ara veya Giriş"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "间歇或片头"
+          }
+        }
+      }
+    },
     "Internal Server Error" : {
       "comment" : "HTTP status 500 on the error screen",
       "localizations" : {
@@ -36861,6 +37710,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其服务器仅支持TLS 1.0或1.1，而此App需要TLS 1.2或更高版本。"
+          }
+        }
+      }
+    },
+    "JSON opens as a tree and plain text wraps at a readable size. Off shows the text as the website sent it. Takes effect when a page loads." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON wird als Baum geöffnet, und reiner Text wird in lesbarer Größe umbrochen. Ausgeschaltet erscheint der Text so, wie die Website ihn gesendet hat. Gilt, sobald eine Seite geladen wird."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El JSON se abre como un árbol y el texto sin formato se ajusta a un tamaño legible. Si está desactivado, el texto se muestra tal como lo envió el sitio web. Se aplica al cargar una página."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le JSON s’ouvre sous forme d’arbre et le texte brut passe à la ligne dans une taille lisible. Désactivé, le texte s’affiche tel que le site web l’a envoyé. S’applique au chargement d’une page."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il JSON si apre come albero e il testo semplice va a capo in una dimensione leggibile. Se disattivato, il testo appare come lo ha inviato il sito web. Ha effetto quando una pagina viene caricata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSONはツリーで開き、プレーンテキストは読みやすいサイズで折り返されます。オフにすると、Webサイトが送信したままのテキストを表示します。ページの読み込み時に反映されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON은 트리로 열리고 일반 텍스트는 읽기 좋은 크기로 줄바꿈됩니다. 끄면 웹 사이트가 보낸 텍스트를 그대로 표시합니다. 페이지를 불러올 때 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON opent als een boom en platte tekst loopt door op een leesbare grootte. Uit toont de tekst zoals de website die stuurde. Gaat in wanneer een pagina wordt geladen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O JSON abre como uma árvore e o texto simples quebra as linhas em um tamanho legível. Desativado, mostra o texto como o site o enviou. Entra em vigor quando uma página é carregada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON открывается в виде дерева, а простой текст переносится по строкам и показывается в удобном для чтения размере. Если выключено, текст показан так, как его прислал веб-сайт. Действует при загрузке страницы."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON ağaç olarak açılır, düz metin okunabilir bir boyutta satırlara bölünür. Kapalıyken metin, web sitesinin gönderdiği gibi görünür. Bir sayfa yüklendiğinde geçerli olur."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "JSON 以树形打开，纯文本以易读的大小自动换行。关闭后按网站发送的原样显示文本。在载入页面时生效。"
           }
         }
       }
@@ -43630,6 +44549,77 @@
         }
       }
     },
+    "Non-Music Section" : {
+      "comment" : "SponsorBlock: talk or other non-music part of a music video",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschnitt ohne Musik"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sección sin música"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partie non musicale"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sezione non musicale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "音楽以外の部分"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "음악이 아닌 구간"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deel zonder muziek"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trecho sem Música"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Немузыкальная часть"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Müzik Dışı Bölüm"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "非音乐部分"
+          }
+        }
+      }
+    },
     "None" : {
       "comment" : "Referrer: send no referrer",
       "localizations" : {
@@ -46926,76 +47916,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要打开来自%@的链接吗？"
-          }
-        }
-      }
-    },
-    "Open as App" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Als App öffnen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir como app"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir comme app"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri come app"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アプリとして開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "앱으로 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open als app"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir como App"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открывать как приложение"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uygulama Olarak Aç"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作为App打开"
           }
         }
       }
@@ -52931,6 +53851,148 @@
         }
       }
     },
+    "Pretty" : {
+      "comment" : "JSON viewer: shows the answer indented, one value a line",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formatiert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con formato"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mis en forme"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formattato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整形"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "정렬"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opgemaakt"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Formatado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Формат"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Düzenli"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "格式化"
+          }
+        }
+      }
+    },
+    "Preview or Recap" : {
+      "comment" : "SponsorBlock: a preview of what comes, or a recap",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau oder Rückblick"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avance o resumen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aperçu ou récapitulatif"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anteprima o riepilogo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "予告・振り返り"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리보기 또는 요약"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorproefje of samenvatting"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prévia ou Recapitulação"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Анонс или краткое содержание"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizleme veya Özet"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预告或回顾"
+          }
+        }
+      }
+    },
     "Previous 7 Days" : {
       "localizations" : {
         "de" : {
@@ -54400,6 +55462,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出时会保存你的标签页。重新打开%@即可使用新语言。"
+          }
+        }
+      }
+    },
+    "Raw" : {
+      "comment" : "JSON viewer: shows the answer as the server sent it",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rohdaten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin formato"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brut"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grezzo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生データ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원본"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruw"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruto"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исходный"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ham"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始"
           }
         }
       }
@@ -61420,6 +62553,76 @@
         }
       }
     },
+    "Segments to Skip" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu überspringende Abschnitte"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segmentos que omitir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segments à ignorer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Segmenti da saltare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップする区間"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뛸 구간"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Over te slaan fragmenten"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trechos a Pular"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Какие фрагменты пропускать"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atlanacak Bölümler"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要跳过的片段"
+          }
+        }
+      }
+    },
     "Select a website to remove it." : {
       "localizations" : {
         "de" : {
@@ -63344,6 +64547,77 @@
         }
       }
     },
+    "Show More" : {
+      "comment" : "JSON viewer: draws the next 100 rows of a long list",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mehr anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar más"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher plus"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra altro"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "さらに表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "더 보기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meer tonen"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar mais"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать ещё"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha Fazla Göster"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示更多"
+          }
+        }
+      }
+    },
     "Show Older Pages" : {
       "localizations" : {
         "de" : {
@@ -65194,6 +66468,76 @@
         }
       }
     },
+    "Skip Sponsored Segments" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesponserte Abschnitte überspringen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omitir segmentos patrocinados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorer les segments sponsorisés"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta segmenti sponsorizzati"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スポンサー区間をスキップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스폰서 구간 건너뛰기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesponsorde fragmenten overslaan"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pular Trechos Patrocinados"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускать спонсорские фрагменты"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsorlu Bölümleri Atla"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过赞助片段"
+          }
+        }
+      }
+    },
     "Skip This Version" : {
       "localizations" : {
         "de" : {
@@ -65260,6 +66604,707 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳过此版本"
+          }
+        }
+      }
+    },
+    "Skipped: %@" : {
+      "comment" : "Native player: what a SponsorBlock skip left out, shown beside Undo Skip",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übersprungen: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omitido: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignoré : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saltato: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뜀: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overgeslagen: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pulado: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропущено: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atlandı: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过：%@"
+          }
+        }
+      }
+    },
+    "Skips a part about the maker's own shop, donations or other channels, or someone they recommend without being paid." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt einen Teil über den Shop, Spenden oder andere Kanäle der Macher oder über jemanden, den sie unbezahlt empfehlen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite una parte sobre la tienda, las donaciones u otros canales del autor, o sobre alguien a quien recomienda sin cobrar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore une partie sur la boutique, les dons ou les autres chaînes de l’auteur, ou sur quelqu’un qu’il recommande sans être payé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta una parte sul negozio, le donazioni o gli altri canali dell’autore, o su qualcuno che consiglia senza essere pagato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "制作者自身のショップ、寄付、ほかのチャンネルの紹介や、報酬なしで誰かをすすめる部分をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제작자 자신의 상점, 후원, 다른 채널에 관한 부분이나 대가 없이 다른 사람을 추천하는 부분을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat een stuk over dat gaat over de winkel, donaties of andere kanalen van de maker, of over iemand die de maker onbetaald aanraadt."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula uma parte sobre a loja, as doações ou outros canais do autor, ou sobre alguém que ele recomenda sem receber por isso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает часть о магазине, пожертвованиях или других каналах автора либо о ком-то, кого он советует бесплатно."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videoyu hazırlayanın kendi mağazası, bağışları ya da diğer kanallarıyla ilgili bölümü veya para almadan birini önerdiği bölümü atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过介绍作者自己的商店、捐款或其他频道的部分，或无偿推荐他人的部分。"
+          }
+        }
+      }
+    },
+    "Skips a part the maker of the video was paid for, such as an ad they read out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt einen Teil, für den die Macher des Videos bezahlt wurden, etwa eine vorgelesene Werbung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite una parte por la que han pagado al autor del vídeo, como un anuncio leído en voz alta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore une partie pour laquelle l’auteur de la vidéo a été payé, par exemple une publicité qu’il lit."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta una parte per cui l’autore del video è stato pagato, come una pubblicità letta a voce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオの制作者が報酬を受け取っている部分（読み上げ広告など）をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비디오 제작자가 대가를 받은 부분(예: 직접 읽는 광고)을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat een deel over waarvoor de maker van de video is betaald, zoals een voorgelezen reclame."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula uma parte pela qual o autor do vídeo foi pago, como um anúncio lido em voz alta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает часть, за которую автору видео заплатили, например зачитанную рекламу."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videoyu hazırlayanın para aldığı bölümü atlar, örneğin kendi okuduğu bir reklamı."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过视频作者收取了费用的部分，例如口播广告。"
+          }
+        }
+      }
+    },
+    "Skips a short reminder to like, subscribe or follow." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt kurze Aufrufe zum Liken, Abonnieren oder Folgen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite un breve recordatorio para dar a me gusta, suscribirse o seguir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore un court rappel invitant à aimer, à s’abonner ou à suivre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta un breve invito a mettere mi piace, iscriversi o seguire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高評価、登録、フォローを促す短い呼びかけをスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "좋아요, 구독, 팔로우를 부탁하는 짧은 부분을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat een korte oproep over om te liken, te abonneren of te volgen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula um lembrete curto para curtir, se inscrever ou seguir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает короткое напоминание поставить лайк или подписаться."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beğenmeyi, abone olmayı ya da takip etmeyi hatırlatan kısa bölümü atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过提醒点赞、订阅或关注的简短片段。"
+          }
+        }
+      }
+    },
+    "Skips a teaser meant to keep you watching, a greeting or a goodbye." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt einen Teaser, der dich dranbleiben lassen soll, eine Begrüßung oder eine Verabschiedung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite un adelanto pensado para que sigas viendo, un saludo o una despedida."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore une accroche destinée à vous retenir, un bonjour ou un au revoir."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta un’anticipazione pensata per farti restare, un saluto o un congedo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "視聴を続けさせるための導入や、あいさつ、別れの言葉をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속 보게 하려는 예고성 말, 인사 또는 작별 인사를 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat een lokkertje om je te laten blijven kijken, een begroeting of een afscheid over."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula uma chamada feita para você continuar assistindo, uma saudação ou uma despedida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает затравку, которая должна Вас удержать, приветствие или прощание."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzlemeye devam ettirmek için söylenen merak uyandırıcı girişi, selamlaşmayı ya da vedayı atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过吸引观众继续观看的开场、问候或告别。"
+          }
+        }
+      }
+    },
+    "Skips an opening animation, a title card or a pause where nothing happens." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt eine Anfangsanimation, eine Titeltafel oder eine Pause, in der nichts passiert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite una animación de apertura, un rótulo de título o una pausa en la que no pasa nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore une animation d’ouverture, un écran-titre ou une pause où il ne se passe rien."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta un’animazione iniziale, una schermata del titolo o una pausa in cui non succede nulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オープニングアニメーション、タイトル画面、何も起こらない休止をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프닝 애니메이션, 제목 화면 또는 아무 일도 없는 휴식 부분을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat een openingsanimatie, een titelscherm of een pauze waarin niets gebeurt over."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula uma animação de abertura, uma tela de título ou uma pausa em que nada acontece."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает заставку в начале, титульный кадр или паузу, в которой ничего не происходит."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Açılış animasyonunu, başlık ekranını ya da hiçbir şey olmayan bir arayı atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过片头动画、标题画面或没有内容的停顿。"
+          }
+        }
+      }
+    },
+    "Skips clips of what comes later in the video, or of what happened in an earlier one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt Ausschnitte aus dem, was im Video noch kommt oder in einem früheren geschah."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite fragmentos de lo que viene después en el vídeo o de lo que pasó en uno anterior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore les extraits de la suite de la vidéo ou d’une vidéo précédente."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta gli spezzoni di ciò che arriva più avanti nel video o di ciò che è successo in uno precedente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオのこの先の場面や、前のビデオの場面を見せる部分をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비디오 뒷부분이나 이전 비디오의 장면을 보여 주는 부분을 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat beelden over van wat later in de video komt of wat in een eerdere gebeurde."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula trechos do que vem depois no vídeo ou do que aconteceu em um anterior."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает кадры из дальнейшей части видео или из предыдущего видео."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videonun ilerisinden ya da önceki bir videodan gösterilen parçaları atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过预告视频后续内容或回顾以往视频的片段。"
+          }
+        }
+      }
+    },
+    "Skips jokes and side stories the video does not need. This can take out a lot." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt Witze und Nebengeschichten, die das Video nicht braucht. Das kann viel herausnehmen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite bromas e historias secundarias que el vídeo no necesita. Puede quitar mucho."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore les blagues et les digressions dont la vidéo n’a pas besoin. Cela peut enlever beaucoup."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta battute e storie secondarie di cui il video non ha bisogno. Può togliere molto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオに必要のない冗談や脇道の話をスキップします。多くの部分が飛ばされることがあります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비디오에 필요하지 않은 농담과 곁가지 이야기를 건너뜁니다. 많은 부분이 빠질 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat grappen en zijverhalen over die de video niet nodig heeft. Dat kan veel zijn."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula piadas e histórias paralelas de que o vídeo não precisa. Isso pode tirar muita coisa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает шутки и побочные истории, без которых видео обойдется. Может убрать многое."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videonun ihtiyaç duymadığı şakaları ve yan hikâyeleri atlar. Çok şey çıkarabilir."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过视频不需要的玩笑和题外话。可能会跳过很多内容。"
+          }
+        }
+      }
+    },
+    "Skips parts of YouTube videos that SponsorBlock's community marked. Asks sponsor.ajay.app with only part of a hash of the video's ID. Uses SponsorBlock data from https://sponsor.ajay.app, CC BY-NC-SA 4.0." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt Teile von YouTube-Videos, die die SponsorBlock-Community markiert hat. Fragt sponsor.ajay.app nur mit einem Teil eines Hashs der Video-ID. Verwendet SponsorBlock-Daten von https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite las partes de los vídeos de YouTube que la comunidad de SponsorBlock ha marcado. Consulta a sponsor.ajay.app solo con parte de un hash del ID del vídeo. Usa datos de SponsorBlock de https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore les parties des vidéos YouTube que la communauté SponsorBlock a marquées. Interroge sponsor.ajay.app avec seulement une partie d’un hachage de l’identifiant de la vidéo. Utilise les données SponsorBlock de https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta le parti dei video di YouTube segnalate dalla community di SponsorBlock. Interroga sponsor.ajay.app solo con una parte di un hash dell’ID del video. Usa i dati di SponsorBlock da https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SponsorBlockのコミュニティがマークしたYouTubeビデオの区間をスキップします。sponsor.ajay.appへの問い合わせには、ビデオIDのハッシュの一部だけを使います。https://sponsor.ajay.app のSponsorBlockデータを使用しています（CC BY-NC-SA 4.0）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SponsorBlock 커뮤니티가 표시한 YouTube 비디오 구간을 건너뜁니다. sponsor.ajay.app에는 비디오 ID 해시의 일부만 보내 조회합니다. https://sponsor.ajay.app의 SponsorBlock 데이터를 사용합니다(CC BY-NC-SA 4.0)."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat delen van YouTube-video’s over die de SponsorBlock-community heeft gemarkeerd. Vraagt sponsor.ajay.app alleen met een deel van een hash van de video-ID. Gebruikt SponsorBlock-gegevens van https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula as partes de vídeos do YouTube que a comunidade do SponsorBlock marcou. Consulta sponsor.ajay.app apenas com parte de um hash do ID do vídeo. Usa dados do SponsorBlock de https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает части видео YouTube, отмеченные сообществом SponsorBlock. Обращается к sponsor.ajay.app только с частью хеша идентификатора видео. Использует данные SponsorBlock с https://sponsor.ajay.app, CC BY-NC-SA 4.0."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "YouTube videolarında SponsorBlock topluluğunun işaretlediği bölümleri atlar. sponsor.ajay.app'e yalnızca video kimliğinin karmasının bir parçasıyla sorar. https://sponsor.ajay.app adresinden SponsorBlock verilerini kullanır, CC BY-NC-SA 4.0."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过 SponsorBlock 社区标记的 YouTube 视频片段。向 sponsor.ajay.app 查询时只发送视频 ID 哈希值的一部分。使用来自 https://sponsor.ajay.app 的 SponsorBlock 数据，CC BY-NC-SA 4.0。"
+          }
+        }
+      }
+    },
+    "Skips the credits and the cards for other videos at the end." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Überspringt den Abspann und die Hinweise auf andere Videos am Ende."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omite los créditos y las sugerencias de otros vídeos al final."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignore le générique et les vignettes d’autres vidéos à la fin."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salta i titoli di coda e i riquadri di altri video alla fine."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最後のクレジットや、ほかのビデオの案内をスキップします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "끝부분의 크레딧과 다른 비디오 카드를 건너뜁니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slaat de aftiteling en de verwijzingen naar andere video’s aan het einde over."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pula os créditos e os cartões de outros vídeos no final."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пропускает титры и ссылки на другие видео в конце."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sondaki jeneriği ve diğer videoların kartlarını atlar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过结尾的演职员表和其他视频的卡片。"
           }
         }
       }
@@ -66034,6 +68079,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "速度"
+          }
+        }
+      }
+    },
+    "Sponsor" : {
+      "comment" : "SponsorBlock: a paid promotion in a video",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsor"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Patrocinador"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsor"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsor"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スポンサー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스폰서"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsor"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Patrocinador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спонсор"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sponsor"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "赞助"
           }
         }
       }
@@ -73621,6 +75737,76 @@
         }
       }
     },
+    "This JSON is too large to fold, so it shows as text." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses JSON ist zu groß zum Einklappen und wird als Text angezeigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este JSON es demasiado grande para plegarlo, así que se muestra como texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce JSON est trop volumineux pour être replié ; il s’affiche donc en texte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo JSON è troppo grande per essere compresso, quindi viene mostrato come testo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このJSONは大きすぎて折りたためないため、テキストとして表示しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 JSON은 너무 커서 접을 수 없으므로 텍스트로 표시합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze JSON is te groot om in te klappen en wordt als tekst getoond."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este JSON é grande demais para ser recolhido, por isso aparece como texto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот JSON слишком велик, чтобы свернуть его, поэтому он показан как текст."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu JSON katlanamayacak kadar büyük, bu yüzden metin olarak gösteriliyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 JSON 太大，无法折叠，因此以文本显示。"
+          }
+        }
+      }
+    },
     "This Network" : {
       "localizations" : {
         "de" : {
@@ -74111,76 +76297,6 @@
         }
       }
     },
-    "This Site can choose differently for one site." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "„Diese Website“ kann für eine einzelne Website anders wählen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En “Este sitio” puedes elegir algo distinto para un sitio concreto."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "« Ce site » permet de faire un autre choix pour un site donné."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“Questo sito” può fare una scelta diversa per un singolo sito."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“このサイト”で、サイトごとに別の設定を選択できます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘이 사이트’에서 사이트별로 다르게 선택할 수 있습니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In 'Deze website' kun je voor één website iets anders kiezen."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“Este Site” permite fazer outra escolha para um só site."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В разделе «Этот сайт» можно выбрать иначе для одного сайта."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu Site, tek bir site için farklı seçim yapabilir."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可在“此网站”中为单个网站做出不同选择。"
-          }
-        }
-      }
-    },
     "This Website Isn't Allowed" : {
       "localizations" : {
         "de" : {
@@ -74317,6 +76433,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此网站已被拦截"
+          }
+        }
+      }
+    },
+    "This answer says it is JSON but is not valid JSON, so it shows as text." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Antwort gibt sich als JSON aus, ist aber kein gültiges JSON und wird als Text angezeigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta respuesta dice ser JSON, pero no es JSON válido, así que se muestra como texto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette réponse se dit JSON mais n’est pas du JSON valide ; elle s’affiche donc en texte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa risposta si dichiara JSON ma non è JSON valido, quindi viene mostrata come testo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この応答はJSONとされていますが有効なJSONではないため、テキストとして表示しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 응답은 JSON이라고 하지만 올바른 JSON이 아니므로 텍스트로 표시합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit antwoord zegt JSON te zijn, maar is geen geldige JSON en wordt als tekst getoond."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta resposta diz ser JSON, mas não é um JSON válido, por isso aparece como texto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот ответ заявлен как JSON, но не является корректным JSON, поэтому показан как текст."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu yanıt JSON olduğunu söylüyor ama geçerli bir JSON değil, bu yüzden metin olarak gösteriliyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此响应声明为 JSON，但不是有效的 JSON，因此以文本显示。"
           }
         }
       }
@@ -74527,76 +76713,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此构建版本没有过滤列表。请运行scripts/blocklists/build.sh，然后重新构建。"
-          }
-        }
-      }
-    },
-    "This build has no public page, so phones use the Apple TV's own page." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Build hat keine öffentliche Seite, daher nutzen Telefone die eigene Seite des Apple TV."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta compilación no tiene página pública, así que los teléfonos usan la página del propio Apple TV."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cette version n’a pas de page publique : les téléphones utilisent donc la page de l’Apple TV."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questa build non ha una pagina pubblica, quindi i telefoni usano la pagina di Apple TV."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このビルドには公開ページがないため、スマートフォンはApple TV自体のページを使用します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 빌드에는 공개 페이지가 없으므로 휴대폰은 Apple TV 자체 페이지를 사용합니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deze build heeft geen openbare pagina, dus telefoons gebruiken de eigen pagina van de Apple TV."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta versão não tem uma página pública, então os celulares usam a página da própria Apple TV."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В этой сборке нет публичной страницы, поэтому телефоны используют собственную страницу Apple TV."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu sürümde herkese açık sayfa yok, bu yüzden telefonlar Apple TV’nin kendi sayfasını kullanır."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此构建版本没有公共页面，因此手机会使用Apple TV自身的页面。"
           }
         }
       }
@@ -75864,6 +77980,76 @@
         }
       }
     },
+    "This version of %@ offers only Home (private network)." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version von %@ bietet nur „Zuhause (privates Netzwerk)“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión de %@ solo ofrece “Casa (red privada)”."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version de %@ ne propose que « Domicile (réseau privé) »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione di %@ offre solo “Casa (rete privata)”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンの%@で使用できるのは“自宅（プライベートネットワーク）”だけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전의 %@에서는 ‘홈(사설 네트워크)’만 사용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze versie van %@ biedt alleen 'Thuis (privénetwerk)'."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão do %@ oferece apenas “Casa (rede privada)”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой версии %@ доступна только «Домашняя (частная сеть)»."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ uygulamasının bu sürümü yalnızca Ev (özel ağ) seçeneğini sunar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本的%@仅提供“家庭（私人网络）”。"
+          }
+        }
+      }
+    },
     "This version of tvOS can't clear one site's data." : {
       "localizations" : {
         "de" : {
@@ -76210,6 +78396,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此tvOS版本没有内容拦截器。"
+          }
+        }
+      }
+    },
+    "This video comes in several parts, which the player can't join." : {
+      "comment" : "Can't Play This Video, and a toast: a DASH video made of several periods (often a film with ads between its parts), of which the player could take only one",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Video besteht aus mehreren Teilen, die der Player nicht zusammenfügen kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este vídeo consta de varias partes que el reproductor no puede unir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette vidéo est en plusieurs parties, que le lecteur ne peut pas réunir."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo video è composto da più parti, che il player non può unire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このビデオは複数のパートに分かれており、プレーヤーでつなげて再生できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 비디오는 여러 부분으로 나뉘어 있어 플레이어에서 이어서 재생할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze video bestaat uit meerdere delen, die de speler niet kan samenvoegen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este vídeo tem várias partes, que o reprodutor não consegue juntar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это видео состоит из нескольких частей, которые плеер не может объединить."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu video birkaç parçadan oluşuyor; oynatıcı bunları birleştiremiyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此视频由多个部分组成，播放器无法将其连接起来。"
           }
         }
       }
@@ -76562,6 +78819,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此视频只能在页面上的框架中播放"
+          }
+        }
+      }
+    },
+    "This video's subtitles are in a format Apple TV can't show." : {
+      "comment" : "A line shown for a few seconds over a video as it starts: it has subtitles, but none the player can show",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV kann das Format der Untertitel dieses Videos nicht anzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV no puede mostrar el formato de los subtítulos de este vídeo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’Apple TV ne peut pas afficher le format des sous-titres de cette vidéo."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV non può mostrare il formato dei sottotitoli di questo video."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TVではこのビデオの字幕のフォーマットを表示できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV에서 이 비디오의 자막 형식을 표시할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV kan de indeling van de ondertitels van deze video niet weergeven."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Apple TV não consegue mostrar o formato das legendas deste vídeo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV не может показать субтитры этого видео в их формате."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV bu videonun altyazılarının biçimini gösteremiyor."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple TV 无法显示此视频的字幕格式。"
           }
         }
       }
@@ -78074,6 +80402,77 @@
         }
       }
     },
+    "Tree" : {
+      "comment" : "JSON viewer: shows the answer as a folded tree",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baum"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Árbol"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arbre"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Albero"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ツリー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "트리"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boom"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Árvore"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дерево"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ağaç"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "树"
+          }
+        }
+      }
+    },
     "Trusted Clicks" : {
       "localizations" : {
         "de" : {
@@ -79547,6 +81946,148 @@
         }
       }
     },
+    "Undo Skip" : {
+      "comment" : "Native player: the button after a SponsorBlock skip; choosing it plays the part skipped",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rückgängig"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deshacer salto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuler le saut"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annulla salto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スキップ取消"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "건너뛰기 취소"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herstel"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desfazer pulo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отменить"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geri Al"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "撤销跳过"
+          }
+        }
+      }
+    },
+    "Undo Skip is in the toolbar" : {
+      "comment" : "The second line of the toast after a SponsorBlock skip in a web page's own video player",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Rückgängig“ ist in der Symbolleiste"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Deshacer salto” está en la barra de herramientas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Annuler le saut » est dans la barre d’outils"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Annulla salto” è nella barra strumenti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“スキップ取消”はツールバーにあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "도구 막대에 ‘건너뛰기 취소’가 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "'Herstel' staat in de knoppenbalk"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Desfazer pulo” está na barra de ferramentas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кнопка «Отменить» — на панели инструментов"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Geri Al” araç çubuğunda"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“撤销跳过”在工具栏中"
+          }
+        }
+      }
+    },
     "Unknown site" : {
       "localizations" : {
         "de" : {
@@ -79683,6 +82224,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已解压缩"
+          }
+        }
+      }
+    },
+    "Unpaid or Self Promotion" : {
+      "comment" : "SponsorBlock: the maker's own merchandise, donations or another of their channels",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unbezahlte oder Eigenwerbung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promoción no pagada o autopromoción"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promotion non rémunérée ou autopromotion"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promozione non pagata o autopromozione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無償・自己宣伝"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무상 또는 자기 홍보"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onbetaalde of eigen promotie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promoção Não Paga ou Autopromoção"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неоплачиваемая реклама или самореклама"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ücretsiz veya Kendi Tanıtımı"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无偿或自我推广"
           }
         }
       }
@@ -81791,6 +84403,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "网站设置"
+          }
+        }
+      }
+    },
+    "Website Settings, in the page menu, can choose differently for one site." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In „Website-Einstellungen“ im Seitenmenü kannst du für eine einzelne Website etwas anderes wählen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En “Ajustes del sitio web”, en el menú de la página, puedes elegir algo distinto para un sitio concreto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Réglages du site web », dans le menu de la page, permet de faire un autre choix pour un site donné."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Impostazioni sito web”, nel menu della pagina, permette una scelta diversa per un singolo sito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページメニューの“ウェブサイトの設定”で、サイトごとに別の設定を選択できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페이지 메뉴의 ‘웹사이트 설정’에서 사이트별로 다르게 선택할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In 'Website-instellingen', in het paginamenu, kun je voor één website iets anders kiezen."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Ajustes do Site”, no menu da página, permite fazer outra escolha para um só site."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В разделе «Настройки сайта» в меню страницы можно выбрать иначе для одного сайта."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sayfa menüsündeki Web Sitesi Ayarları’nda tek bir site için farklı seçim yapabilirsiniz."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可在页面菜单的“网站设置”中为单个网站做出不同选择。"
           }
         }
       }
@@ -87643,6 +90325,84 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要立即删除“%@”吗？"
+          }
+        }
+      }
+    },
+    "profiles.deletedOpen" : {
+      "comment" : "Toast after the open profile was deleted: another profile opened by itself. The arguments are the two profiles' names",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wurde gelöscht. Jetzt ist %2$@ geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ was deleted. %2$@ is open now."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El perfil %1$@ se ha eliminado. Ahora está abierto %2$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le profil %1$@ a été supprimé. %2$@ est maintenant ouvert."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il profilo %1$@ è stato eliminato. Ora è aperto %2$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@を削除しました。現在は%2$@が開いています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 프로필이 삭제되었습니다. 지금은 %2$@ 프로필이 열려 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is verwijderd. %2$@ is nu geopend."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O perfil %1$@ foi apagado. Agora, %2$@ está aberto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Профиль «%1$@» удален. Сейчас открыт «%2$@»."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ silindi. Şimdi %2$@ açık."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”已删除。现在打开的是“%2$@”。"
           }
         }
       }

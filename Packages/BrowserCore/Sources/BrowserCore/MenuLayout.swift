@@ -14,16 +14,22 @@ import Foundation
 public enum MenuContext: Equatable, Sendable {
     case playVideo
     case sendEnter
+    /// Takes back the last Skip Sponsored Segments skip in the page's player (`PageSponsorSkipper`).
+    case undoSkip
 
     /// A text field with the page's focus wins over the page's video: Enter is what that field
     /// is waiting for, and the video stays one hold of Play/Pause away. A field the user filled
     /// that no longer has the focus loses to a video that is playing: the page has moved on to
     /// the video (a search that started it, docs/bugs/2026-12-16-stale-field-hides-play-video.md).
     /// With the video paused, or no video, it still offers Send Enter, for a page that took the
-    /// focus off the field when the prompt filled it.
-    public static func pick(field: OfferField?, hasVideo: Bool, isMediaPlaying: Bool) -> MenuContext? {
+    /// focus off the field when the prompt filled it. Undo Skip, offered for seconds, comes before
+    /// the video, which stays.
+    public static func pick(
+        field: OfferField?, hasVideo: Bool, isMediaPlaying: Bool, canUndoSkip: Bool = false
+    ) -> MenuContext? {
         switch field {
         case .focused?: return .sendEnter
+        case _ where canUndoSkip: return .undoSkip
         case .remembered? where !(hasVideo && isMediaPlaying): return .sendEnter
         default: return hasVideo ? .playVideo : nil
         }
@@ -116,6 +122,16 @@ public enum PageMenu {
     /// Where focus starts when nothing is remembered (`MenuFocusMemory`): Zoom's larger, the
     /// zoom change asked for most on a TV. The level would reset the zoom on a stray Select.
     public static let initialFocus: BrowserAction = .zoomIn
+
+    /// Where focus starts: the button remembered, or, where it has nothing to do on the page as it is
+    /// (Larger at the largest zoom, the level back at Default), Zoom's larger, else its smaller. A
+    /// button that is dimmed takes no focus, and the system would then choose: the first row, which
+    /// on a page with a feed leaves the page.
+    public static func startFocus(
+        remembered: BrowserAction, isAvailable: (BrowserAction) -> Bool
+    ) -> BrowserAction {
+        [remembered, initialFocus, .zoomOut].first(where: isAvailable) ?? .siteSettings
+    }
 
     /// Dark's choices, in the order they are listed: Default (nil, what Settings or a parent site
     /// gives), then Off, On and Automatic.

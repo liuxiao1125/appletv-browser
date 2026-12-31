@@ -54,6 +54,27 @@ enum TestMode {
         }
     }()
 
+    /// `-WBTestSlowSwitch <seconds>`: a profile switch waits that long before it saves the old
+    /// profile's tabs (below 3, that step's limit), so a UI test can act while a profile is left.
+    static let slowSwitch: Double? = LaunchArguments.current.string("WBTestSlowSwitch").flatMap(Double.init)
+
+    /// `-WBTestSwitchLink <address>`: with `-WBTestSlowSwitch`, opens the address during that wait,
+    /// as a Top Shelf tile does: XCUITest on tvOS cannot open a link in the app.
+    static let switchLink = LaunchArguments.current.string("WBTestSwitchLink").flatMap(URL.init(string:))
+
+    /// `-WBTestDeleteLink <address>`: when a profile's deletion is asked for, opens the address one turn
+    /// of the main queue later, as a Top Shelf tile does, where what a phone sent right behind its
+    /// Delete runs too. Two messages cannot be timed that closely from a test.
+    static let deleteLink = LaunchArguments.current.string("WBTestDeleteLink").flatMap(URL.init(string:))
+
+    /// `-WBTestICloudDelete YES` or `<profile id>`: each return to the front acts as if iCloud said that
+    /// another Apple TV deleted the open profile, or that one; a simulator has no second TV.
+    static let iCloudDelete = LaunchArguments.current.string("WBTestICloudDelete")
+
+    /// `-WBTestSlowDeletion <seconds>`: deleting a profile for good waits that long before WebKit removes
+    /// its website data, so a UI test can choose the profile meanwhile.
+    static let slowDeletion: Double? = LaunchArguments.current.string("WBTestSlowDeletion").flatMap(Double.init)
+
     /// `-WBTestDownAsSwipe YES`: the Down press over the raised toolbar goes to the focus engine, as
     /// a touch-surface swipe down does, so a UI test reaches the strip under the toolbar
     /// (`ToolbarDownCatcher`): XCUIRemote cannot swipe.
@@ -238,6 +259,11 @@ enum TestMode {
     /// `-WBTestAppOpener YES`: a fake stands in for opening another app (`AppOpener`).
     static let fakeAppOpener = LaunchArguments.current.bool("WBTestAppOpener")
 
+    /// `-WBTestSponsorBlock <address>`: Skip Sponsored Segments asks this server (the test
+    /// server's stub API) instead of SponsorBlock's, and a page on its host and port with
+    /// `?v=<id>` counts as a YouTube video page (`SponsorBlockLookup`).
+    static let sponsorBlockServer = LaunchArguments.current.string("WBTestSponsorBlock")
+
     /// `-WBScriptMediaPause YES`: media pauses with a script even on a WebKit that can suspend it
     /// (`BrowserTab.suspendMedia`, `BrowserWebView.pauseAllMedia`), for testing that path.
     static let scriptMediaPause = LaunchArguments.current.bool("WBScriptMediaPause")
@@ -317,6 +343,13 @@ enum TestMode {
     /// each playlist's first lines in full (`PlaybackRequestRules.logsAddresses`), for a stream
     /// that plays with Check Video Streams off and not with it on.
     static let mediaAddressLog = LaunchArguments.current.bool("WBMediaAddressLog")
+
+    /// `-WBMuteMedia YES`: a silent launch, for checks on an Apple TV in someone's home: every web view
+    /// is muted through WebKit's page mute before its first load (the page still sees its media
+    /// unmuted), and the native player and Read Aloud make no sound. Nothing is stored. The log's
+    /// `Mute flag:` lines say what was muted. Now Playing, Control Center and the audio session may
+    /// differ while muted: check those without the flag.
+    static let muteMedia = LaunchArguments.current.bool("WBMuteMedia")
 
     /// `-WBPlayerPause N`: the native player pauses itself 8 s after its first picture, for N
     /// seconds, then plays again, as a viewer's Play/Pause would. The simulator's remote does not
